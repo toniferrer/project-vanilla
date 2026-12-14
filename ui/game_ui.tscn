@@ -1,0 +1,1193 @@
+[gd_scene format=3 uid="uid://pggxa02pa06g"]
+
+[ext_resource type="Script" uid="uid://batsnoytpowbk" path="res://ui/game_ui.gd" id="1_ui"]
+[ext_resource type="Theme" uid="uid://bclxm4b5hufbs" path="res://ui/glass_theme.tres" id="2_theme"]
+[ext_resource type="Shader" uid="uid://d1jmfb1psf7on" path="res://ui/glass_surface.gdshader" id="3_glass"]
+[ext_resource type="Texture2D" uid="uid://c4j58qsjx0yc3" path="res://ui/building_inspector_icons.svg" id="4_inspector"]
+[ext_resource type="PackedScene" uid="uid://cd2e470k1od3b" path="res://laws/laws_panel.tscn" id="5_laws"]
+[ext_resource type="PackedScene" path="res://ui/economy_panel.tscn" id="6_economy"]
+
+[sub_resource type="ShaderMaterial" id="GlassMaterial"]
+shader = ExtResource("3_glass")
+
+[sub_resource type="AtlasTexture" id="InspectorHome"]
+atlas = ExtResource("4_inspector")
+region = Rect2(0, 0, 24, 24)
+
+[sub_resource type="AtlasTexture" id="InspectorClose"]
+atlas = ExtResource("4_inspector")
+region = Rect2(144, 0, 24, 24)
+
+[sub_resource type="AtlasTexture" id="InspectorPeople"]
+atlas = ExtResource("4_inspector")
+region = Rect2(72, 0, 24, 24)
+
+[sub_resource type="AtlasTexture" id="InspectorJobs"]
+atlas = ExtResource("4_inspector")
+region = Rect2(96, 0, 24, 24)
+
+[node name="GameUI" type="CanvasLayer" unique_id=445101272]
+script = ExtResource("1_ui")
+
+[node name="Backdrop" type="BackBufferCopy" parent="." unique_id=644677602]
+copy_mode = 2
+
+[node name="HUD" type="HBoxContainer" parent="." unique_id=1666511893]
+offset_left = 16.0
+offset_top = 16.0
+scale = Vector2(0.5, 0.5)
+mouse_filter = 2
+theme = ExtResource("2_theme")
+theme_override_constants/separation = 8
+
+[node name="MoneyPanel" type="PanelContainer" parent="HUD"]
+layout_mode = 2
+material = SubResource("GlassMaterial")
+size_flags_vertical = 0
+
+[node name="MoneyCount" type="Button" parent="HUD/MoneyPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(192, 77)
+tooltip_text = "Ver los balances del día"
+mouse_default_cursor_shape = 2
+theme_type_variation = &"HUDButton"
+toggle_mode = true
+
+[node name="Content" type="HBoxContainer" parent="HUD/MoneyPanel/MoneyCount"]
+anchors_preset = 15
+anchor_right = 1
+anchor_bottom = 1
+offset_left = 9
+offset_right = -9
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Icon" type="Label" parent="HUD/MoneyPanel/MoneyCount/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 25
+theme_type_variation = &"EconomyAccent"
+text = "◉"
+
+[node name="Text" type="VBoxContainer" parent="HUD/MoneyPanel/MoneyCount/Content"]
+layout_mode = 2
+mouse_filter = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_override_constants/separation = 1
+
+[node name="Caption" type="Label" parent="HUD/MoneyPanel/MoneyCount/Content/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 16
+theme_type_variation = &"StatLabel"
+text = "Dinero"
+
+[node name="MoneyValue" type="RichTextLabel" parent="HUD/MoneyPanel/MoneyCount/Content/Text"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 26
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+horizontal_alignment = 0
+
+[node name="MoneyChevron" type="Label" parent="HUD/MoneyPanel/MoneyCount/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 18
+unique_name_in_owner = true
+theme_type_variation = &"EconomyAccent"
+text = "▾"
+
+[node name="PopulationPanel" type="PanelContainer" parent="HUD"]
+layout_mode = 2
+material = SubResource("GlassMaterial")
+size_flags_vertical = 0
+
+[node name="PopulationCount" type="Button" parent="HUD/PopulationPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(198, 77)
+tooltip_text = "Ver las estadísticas de habitantes"
+mouse_default_cursor_shape = 2
+theme_type_variation = &"HUDButton"
+toggle_mode = true
+
+[node name="Content" type="HBoxContainer" parent="HUD/PopulationPanel/PopulationCount"]
+anchors_preset = 15
+anchor_right = 1
+anchor_bottom = 1
+offset_left = 9
+offset_right = -9
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Icon" type="TextureRect" parent="HUD/PopulationPanel/PopulationCount/Content"]
+layout_mode = 2
+mouse_filter = 2
+custom_minimum_size = Vector2(26, 26)
+size_flags_vertical = 4
+texture = SubResource("InspectorPeople")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Text" type="VBoxContainer" parent="HUD/PopulationPanel/PopulationCount/Content"]
+layout_mode = 2
+mouse_filter = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_override_constants/separation = 1
+
+[node name="Caption" type="Label" parent="HUD/PopulationPanel/PopulationCount/Content/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 16
+theme_type_variation = &"StatLabel"
+text = "Habitantes"
+
+[node name="PopulationValue" type="Label" parent="HUD/PopulationPanel/PopulationCount/Content/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 26
+unique_name_in_owner = true
+text = "0"
+
+[node name="PopulationChevron" type="Label" parent="HUD/PopulationPanel/PopulationCount/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 18
+unique_name_in_owner = true
+theme_type_variation = &"EconomyAccent"
+text = "▾"
+
+[node name="GdpPanel" type="PanelContainer" parent="HUD"]
+layout_mode = 2
+material = SubResource("GlassMaterial")
+size_flags_vertical = 0
+
+[node name="GdpCount" type="Button" parent="HUD/GdpPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(286, 77)
+tooltip_text = "Ver el PIB, la inflación y el cambio"
+mouse_default_cursor_shape = 2
+theme_type_variation = &"HUDButton"
+toggle_mode = true
+
+[node name="Content" type="HBoxContainer" parent="HUD/GdpPanel/GdpCount"]
+anchors_preset = 15
+anchor_right = 1
+anchor_bottom = 1
+offset_left = 9
+offset_right = -9
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Icon" type="Label" parent="HUD/GdpPanel/GdpCount/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 25
+theme_type_variation = &"EconomyAccent"
+text = "↗"
+
+[node name="Text" type="VBoxContainer" parent="HUD/GdpPanel/GdpCount/Content"]
+layout_mode = 2
+mouse_filter = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_override_constants/separation = 1
+
+[node name="Caption" type="Label" parent="HUD/GdpPanel/GdpCount/Content/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 16
+theme_type_variation = &"StatLabel"
+text = "PIB"
+
+[node name="GdpStat" type="RichTextLabel" parent="HUD/GdpPanel/GdpCount/Content/Text"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 26
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+horizontal_alignment = 0
+
+[node name="GdpForecast" type="Label" parent="HUD/GdpPanel/GdpCount/Content/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 14
+unique_name_in_owner = true
+theme_type_variation = &"StatLabel"
+autowrap_mode = 3
+
+[node name="GdpChevron" type="Label" parent="HUD/GdpPanel/GdpCount/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 18
+unique_name_in_owner = true
+theme_type_variation = &"EconomyAccent"
+text = "▾"
+
+[node name="PolicyButtons" type="HBoxContainer" parent="." unique_id=1263726538]
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 16.0
+offset_top = -22.0
+offset_right = 16.0
+offset_bottom = -22.0
+grow_vertical = 0
+theme = ExtResource("2_theme")
+
+[node name="LawsButtonPanel" type="PanelContainer" parent="PolicyButtons"]
+material = SubResource("GlassMaterial")
+layout_mode = 2
+
+[node name="LawsButton" type="Button" parent="PolicyButtons/LawsButtonPanel" unique_id=1836531683]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 31)
+layout_mode = 2
+theme_type_variation = &"HUDButton"
+toggle_mode = true
+text = "Leyes"
+
+[node name="EconomyButtonPanel" type="PanelContainer" parent="PolicyButtons"]
+material = SubResource("GlassMaterial")
+layout_mode = 2
+
+[node name="EconomyButton" type="Button" parent="PolicyButtons/EconomyButtonPanel"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 31)
+layout_mode = 2
+theme_type_variation = &"HUDButton"
+toggle_mode = true
+text = "Economía"
+
+[node name="BalancesPanel" type="PanelContainer" parent="."]
+visible = false
+material = SubResource("GlassMaterial")
+offset_left = 16
+offset_top = 120
+theme = ExtResource("2_theme")
+mouse_force_pass_scroll_events = false
+
+[node name="Details" type="VBoxContainer" parent="BalancesPanel"]
+layout_mode = 2
+mouse_filter = 2
+custom_minimum_size = Vector2(376, 0)
+theme_override_constants/separation = 9
+
+[node name="Title" type="Label" parent="BalancesPanel/Details"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 25
+text = "Balances"
+
+[node name="DailyBalances" type="PanelContainer" parent="BalancesPanel/Details"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"EconomyInset"
+
+[node name="Table" type="GridContainer" parent="BalancesPanel/Details/DailyBalances"]
+layout_mode = 2
+mouse_filter = 2
+columns = 3
+theme_override_constants/h_separation = 16
+theme_override_constants/v_separation = 10
+
+[node name="Blank" type="Label" parent="BalancesPanel/Details/DailyBalances/Table"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 16
+size_flags_horizontal = 3
+
+[node name="Hoy" type="Label" parent="BalancesPanel/Details/DailyBalances/Table"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 16
+size_flags_horizontal = 3
+horizontal_alignment = 2
+theme_type_variation = &"StatLabel"
+text = "Hoy"
+
+[node name="Ayer" type="Label" parent="BalancesPanel/Details/DailyBalances/Table"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 16
+size_flags_horizontal = 3
+horizontal_alignment = 2
+theme_type_variation = &"StatLabel"
+text = "Ayer"
+
+[node name="Transport" type="Label" parent="BalancesPanel/Details/DailyBalances/Table"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 17
+size_flags_horizontal = 3
+text = "Transporte"
+
+[node name="TransportToday" type="RichTextLabel" parent="BalancesPanel/Details/DailyBalances/Table"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 17
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+horizontal_alignment = 2
+size_flags_horizontal = 3
+custom_minimum_size = Vector2(96, 0)
+
+[node name="TransportYesterday" type="RichTextLabel" parent="BalancesPanel/Details/DailyBalances/Table"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 17
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+horizontal_alignment = 2
+size_flags_horizontal = 3
+custom_minimum_size = Vector2(96, 0)
+
+[node name="Rent" type="Label" parent="BalancesPanel/Details/DailyBalances/Table"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 17
+size_flags_horizontal = 3
+text = "Alquileres"
+
+[node name="RentToday" type="RichTextLabel" parent="BalancesPanel/Details/DailyBalances/Table"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 17
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+horizontal_alignment = 2
+size_flags_horizontal = 3
+custom_minimum_size = Vector2(96, 0)
+
+[node name="RentYesterday" type="RichTextLabel" parent="BalancesPanel/Details/DailyBalances/Table"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 17
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+horizontal_alignment = 2
+size_flags_horizontal = 3
+custom_minimum_size = Vector2(96, 0)
+
+[node name="PopulationDetails" type="PanelContainer" parent="."]
+visible = false
+material = SubResource("GlassMaterial")
+offset_left = 16
+offset_top = 120
+theme = ExtResource("2_theme")
+mouse_force_pass_scroll_events = false
+
+[node name="Details" type="VBoxContainer" parent="PopulationDetails"]
+layout_mode = 2
+mouse_filter = 2
+custom_minimum_size = Vector2(386, 0)
+theme_override_constants/separation = 9
+
+[node name="Title" type="Label" parent="PopulationDetails/Details"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 25
+text = "Población"
+
+[node name="WellbeingCard" type="PanelContainer" parent="PopulationDetails/Details"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"EconomyInset"
+
+[node name="Values" type="VBoxContainer" parent="PopulationDetails/Details/WellbeingCard"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="Headline" type="HBoxContainer" parent="PopulationDetails/Details/WellbeingCard/Values"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="Caption" type="Label" parent="PopulationDetails/Details/WellbeingCard/Values/Headline"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 17
+size_flags_horizontal = 3
+autowrap_mode = 3
+text = "Bienestar"
+
+[node name="Wellbeing" type="Label" parent="PopulationDetails/Details/WellbeingCard/Values/Headline"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 18
+unique_name_in_owner = true
+size_flags_vertical = 4
+horizontal_alignment = 2
+text = "—"
+
+[node name="WellbeingMeter" type="ProgressBar" parent="PopulationDetails/Details/WellbeingCard/Values"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+custom_minimum_size = Vector2(0, 7)
+theme_type_variation = &"HudWellbeingMeter"
+show_percentage = false
+
+[node name="Wealth" type="PanelContainer" parent="PopulationDetails/Details"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"EconomyInset"
+
+[node name="Row" type="HBoxContainer" parent="PopulationDetails/Details/Wealth"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="Caption" type="Label" parent="PopulationDetails/Details/Wealth/Row"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 17
+size_flags_horizontal = 3
+autowrap_mode = 3
+text = "Riqueza media"
+
+[node name="WealthStat" type="RichTextLabel" parent="PopulationDetails/Details/Wealth/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 17
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+horizontal_alignment = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+custom_minimum_size = Vector2(138, 0)
+
+[node name="Jobs" type="PanelContainer" parent="PopulationDetails/Details"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"EconomyInset"
+
+[node name="Row" type="HBoxContainer" parent="PopulationDetails/Details/Jobs"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="Caption" type="Label" parent="PopulationDetails/Details/Jobs/Row"]
+layout_mode = 2
+mouse_filter = 1
+theme_override_font_sizes/font_size = 17
+size_flags_horizontal = 3
+autowrap_mode = 3
+tooltip_text = "Puestos de trabajo menos habitantes con edad legal para trabajar. Un valor negativo indica que faltan puestos."
+text = "Empleos disponibles"
+
+[node name="UnemploymentStat" type="Label" parent="PopulationDetails/Details/Jobs/Row"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 18
+unique_name_in_owner = true
+size_flags_vertical = 4
+horizontal_alignment = 2
+text = "—"
+
+[node name="NegativeBalances" type="PanelContainer" parent="PopulationDetails/Details"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"EconomyInset"
+
+[node name="Row" type="HBoxContainer" parent="PopulationDetails/Details/NegativeBalances"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="Caption" type="Label" parent="PopulationDetails/Details/NegativeBalances/Row"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 17
+size_flags_horizontal = 3
+autowrap_mode = 3
+text = "Familias con saldo negativo ayer"
+
+[node name="NegativeBalancesYesterday" type="Label" parent="PopulationDetails/Details/NegativeBalances/Row"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 18
+unique_name_in_owner = true
+size_flags_vertical = 4
+horizontal_alignment = 2
+text = "—"
+
+[node name="PopulationAgeToggle" type="Button" parent="PopulationDetails/Details"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"HUDButton"
+toggle_mode = true
+text = "▸ Ver por edades"
+alignment = 0
+
+[node name="AgeDetails" type="PanelContainer" parent="PopulationDetails/Details"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"EconomyInset"
+visible = false
+unique_name_in_owner = true
+
+[node name="PopulationAges" type="Label" parent="PopulationDetails/Details/AgeDetails"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 16
+unique_name_in_owner = true
+theme_type_variation = &"StatLabel"
+
+[node name="GdpDetails" type="PanelContainer" parent="."]
+visible = false
+material = SubResource("GlassMaterial")
+offset_left = 16
+offset_top = 120
+theme = ExtResource("2_theme")
+mouse_force_pass_scroll_events = false
+
+[node name="Details" type="VBoxContainer" parent="GdpDetails"]
+layout_mode = 2
+mouse_filter = 2
+custom_minimum_size = Vector2(400, 0)
+theme_override_constants/separation = 9
+
+[node name="Title" type="Label" parent="GdpDetails/Details"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 25
+text = "Economía de la ciudad"
+
+[node name="Gdp" type="PanelContainer" parent="GdpDetails/Details"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"EconomyInset"
+
+[node name="Row" type="HBoxContainer" parent="GdpDetails/Details/Gdp"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="Caption" type="Label" parent="GdpDetails/Details/Gdp/Row"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 17
+size_flags_horizontal = 3
+autowrap_mode = 3
+text = "PIB anual estimado"
+
+[node name="GdpDetailValue" type="RichTextLabel" parent="GdpDetails/Details/Gdp/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 17
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+horizontal_alignment = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+custom_minimum_size = Vector2(138, 0)
+
+[node name="Inflation" type="PanelContainer" parent="GdpDetails/Details"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"EconomyInset"
+
+[node name="Row" type="HBoxContainer" parent="GdpDetails/Details/Inflation"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="Caption" type="Label" parent="GdpDetails/Details/Inflation/Row"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 17
+size_flags_horizontal = 3
+autowrap_mode = 3
+text = "Inflación anual"
+
+[node name="GdpDetailInflation" type="Label" parent="GdpDetails/Details/Inflation/Row"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 18
+unique_name_in_owner = true
+size_flags_vertical = 4
+horizontal_alignment = 2
+text = "—"
+
+[node name="Forecast" type="PanelContainer" parent="GdpDetails/Details"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"EconomyInset"
+
+[node name="Row" type="HBoxContainer" parent="GdpDetails/Details/Forecast"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="Caption" type="Label" parent="GdpDetails/Details/Forecast/Row"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 17
+size_flags_horizontal = 3
+autowrap_mode = 3
+text = "Previsión para mañana"
+
+[node name="GdpDetailForecast" type="Label" parent="GdpDetails/Details/Forecast/Row"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 18
+unique_name_in_owner = true
+size_flags_vertical = 4
+horizontal_alignment = 2
+text = "—"
+
+[node name="Exchange" type="PanelContainer" parent="GdpDetails/Details"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"EconomyInset"
+
+[node name="Row" type="HBoxContainer" parent="GdpDetails/Details/Exchange"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="Caption" type="Label" parent="GdpDetails/Details/Exchange/Row"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 17
+size_flags_horizontal = 3
+autowrap_mode = 3
+text = "Cambio"
+
+[node name="GdpDetailExchange" type="Label" parent="GdpDetails/Details/Exchange/Row"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 18
+unique_name_in_owner = true
+size_flags_vertical = 4
+horizontal_alignment = 2
+text = "—"
+
+[node name="OpenEconomy" type="Button" parent="GdpDetails/Details"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 36)
+theme_type_variation = &"EconomyPrimaryButton"
+text = "Abrir Economía"
+
+[node name="RightHUD" type="HBoxContainer" parent="."]
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -16.0
+offset_top = 16.0
+offset_right = -16.0
+grow_horizontal = 0
+mouse_filter = 2
+theme = ExtResource("2_theme")
+theme_override_constants/separation = 8
+
+[node name="SessionPanel" type="PanelContainer" parent="RightHUD" unique_id=2055314854]
+material = SubResource("GlassMaterial")
+layout_mode = 2
+size_flags_vertical = 0
+
+[node name="SessionButton" type="Button" parent="RightHUD/SessionPanel" unique_id=52140474]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 31)
+layout_mode = 2
+size_flags_vertical = 0
+theme_type_variation = &"HUDButton"
+text = "Partida"
+
+[node name="DayPanel" type="PanelContainer" parent="RightHUD" unique_id=2056842568]
+material = SubResource("GlassMaterial")
+layout_mode = 2
+size_flags_vertical = 0
+
+[node name="DayAndTime" type="HBoxContainer" parent="RightHUD/DayPanel" unique_id=2109050046]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Clock" type="Label" parent="RightHUD/DayPanel/DayAndTime" unique_id=2033230924]
+unique_name_in_owner = true
+layout_mode = 2
+text = "00:00"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="DayCount" type="Label" parent="RightHUD/DayPanel/DayAndTime" unique_id=687997727]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 31)
+layout_mode = 2
+text = "1/1/1"
+vertical_alignment = 1
+
+[node name="TramPanel" type="PanelContainer" parent="." unique_id=1732774921]
+visible = false
+material = SubResource("GlassMaterial")
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -280.0
+offset_top = 78.0
+offset_right = -16.0
+grow_horizontal = 0
+theme = ExtResource("2_theme")
+
+[node name="Settings" type="VBoxContainer" parent="TramPanel" unique_id=1016037427]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="TramTitle" type="Label" parent="TramPanel/Settings" unique_id=1656376147]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="TramDetails" type="Label" parent="TramPanel/Settings" unique_id=327838290]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StatLabel"
+
+[node name="TramProfitability" type="RichTextLabel" parent="TramPanel/Settings" unique_id=679197725]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+autowrap_mode = 0
+
+[node name="FareAmount" type="Label" parent="TramPanel/Settings" unique_id=1939070478]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="FareSlider" type="HSlider" parent="TramPanel/Settings" unique_id=710468920]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Precio del billete entre 0 y 1 ç"
+mouse_default_cursor_shape = 2
+
+[node name="TrainAmount" type="Label" parent="TramPanel/Settings" unique_id=1712014783]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="TrainSlider" type="HSlider" parent="TramPanel/Settings" unique_id=1327198619]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Hasta un tranvía por parada. Solo se retiran tranvías vacíos."
+mouse_default_cursor_shape = 2
+min_value = 1.0
+value = 1.0
+
+[node name="WagonAmount" type="Label" parent="TramPanel/Settings" unique_id=1087074193]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="WagonSlider" type="HSlider" parent="TramPanel/Settings" unique_id=1158409907]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Cada vagón tiene 24 plazas. Solo se retiran vagones si quedan asientos para todos."
+mouse_default_cursor_shape = 2
+min_value = 1.0
+value = 1.0
+tick_count = 4
+ticks_on_borders = true
+
+[node name="Close" type="Button" parent="TramPanel/Settings" unique_id=1365378416]
+layout_mode = 2
+text = "Cerrar"
+
+[node name="BuildingPanel" type="PanelContainer" parent="." unique_id=417072185]
+visible = false
+material = SubResource("GlassMaterial")
+custom_minimum_size = Vector2(344, 0)
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -360.0
+offset_top = 78.0
+offset_right = -16.0
+grow_horizontal = 0
+mouse_force_pass_scroll_events = false
+theme = ExtResource("2_theme")
+
+[node name="Details" type="VBoxContainer" parent="BuildingPanel" unique_id=1645034886]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Header" type="HBoxContainer" parent="BuildingPanel/Details" unique_id=1714436062]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="BuildingIcon" type="TextureRect" parent="BuildingPanel/Details/Header" unique_id=1304210916]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+texture = SubResource("InspectorHome")
+stretch_mode = 5
+
+[node name="BuildingTitle" type="Label" parent="BuildingPanel/Details/Header" unique_id=1580187482]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 22
+text = "Vivienda"
+
+[node name="Close" type="Button" parent="BuildingPanel/Details/Header" unique_id=695658265]
+custom_minimum_size = Vector2(36, 36)
+layout_mode = 2
+tooltip_text = "Cerrar"
+mouse_default_cursor_shape = 2
+accessibility_name = "Cerrar detalles del edificio"
+theme_type_variation = &"HUDButton"
+icon = SubResource("InspectorClose")
+icon_alignment = 1
+
+[node name="Scroll" type="ScrollContainer" parent="BuildingPanel/Details" unique_id=256568175]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_force_pass_scroll_events = false
+horizontal_scroll_mode = 0
+
+[node name="Body" type="VBoxContainer" parent="BuildingPanel/Details/Scroll" unique_id=1057839174]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 12
+
+[node name="Metrics" type="HBoxContainer" parent="BuildingPanel/Details/Scroll/Body" unique_id=1203420517]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="BuildingCapacityCard" type="PanelContainer" parent="BuildingPanel/Details/Scroll/Body/Metrics" unique_id=1109756687]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"InspectorCard"
+
+[node name="Values" type="VBoxContainer" parent="BuildingPanel/Details/Scroll/Body/Metrics/BuildingCapacityCard" unique_id=1469066960]
+layout_mode = 2
+
+[node name="Icon" type="TextureRect" parent="BuildingPanel/Details/Scroll/Body/Metrics/BuildingCapacityCard/Values" unique_id=857233973]
+layout_mode = 2
+size_flags_horizontal = 0
+mouse_filter = 2
+texture = SubResource("InspectorPeople")
+
+[node name="BuildingCapacity" type="Label" parent="BuildingPanel/Details/Scroll/Body/Metrics/BuildingCapacityCard/Values" unique_id=839403854]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+
+[node name="BuildingCapacityCaption" type="Label" parent="BuildingPanel/Details/Scroll/Body/Metrics/BuildingCapacityCard/Values" unique_id=143852758]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StatLabel"
+text = "Capacidad"
+
+[node name="BuildingJobsCard" type="PanelContainer" parent="BuildingPanel/Details/Scroll/Body/Metrics" unique_id=228151649]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"InspectorCard"
+
+[node name="Values" type="VBoxContainer" parent="BuildingPanel/Details/Scroll/Body/Metrics/BuildingJobsCard" unique_id=1413165247]
+layout_mode = 2
+
+[node name="Icon" type="TextureRect" parent="BuildingPanel/Details/Scroll/Body/Metrics/BuildingJobsCard/Values" unique_id=848695626]
+layout_mode = 2
+size_flags_horizontal = 0
+mouse_filter = 2
+texture = SubResource("InspectorJobs")
+
+[node name="BuildingJobs" type="Label" parent="BuildingPanel/Details/Scroll/Body/Metrics/BuildingJobsCard/Values" unique_id=404649287]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+
+[node name="Caption" type="Label" parent="BuildingPanel/Details/Scroll/Body/Metrics/BuildingJobsCard/Values" unique_id=380750921]
+layout_mode = 2
+theme_type_variation = &"StatLabel"
+text = "Empleos"
+
+[node name="ResidentsToggle" type="Button" parent="BuildingPanel/Details/Scroll/Body" unique_id=1313524691]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+toggle_mode = true
+text = "▸ Habitantes"
+
+[node name="ResidentList" type="RichTextLabel" parent="BuildingPanel/Details/Scroll/Body" unique_id=1809927670]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+
+[node name="BusinessToday" type="RichTextLabel" parent="BuildingPanel/Details/Scroll/Body" unique_id=1809794852]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+
+[node name="BusinessYesterday" type="RichTextLabel" parent="BuildingPanel/Details/Scroll/Body" unique_id=443307819]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+
+[node name="BusinessOpening" type="Label" parent="BuildingPanel/Details/Scroll/Body" unique_id=2113872529]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="BuildControls" type="PanelContainer" parent="." unique_id=920955227]
+material = SubResource("GlassMaterial")
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_top = -22.0
+offset_bottom = -22.0
+grow_horizontal = 2
+grow_vertical = 0
+theme = ExtResource("2_theme")
+
+[node name="Tools" type="HBoxContainer" parent="BuildControls" unique_id=1747475454]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="BuildTabs" type="TabContainer" parent="BuildControls/Tools" unique_id=718667981]
+unique_name_in_owner = true
+layout_mode = 2
+current_tab = 0
+use_hidden_tabs_for_min_size = true
+
+[node name="Edificios" type="HBoxContainer" parent="BuildControls/Tools/BuildTabs" unique_id=643342328]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+metadata/_tab_index = 0
+
+[node name="Red" type="Button" parent="BuildControls/Tools/BuildTabs/Edificios" unique_id=862549056]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(132, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Pulsa R para girar el módulo antes de colocarlo."
+text = "Casa"
+
+[node name="Green" type="Button" parent="BuildControls/Tools/BuildTabs/Edificios" unique_id=1714337907]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(132, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Pulsa R para girar el módulo antes de colocarlo."
+text = "Industria"
+
+[node name="Blue" type="Button" parent="BuildControls/Tools/BuildTabs/Edificios" unique_id=746909207]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(132, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Pulsa R para girar el módulo antes de colocarlo."
+text = "Comercio"
+
+[node name="Transporte" type="HBoxContainer" parent="BuildControls/Tools/BuildTabs" unique_id=1441454349]
+visible = false
+layout_mode = 2
+mouse_filter = 2
+metadata/_tab_index = 1
+
+[node name="TramTool" type="Button" parent="BuildControls/Tools/BuildTabs/Transporte" unique_id=1223887922]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(180, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Marca el origen y las paradas con clics. Pulsa Finalizar línea o Intro para confirmar. Esc para cancelar."
+toggle_mode = true
+text = "Tranvía"
+
+[node name="StreetTool" type="Button" parent="BuildControls/Tools/BuildTabs/Transporte" unique_id=274806373]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Traza una calle con clics. Los habitantes caminan el doble de rápido por ella. Pulsa Intro para finalizar o Esc para cancelar."
+toggle_mode = true
+text = "Calle peatonal"
+
+[node name="BulldozerTool" type="Button" parent="BuildControls/Tools" unique_id=158471116]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(98, 44)
+layout_mode = 2
+size_flags_vertical = 8
+tooltip_text = "Pulsa un edificio o una vía para demolerlos. Esc para salir."
+theme_type_variation = &"DemolishButton"
+toggle_mode = true
+text = "Demoler"
+
+[node name="LawsPanel" parent="." unique_id=1633688333 instance=ExtResource("5_laws")]
+material = SubResource("GlassMaterial")
+anchors_preset = 13
+anchor_left = 0.5
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -315.0
+offset_top = 82.0
+offset_right = 300.0
+offset_bottom = -138.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+
+[node name="EconomyPanel" parent="." instance=ExtResource("6_economy")]
+material = SubResource("GlassMaterial")
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -580.0
+offset_top = -286.0
+offset_right = 580.0
+offset_bottom = 286.0
+theme = ExtResource("2_theme")
+
+[node name="SessionOverlay" type="ColorRect" parent="." unique_id=1933995080]
+unique_name_in_owner = true
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+color = Color(0.05, 0.08, 0.13, 0.43)
+
+[node name="Center" type="CenterContainer" parent="SessionOverlay" unique_id=369363434]
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Panel" type="PanelContainer" parent="SessionOverlay/Center" unique_id=2035802689]
+material = SubResource("GlassMaterial")
+custom_minimum_size = Vector2(340, 0)
+layout_mode = 2
+
+[node name="Options" type="VBoxContainer" parent="SessionOverlay/Center/Panel" unique_id=1599482137]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SessionTitle" type="Label" parent="SessionOverlay/Center/Panel/Options" unique_id=1415261874]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Partida"
+horizontal_alignment = 1
+text_overrun_behavior = 3
+
+[node name="SaveCity" type="Button" parent="SessionOverlay/Center/Panel/Options" unique_id=2034254553]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Guardar partida"
+
+[node name="LeaveCity" type="Button" parent="SessionOverlay/Center/Panel/Options" unique_id=2068252903]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Volver al menú principal"
+
+[node name="ResumeCity" type="Button" parent="SessionOverlay/Center/Panel/Options" unique_id=1766206070]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Continuar"
+
+[node name="SaveAndLeave" type="Button" parent="SessionOverlay/Center/Panel/Options" unique_id=653546091]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Guardar y salir"
+
+[node name="DiscardCity" type="Button" parent="SessionOverlay/Center/Panel/Options" unique_id=1642266661]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Salir sin guardar"
+
+[node name="CancelLeave" type="Button" parent="SessionOverlay/Center/Panel/Options" unique_id=24605667]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Cancelar"
+
+[node name="SessionMessage" type="Label" parent="SessionOverlay/Center/Panel/Options" unique_id=117287750]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+autowrap_mode = 2
+
+[connection signal="value_changed" from="TramPanel/Settings/FareSlider" to="." method="_on_fare_changed"]
+[connection signal="value_changed" from="TramPanel/Settings/TrainSlider" to="." method="_on_train_count_changed"]
+[connection signal="value_changed" from="TramPanel/Settings/WagonSlider" to="." method="_on_wagon_count_changed"]
+[connection signal="pressed" from="TramPanel/Settings/Close" to="." method="close_tram_panel"]
+[connection signal="pressed" from="BuildingPanel/Details/Header/Close" to="." method="close_building_panel"]
+[connection signal="tab_changed" from="BuildControls/Tools/BuildTabs" to="." method="_on_build_tab_changed"]
+[connection signal="pressed" from="BuildControls/Tools/BuildTabs/Edificios/Red" to="." method="_request_build" binds= [0]]
+[connection signal="pressed" from="BuildControls/Tools/BuildTabs/Edificios/Green" to="." method="_request_build" binds= [1]]
+[connection signal="pressed" from="BuildControls/Tools/BuildTabs/Edificios/Blue" to="." method="_request_build" binds= [2]]
+[connection signal="toggled" from="BuildControls/Tools/BuildTabs/Transporte/TramTool" to="." method="_on_tram_toggled"]
+[connection signal="toggled" from="BuildControls/Tools/BuildTabs/Transporte/StreetTool" to="." method="_on_street_toggled"]
+[connection signal="toggled" from="BuildControls/Tools/BulldozerTool" to="." method="_on_bulldozer_toggled"]

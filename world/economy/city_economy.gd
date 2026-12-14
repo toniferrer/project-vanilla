@@ -1,0 +1,243 @@
+extends RefCounted
+
+signal money_changed(balance: int)
+signal population_changed(total: int)
+signal average_wealth_changed(average: float)
+signal available_jobs_changed(total: int)
+signal daily_income_changed
+signal monetary_state_changed
+
+const Building := preload("res://buildings/building.gd")
+const Currency := preload("res://world/economy/currency.gd")
+const CityLaws := preload("res://laws/city_laws.gd")
+const STARTING_MONEY := 10 * Building.CONSTRUCTION_COST
+const DAYS_PER_YEAR := 360
+const GDP_WINDOW := 30
+const INITIAL_EUROS_PER_CROWN := 0.10
+const GOLD_EUROS_PER_KG := 100_000
+const MIN_INFLATION := -2.0
+const MIN_FACTOR := 1.0e-12
+const MAX_FACTOR := 1.0e12
+const MAX_AMOUNT := 9_007_199_254_740_991
+
+enum Reserve { EURO, GOLD }
+
+var money := STARTING_MONEY
+var annual_inflation := 0.0
+var euros_per_crown := INITIAL_EUROS_PER_CROWN
+var euro_cents := 0
+var gold_grams := 0
+var issued_today := 0
+var demolished_output_today := 0
+var price_index := 1.0
+var gdp_history: Array[int] = []
+var annual_gdp := 0.0
+var rent_income_today := 0
+var ticket_income_today := 0
+var rent_income_yesterday := 0
+var transport_balance_yesterday := 0
+var average_wealth := 0.0:
+	set(value):
+		average_wealth = value
+		average_wealth_changed.emit(value)
+var _laws: CityLaws
+var _population := 0
+var _working_age_population := 0
+var _jobs := 0
+
+
+func can_afford(cost: int) -> bool:
+	return money >= cost
+
+
+func change_money(change: int) -> void:
+	money += change
+	money_changed.emit(money)
+
+
+func _init(laws: CityLaws) -> void:
+	_laws = laws
+
+
+func indexed_price(base_price: int) -> int:
+	return maxi(1, roundi(base_price * price_index)) if base_price > 0 else 0
+
+
+func _update_gdp() -> void:
+	var total := 0.0
+	for output in gdp_history:
+		total += output
+	annual_gdp = total * DAYS_PER_YEAR / gdp_history.size() if not gdp_history.is_empty() else 0.0
+
+
+func forecast_inflation(additional_issue := 0) -> float:
+	var pressure := 0.0
+	if annual_gdp > 0.0:
+		var reserves_in_euros := float(euro_cents) / Currency.UNIT + float(gold_grams) / 1000.0 * GOLD_EUROS_PER_KG
+		var reserve_coverage := reserves_in_euros / euros_per_crown * Currency.UNIT / annual_gdp
+		pressure = 100.0 * (issued_today + additional_issue) / annual_gdp - minf(2.0, 2.0 * reserve_coverage)
+	return maxf(lerpf(annual_inflation, pressure, 0.1), MIN_INFLATION)
+
+
+func close_monetary_day(output: int, starts_year: bool) -> void:
+	gdp_history.append(output + demolished_output_today)
+	demolished_output_today = 0
+	if gdp_history.size() > GDP_WINDOW:
+		gdp_history.pop_front()
+	_update_gdp()
+	annual_inflation = forecast_inflation()
+	issued_today = 0
+	var annual_factor := 1.0 + annual_inflation / 100.0
+	euros_per_crown = clampf(euros_per_crown / pow(annual_factor, 1.0 / DAYS_PER_YEAR), MIN_FACTOR, MAX_FACTOR)
+	if starts_year:
+		price_index = clampf(price_index * annual_factor, MIN_FACTOR, MAX_FACTOR)
+	monetary_state_changed.emit()
+
+
+func can_issue(amount: int) -> bool:
+	return annual_gdp > 0.0 and amount > 0 and amount <= MAX_AMOUNT - issued_today and amount <= MAX_AMOUNT - money
+
+
+func issue(amount: int) -> bool:
+	if not can_issue(amount):
+		return false
+	issued_today += amount
+	change_money(amount)
+	monetary_state_changed.emit()
+	return true
+
+
+func reserve_amount(asset: Reserve) -> int:
+	return euro_cents if asset == Reserve.EURO else gold_grams
+
+
+# The input is in euro cents or grams. The quote is in city cents.
+func reserve_quote(asset: Reserve, amount: int, buying: bool) -> int:
+	if amount <= 0 or amount > MAX_AMOUNT:
+		return 0
+	var euro_cents_per_unit := 1 if asset == Reserve.EURO else GOLD_EUROS_PER_KG * Currency.UNIT / 1000
+	var raw := float(amount) * euro_cents_per_unit / euros_per_crown
+	if not is_finite(raw) or raw > MAX_AMOUNT:
+		return 0
+	# Snap floating-point noise around whole cents before directional rounding.
+	var nearest := roundf(raw)
+	if absf(raw - nearest) <= 1.0e-9 and nearest > 0:
+		raw = nearest
+	return ceili(raw) if buying else floori(raw)
+
+
+func can_trade(asset: Reserve, amount: int, buying: bool) -> bool:
+	var quote := reserve_quote(asset, amount, buying)
+	if quote <= 0:
+		return false
+	if buying:
+		return can_afford(quote) and amount <= MAX_AMOUNT - reserve_amount(asset)
+	return amount <= reserve_amount(asset) and quote <= MAX_AMOUNT - money
+
+
+func trade(asset: Reserve, amount: int, buying: bool) -> bool:
+	if not can_trade(asset, amount, buying):
+		return false
+	var change := amount if buying else -amount
+	if asset == Reserve.EURO:
+		euro_cents += change
+	else:
+		gold_grams += change
+	var quote := reserve_quote(asset, amount, buying)
+	change_money(-quote if buying else quote)
+	monetary_state_changed.emit()
+	return true
+
+
+func save_monetary_state() -> Dictionary:
+	return {
+		"annual_inflation": annual_inflation, "euros_per_crown": euros_per_crown,
+		"euro_cents": euro_cents, "gold_grams": gold_grams, "issued_today": issued_today,
+		"price_index": price_index, "gdp_history": gdp_history.duplicate(),
+		"demolished_output_today": demolished_output_today,
+	}
+
+
+func restore_monetary_state(state: Dictionary) -> void:
+	if state.is_empty():
+		return
+	annual_inflation = float(state.annual_inflation)
+	euros_per_crown = float(state.euros_per_crown)
+	euro_cents = int(state.euro_cents)
+	gold_grams = int(state.gold_grams)
+	issued_today = int(state.issued_today)
+	price_index = float(state.price_index)
+	demolished_output_today = int(state.get("demolished_output_today", 0))
+	gdp_history.clear()
+	for output: Variant in state.gdp_history:
+		gdp_history.append(int(output))
+	_update_gdp()
+
+
+func collect_ticket(amount: int) -> void:
+	ticket_income_today += amount
+	change_money(amount)
+	daily_income_changed.emit()
+
+
+func close_day(tram_maintenance: int) -> void:
+	rent_income_yesterday = rent_income_today
+	transport_balance_yesterday = ticket_income_today - tram_maintenance
+	if tram_maintenance > 0:
+		change_money(-tram_maintenance)
+	rent_income_today = 0
+	ticket_income_today = 0
+	daily_income_changed.emit()
+
+
+func change_jobs(change: int) -> void:
+	_jobs += change
+	available_jobs_changed.emit(_jobs - _working_age_population)
+
+
+func add_working_age_resident() -> void:
+	set_working_age_population(_working_age_population + 1)
+
+
+func set_working_age_population(total: int) -> void:
+	_working_age_population = total
+	available_jobs_changed.emit(_jobs - _working_age_population)
+
+
+func add_resident(resident: Building.Inhabitant) -> void:
+	resident.rent_due.connect(_collect_rent.bind(resident))
+	_population += 1
+	if resident.can_work():
+		add_working_age_resident()
+	population_changed.emit(_population)
+
+
+func remove_resident(resident: Building.Inhabitant) -> void:
+	resident.rent_due.disconnect(_collect_rent.bind(resident))
+	_population -= 1
+	if resident.can_work():
+		_working_age_population -= 1
+		available_jobs_changed.emit(_jobs - _working_age_population)
+	population_changed.emit(_population)
+
+
+func _collect_rent(resident: Building.Inhabitant) -> void:
+	var rent := housing_rent()
+	resident.record_rent_payment(resident.money >= rent or rent == 0)
+	resident.money -= rent
+	collect_rent(rent)
+
+
+func collect_rent(amount: int) -> void:
+	rent_income_today += amount
+	change_money(amount)
+	daily_income_changed.emit()
+
+
+func sample_average_wealth(resident_wealth: int) -> void:
+	average_wealth = float(resident_wealth) / (_population * Currency.UNIT) if _population > 0 else 0.0
+
+
+func housing_rent() -> int:
+	var amount: Variant = _laws.active_value(CityLaws.HOUSING_RENT)
+	return 0 if amount == null else int(amount)

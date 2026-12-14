@@ -1,0 +1,109 @@
+[gd_scene format=3 uid="uid://cjy6e4he673nr"]
+
+[ext_resource type="Script" uid="uid://cfgkulss0ikml" path="res://ui/main_menu.gd" id="1"]
+[ext_resource type="Theme" uid="uid://bclxm4b5hufbs" path="res://ui/glass_theme.tres" id="2"]
+[ext_resource type="Shader" uid="uid://d1jmfb1psf7on" path="res://ui/glass_surface.gdshader" id="3"]
+
+[sub_resource type="Gradient" id="BackgroundGradient"]
+colors = PackedColorArray(0.18, 0.29, 0.42, 1, 0.06, 0.1, 0.17, 1)
+
+[sub_resource type="GradientTexture2D" id="BackgroundTexture"]
+gradient = SubResource("BackgroundGradient")
+fill_to = Vector2(0.85, 1)
+
+[sub_resource type="ShaderMaterial" id="GlassMaterial"]
+shader = ExtResource("3")
+
+[node name="MainMenu" type="Control" unique_id=758768822]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2")
+script = ExtResource("1")
+
+[node name="Background" type="TextureRect" parent="." unique_id=549982949]
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = SubResource("BackgroundTexture")
+expand_mode = 1
+
+[node name="Backdrop" type="BackBufferCopy" parent="." unique_id=289409378]
+copy_mode = 2
+
+[node name="Center" type="CenterContainer" parent="." unique_id=306894357]
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Panel" type="PanelContainer" parent="Center" unique_id=1353555541]
+material = SubResource("GlassMaterial")
+custom_minimum_size = Vector2(392, 0)
+layout_mode = 2
+
+[node name="Options" type="VBoxContainer" parent="Center/Panel" unique_id=1941924234]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="Center/Panel/Options" unique_id=2001197145]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 25
+text = "ProjectVanilla"
+horizontal_alignment = 1
+
+[node name="NewCity" type="Button" parent="Center/Panel/Options" unique_id=1379141396]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Nueva partida"
+
+[node name="LoadCity" type="Button" parent="Center/Panel/Options" unique_id=20377654]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Cargar partida"
+
+[node name="CityName" type="LineEdit" parent="Center/Panel/Options" unique_id=1511800581]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+placeholder_text = "Nombre de la ciudad"
+max_length = 48
+
+[node name="Slots" type="ItemList" parent="Center/Panel/Options" unique_id=1220891688]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 172)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+
+[node name="Confirm" type="Button" parent="Center/Panel/Options" unique_id=1356917433]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Empezar"
+
+[node name="Back" type="Button" parent="Center/Panel/Options" unique_id=1368536727]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Volver"
+
+[node name="Message" type="Label" parent="Center/Panel/Options" unique_id=304585966]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+autowrap_mode = 2

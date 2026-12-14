@@ -1,0 +1,103 @@
+[gd_scene format=3 uid="uid://cymod5oc0e3wy"]
+
+[ext_resource type="Script" uid="uid://dymhvqt63hl8d" path="res://world/map_camera.gd" id="1_camera"]
+[ext_resource type="PackedScene" uid="uid://l8lasjtgpn74" path="res://buildings/building_module.tscn" id="2_building"]
+[ext_resource type="PackedScene" uid="uid://pggxa02pa06g" path="res://ui/game_ui.tscn" id="3_ui"]
+[ext_resource type="Script" uid="uid://gxhgvv2vdisy" path="res://world/map.gd" id="4_map"]
+[ext_resource type="Script" uid="uid://dasi8olc1d7gi" path="res://world/transport/walking_trails.gd" id="5_trails"]
+[ext_resource type="Script" uid="uid://beqlcrv4speo2" path="res://inhabitants/inhabitant_overlap.gd" id="6_overlap"]
+[ext_resource type="Script" uid="uid://bkh5wajteop2o" path="res://buildings/residential.gd" id="7_residential"]
+[ext_resource type="Script" uid="uid://64fmc7c5m74b" path="res://world/external_connection.gd" id="8_connection"]
+[ext_resource type="Shader" uid="uid://gcrlws36460y" path="res://world/ground_surface.gdshader" id="9_ground"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ground"]
+shader = ExtResource("9_ground")
+
+[node name="Map" type="Node2D" unique_id=145144093]
+process_mode = 3
+script = ExtResource("4_map")
+
+[node name="Daylight" type="CanvasModulate" parent="." unique_id=760187203]
+
+[node name="Ground" type="Polygon2D" parent="." unique_id=1471295499]
+z_index = -2
+material = SubResource("ShaderMaterial_ground")
+polygon = PackedVector2Array(-6144, -6144, 6144, -6144, 6144, 6144, -6144, 6144)
+
+[node name="Courtyards" type="Node2D" parent="." unique_id=1575654787]
+z_index = -2
+material = SubResource("ShaderMaterial_ground")
+instance_shader_parameters/courtyard = true
+
+[node name="CourtyardTrees" type="Node2D" parent="Courtyards" unique_id=529588898]
+
+[node name="BuildGrid" type="Node2D" parent="." unique_id=1545850391]
+visible = false
+z_index = -2
+
+[node name="WalkingTrails" type="Node2D" parent="." unique_id=1316459454]
+process_mode = 1
+z_index = -2
+script = ExtResource("5_trails")
+
+[node name="PedestrianStreets" type="Node2D" parent="." unique_id=424869938]
+
+[node name="TramLines" type="Node2D" parent="." unique_id=693124222]
+process_mode = 1
+
+[node name="LineDraft" type="Line2D" parent="." unique_id=355124785]
+z_index = 1
+joint_mode = 2
+antialiased = true
+
+[node name="LinePreview" type="Line2D" parent="." unique_id=1105221106]
+visible = false
+z_index = 1
+joint_mode = 2
+antialiased = true
+
+[node name="LineOrigin" type="Polygon2D" parent="." unique_id=1122372176]
+visible = false
+z_index = 1
+color = Color(0.95, 0.72, 0.08, 1)
+polygon = PackedVector2Array(0, -7, 7, 0, 0, 7, -7, 0)
+
+[node name="Buildings" type="Node2D" parent="." unique_id=93849978]
+process_mode = 1
+
+[node name="InitialResidence" parent="Buildings" unique_id=1106398232 instance=ExtResource("2_building")]
+script = ExtResource("7_residential")
+
+[node name="BuildPreview" type="Polygon2D" parent="Buildings" unique_id=1328340317]
+visible = false
+z_index = 1
+
+[node name="LineSnapMarker" type="Node2D" parent="." unique_id=435116805]
+visible = false
+z_index = 2
+
+[node name="ExternalConnection" type="Node2D" parent="." unique_id=553230584]
+z_index = 2
+position = Vector2(0, -6144)
+script = ExtResource("8_connection")
+
+[node name="Camera2D" type="Camera2D" parent="." unique_id=1005976658]
+limit_left = -6144
+limit_top = -6144
+limit_right = 6144
+limit_bottom = 6144
+script = ExtResource("1_camera")
+
+[node name="InhabitantBadges" type="CanvasLayer" parent="." unique_id=1978862134]
+
+[node name="InhabitantOverlap" type="Node2D" parent="InhabitantBadges" unique_id=907242621]
+process_priority = 2
+script = ExtResource("6_overlap")
+
+[node name="GameUI" parent="." unique_id=1173126774 instance=ExtResource("3_ui")]
+layer = 2
+
+[connection signal="build_requested" from="GameUI" to="." method="_select_build_kind"]
+[connection signal="bulldozer_toggled" from="GameUI" to="." method="_set_bulldozer_mode"]
+[connection signal="street_toggled" from="GameUI" to="." method="_on_street_tool_toggled"]
+[connection signal="tram_toggled" from="GameUI" to="." method="_on_tram_tool_toggled"]

@@ -1,0 +1,119 @@
+extends "res://buildings/building.gd"
+
+const CUSTOMER_CAPACITY := 10
+const JOB_CAPACITY := 2
+const STOCK_PER_PLACE := 3
+const IMPORT_PRICE := 90
+const ACTIVITY := {"sold": 0, "revenue": 0, "cost": 0}
+const CLOSING := {"sold": 0, "revenue": 0, "cost": 0, "local": 0, "imported": 0}
+
+var balance := 0
+var inventory := 0
+var stock_value := 0
+var today := ACTIVITY.duplicate()
+var yesterday: Dictionary = {}
+
+var _employment: ServiceQueue
+
+
+func kind() -> Kind:
+	return Kind.COMMERCIAL
+
+
+func module_capacity() -> int:
+	return CUSTOMER_CAPACITY
+
+
+func module_job_capacity() -> int:
+	return JOB_CAPACITY
+
+
+func daily_rent(rate: int) -> int:
+	return rate * (group_capacity() / CUSTOMER_CAPACITY)
+
+
+func employment_service() -> ServiceQueue:
+	return _employment
+
+
+func complete_shift(wage: int) -> void:
+	balance -= wage
+
+
+func set_group_capacity(capacity: int, residents: int, jobs: int) -> void:
+	super.set_group_capacity(capacity, residents, jobs)
+	if jobs == 0:
+		_employment = null
+	elif _employment == null:
+		_employment = ServiceQueue.new(jobs)
+	else:
+		_employment.set_capacity(jobs)
+
+
+func stock_target() -> int:
+	return group_capacity() * STOCK_PER_PLACE
+
+
+func order_size() -> int:
+	return maxi(0, stock_target() - inventory)
+
+
+func try_sell_food(budget: int, price := Inhabitant.FOOD_PRICE) -> bool:
+	if inventory == 0 or budget < price:
+		return false
+	# Keep the remaining value in cents so rounding never creates or loses stock value.
+	var cost := roundi(float(stock_value) / inventory)
+	stock_value -= cost
+	inventory -= 1
+	balance += price
+	today.sold += 1
+	today.revenue += price
+	today.cost += cost
+	return true
+
+
+func settle_day(local_units: int, local_price: int, import_price := IMPORT_PRICE) -> void:
+	var imported := order_size() - local_units
+	var purchase_cost := local_units * local_price + imported * import_price
+	inventory += local_units + imported
+	stock_value += purchase_cost
+	balance -= purchase_cost
+	yesterday = today
+	yesterday["local"] = local_units
+	yesterday["imported"] = imported
+	today = ACTIVITY.duplicate()
+
+
+func absorb_business(other: Node) -> void:
+	balance += other.balance
+	inventory += other.inventory
+	stock_value += other.stock_value
+	_merge_business_stats(today, other.today)
+	if not other.yesterday.is_empty():
+		if yesterday.is_empty():
+			yesterday = CLOSING.duplicate()
+		_merge_business_stats(yesterday, other.yesterday)
+	other.balance = 0
+	other.inventory = 0
+	other.stock_value = 0
+	other.today = ACTIVITY.duplicate()
+	other.yesterday = {}
+
+
+func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dictionary) -> Dictionary:
+	var state := super.save_state(indices, resident_keys, family_ids)
+	if _entrance == self:
+		state["business"] = {
+			"balance": balance, "inventory": inventory, "stock_value": stock_value,
+			"today": today.duplicate(), "yesterday": yesterday.duplicate(),
+		}
+	return state
+
+
+func restore_business(state: Dictionary) -> void:
+	balance = int(state.get("balance", 0))
+	inventory = int(state.get("inventory", 0))
+	stock_value = int(state.get("stock_value", 0))
+	today = _read_business_stats(ACTIVITY, state.get("today", {}))
+	var closing: Dictionary = state.get("yesterday", {})
+	yesterday = {} if closing.is_empty() else _read_business_stats(CLOSING, closing)
