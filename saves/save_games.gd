@@ -191,6 +191,7 @@ func _valid_walking_marks(marks: Variant) -> bool:
 func _valid_city(city: Variant) -> bool:
 	if not city is Dictionary or not _integer(city.get("day"), 1) \
 			or not _number(city.get("elapsed")) or city.elapsed < 0 or city.elapsed >= DAY_DURATION \
+			or not _integer(city.get("game_speed", 1), 1, 4) \
 			or not _integer(city.get("balance")) \
 			or not _vector(city.get("camera")) or not _number(city.get("zoom")) \
 			or city.zoom < 0.25 or city.zoom > 4.0 or not _integer(city.get("next_line"), 1):

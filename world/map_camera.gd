@@ -13,7 +13,7 @@ func _process(delta: float) -> void:
 		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
 	)
-	position += direction.normalized() * PAN_SPEED * delta / zoom.x
+	position += direction.normalized() * PAN_SPEED * delta / (zoom.x * Engine.time_scale)
 	_keep_inside_map()
 
 

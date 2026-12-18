@@ -20,6 +20,8 @@ const Trails := preload("res://world/transport/walking_trails.gd")
 const TramLine := preload("res://world/transport/tram_line.gd")
 const PedestrianStreet := preload("res://world/transport/pedestrian_street.gd")
 const CityEconomy := preload("res://world/economy/city_economy.gd")
+const Currency := preload("res://world/economy/currency.gd")
+const GlassTheme := preload("res://ui/glass_theme.tres")
 const CityLaws := preload("res://laws/city_laws.gd")
 const PREVIEW_OPACITY := 0.45
 const BLOCKED_PREVIEW_COLOR := Color(0.25, 0.25, 0.25, PREVIEW_OPACITY)
@@ -70,6 +72,7 @@ var _selected_building: Building
 var _day := 1
 var _session_menu_open := false
 var _day_elapsed := 0.0
+var _game_speed := 1
 var _wellbeing := 100
 var _negative_balances_yesterday := 0
 var _age_counts_pending := false
@@ -104,6 +107,9 @@ var _street_routes := Routes.new(PedestrianStreet.STREET_WIDTH / 2.0, 0.0)
 @onready var _preview: Polygon2D = $Buildings/BuildPreview
 var _preview_entrance: Polygon2D
 @onready var _external_connection := $ExternalConnection
+@onready var _base_time_scale := Engine.time_scale
+@onready var _base_physics_ticks := Engine.physics_ticks_per_second
+@onready var _base_physics_steps := Engine.max_physics_steps_per_frame
 
 
 func _ready() -> void:
@@ -128,6 +134,7 @@ func _ready() -> void:
 	_ui.bind_economy(_economy)
 	_laws.changed.connect(_on_law_changed)
 	_ui.session_menu_changed.connect(_set_session_menu_open)
+	_ui.game_speed_changed.connect(_set_game_speed)
 	_ui.save_requested.connect(_save_game)
 	_ui.leave_requested.connect(_leave_game)
 	_ui.building_panel_closed.connect(_clear_building_selection)
@@ -156,7 +163,20 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if is_node_ready():
+		Engine.time_scale = _base_time_scale
+		Engine.physics_ticks_per_second = _base_physics_ticks
+		Engine.max_physics_steps_per_frame = _base_physics_steps
 	_routes.finish_path_tasks()
+
+
+func _set_game_speed(multiplier: int) -> void:
+	_game_speed = multiplier
+	Engine.time_scale = _base_time_scale * multiplier
+	# Conserva la duración de cada paso de la simulación.
+	Engine.physics_ticks_per_second = _base_physics_ticks * multiplier
+	Engine.max_physics_steps_per_frame = _base_physics_steps * multiplier
+	_ui.set_game_speed(multiplier)
 
 
 func _physics_process(delta: float) -> void:
@@ -662,6 +682,7 @@ func _update_construction_mode() -> void:
 	if active:
 		_ui.close_building_panel()
 	_build_grid.visible = active
+	_ui.set_build_capacity_hint(_placing, _build_kind)
 	get_tree().paused = active or _session_menu_open
 
 
@@ -1307,13 +1328,34 @@ func _can_place(location: Vector2) -> bool:
 
 func _place_building(location: Vector2) -> void:
 	_flush_walking_batches(_walking_tick + 1)
-	if not _placing or not _economy.can_afford(_economy.indexed_price(Building.CONSTRUCTION_COST)) or not _can_place(location):
+	var cost := _economy.indexed_price(Building.CONSTRUCTION_COST)
+	if not _placing or not _economy.can_afford(cost) or not _can_place(location):
 		return
 
 	var building := _instantiate_building(_build_kind, location, _build_turns)
 	_register_building(building)
 	_finish_placement()
-	_economy.change_money(-_economy.indexed_price(Building.CONSTRUCTION_COST))
+	_economy.change_money(-cost)
+	_show_construction_cost(cost, building.to_global(Vector2(0, _square[0].y)))
+
+
+func _show_construction_cost(cost: int, anchor: Vector2) -> void:
+	var label := Label.new()
+	label.theme = GlassTheme
+	label.text = Currency.format_amount(-cost, true)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.z_index = 3
+	label.add_theme_font_size_override("font_size", 24)
+	label.add_theme_color_override("font_color", GlassTheme.get_color(&"negative_balance", &"BalanceText"))
+	label.add_theme_color_override("font_outline_color", Color(0.07, 0.11, 0.17))
+	label.add_theme_constant_override("outline_size", 6)
+	var material := CanvasItemMaterial.new()
+	material.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
+	label.material = material
+	add_child(label)
+	label.scale = Vector2.ONE / $Camera2D.zoom
+	label.global_position = anchor - (label.size * Vector2(0.5, 1.0) + Vector2(0, 6)) * label.scale
+	get_tree().create_timer(2.0, true, false, true).timeout.connect(label.queue_free)
 
 
 func _instantiate_building(kind: Building.Kind, location: Vector2, entrance_turns: int) -> Building:
@@ -1513,6 +1555,7 @@ func _capture_city() -> Dictionary:
 		})
 	return {
 		"day": _day, "elapsed": _day_elapsed, "balance": _economy.money, "laws": _laws.save_state(),
+		"game_speed": _game_speed,
 		"rent_income_today": _economy.rent_income_today, "ticket_income_today": _economy.ticket_income_today,
 		"rent_income_yesterday": _economy.rent_income_yesterday,
 		"transport_balance_yesterday": _economy.transport_balance_yesterday,
@@ -1531,6 +1574,7 @@ func _restore_city(city: Dictionary) -> void:
 	_courtyards.queue_redraw()
 	_day = int(city.day)
 	_day_elapsed = float(city.elapsed)
+	_set_game_speed(int(city.get("game_speed", 1)))
 	_wellbeing = int(city.get("wellbeing", 100))
 	_negative_balances_yesterday = int(city.get("negative_balances_yesterday", 0)) if city.has("families") else -1
 	_trails.restore_state(city.get("walking_marks", []))

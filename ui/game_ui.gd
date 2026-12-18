@@ -6,6 +6,7 @@ signal street_toggled(enabled: bool)
 signal bulldozer_toggled(enabled: bool)
 signal build_tab_changed(tab: int)
 signal session_menu_changed(open: bool)
+signal game_speed_changed(multiplier: int)
 signal save_requested
 signal leave_requested(save_first: bool)
 signal building_panel_closed
@@ -21,6 +22,7 @@ const CityEconomy := preload("res://world/economy/city_economy.gd")
 const EconomyPanel := preload("res://ui/economy_panel.gd")
 const Industry := preload("res://buildings/industrial.gd")
 const Commerce := preload("res://buildings/commercial.gd")
+const Residential := preload("res://buildings/residential.gd")
 const PedestrianStreet := preload("res://world/transport/pedestrian_street.gd")
 const BUILDING_TITLES := ["Vivienda", "Industria", "Comercio"]
 const BUILDING_CAPTIONS := ["Ocupación", "Capacidad", "En atención"]
@@ -41,6 +43,7 @@ var _building_residents_loaded := false
 @onready var _economy_panel: EconomyPanel = $EconomyPanel
 @onready var _day_count: Label = %DayCount
 @onready var _clock: Label = %Clock
+@onready var _game_speed: OptionButton = %GameSpeed
 @onready var _build_buttons: Array[Button] = [%Red, %Green, %Blue]
 @onready var _tram_panel: PanelContainer = $TramPanel
 @onready var _building_panel: PanelContainer = $BuildingPanel
@@ -54,6 +57,7 @@ func _ready() -> void:
 		icon.region = Rect2(index * 24, 0, 24, 24)
 		_building_icons.append(icon)
 	%SessionButton.pressed.connect(_open_session_menu)
+	_game_speed.item_selected.connect(_on_game_speed_selected)
 	%SaveCity.pressed.connect(func() -> void: save_requested.emit())
 	%LeaveCity.pressed.connect(_show_leave_confirmation.bind(true))
 	%ResumeCity.pressed.connect(_close_session_menu)
@@ -82,6 +86,14 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_position_hud_popovers)
 	%FareSlider.max_value = TramLine.MAX_FARE
 	%WagonSlider.max_value = TramLine.MAX_WAGONS
+
+
+func set_game_speed(multiplier: int) -> void:
+	_game_speed.select(_game_speed.get_item_index(multiplier))
+
+
+func _on_game_speed_selected(index: int) -> void:
+	game_speed_changed.emit(_game_speed.get_item_id(index))
 
 
 func _make_swatch(color: Color) -> ImageTexture:
@@ -507,6 +519,7 @@ func covers_pointer(viewport_position: Vector2) -> bool:
 			return true
 	return (
 		%SessionOverlay.visible
+		or _game_speed.get_popup().visible
 		or $RightHUD/SessionPanel.get_global_rect().has_point(viewport_position)
 		or $PolicyButtons.get_global_rect().has_point(viewport_position)
 		or (_economy_panel.visible and _economy_panel.get_global_rect().has_point(viewport_position))
@@ -523,6 +536,26 @@ func _on_build_tab_changed(tab: int) -> void:
 
 func _request_build(kind_index: int) -> void:
 	build_requested.emit(kind_index as Building.Kind)
+
+
+func set_build_capacity_hint(placing: bool, kind: Building.Kind) -> void:
+	var hint: Label = %BuildCapacityHint
+	var message := ""
+	if placing:
+		match kind:
+			Building.Kind.RESIDENTIAL:
+				message = "En cada módulo de vivienda caben %d personas." % Residential.CAPACITY
+			Building.Kind.INDUSTRIAL:
+				message = "Cada módulo de industria ofrece %d puestos de trabajo." % Industry.JOB_CAPACITY
+			Building.Kind.COMMERCIAL:
+				message = "Cada módulo de comercio admite %d clientes y ofrece %d puestos de trabajo." % [
+					Commerce.CUSTOMER_CAPACITY, Commerce.JOB_CAPACITY,
+				]
+	if hint.text == message:
+		return
+	hint.text = message
+	hint.visible = not message.is_empty()
+	$BuildControls.reset_size.call_deferred()
 
 
 func set_tram_active(active: bool) -> void:

@@ -755,6 +755,23 @@ layout_mode = 2
 text = "1/1/1"
 vertical_alignment = 1
 
+[node name="GameSpeed" type="OptionButton" parent="RightHUD/DayPanel/DayAndTime"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 31)
+layout_mode = 2
+tooltip_text = "Velocidad del juego"
+theme_type_variation = &"GlassOptionButton"
+selected = 0
+item_count = 4
+popup/item_0/text = "×1"
+popup/item_0/id = 1
+popup/item_1/text = "×2"
+popup/item_1/id = 2
+popup/item_2/text = "×3"
+popup/item_2/id = 3
+popup/item_3/text = "×4"
+popup/item_3/id = 4
+
 [node name="TramPanel" type="PanelContainer" parent="." unique_id=1732774921]
 visible = false
 material = SubResource("GlassMaterial")
@@ -999,24 +1016,34 @@ grow_horizontal = 2
 grow_vertical = 0
 theme = ExtResource("2_theme")
 
-[node name="Tools" type="HBoxContainer" parent="BuildControls" unique_id=1747475454]
+[node name="Content" type="VBoxContainer" parent="BuildControls"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="BuildCapacityHint" type="Label" parent="BuildControls/Content"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+horizontal_alignment = 1
+
+[node name="Tools" type="HBoxContainer" parent="BuildControls/Content" unique_id=1747475454]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 12
 
-[node name="BuildTabs" type="TabContainer" parent="BuildControls/Tools" unique_id=718667981]
+[node name="BuildTabs" type="TabContainer" parent="BuildControls/Content/Tools" unique_id=718667981]
 unique_name_in_owner = true
 layout_mode = 2
 current_tab = 0
 use_hidden_tabs_for_min_size = true
 
-[node name="Edificios" type="HBoxContainer" parent="BuildControls/Tools/BuildTabs" unique_id=643342328]
+[node name="Edificios" type="HBoxContainer" parent="BuildControls/Content/Tools/BuildTabs" unique_id=643342328]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 8
 metadata/_tab_index = 0
 
-[node name="Red" type="Button" parent="BuildControls/Tools/BuildTabs/Edificios" unique_id=862549056]
+[node name="Red" type="Button" parent="BuildControls/Content/Tools/BuildTabs/Edificios" unique_id=862549056]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(132, 44)
 layout_mode = 2
@@ -1024,7 +1051,7 @@ size_flags_horizontal = 3
 tooltip_text = "Pulsa R para girar el módulo antes de colocarlo."
 text = "Casa"
 
-[node name="Green" type="Button" parent="BuildControls/Tools/BuildTabs/Edificios" unique_id=1714337907]
+[node name="Green" type="Button" parent="BuildControls/Content/Tools/BuildTabs/Edificios" unique_id=1714337907]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(132, 44)
 layout_mode = 2
@@ -1032,7 +1059,7 @@ size_flags_horizontal = 3
 tooltip_text = "Pulsa R para girar el módulo antes de colocarlo."
 text = "Industria"
 
-[node name="Blue" type="Button" parent="BuildControls/Tools/BuildTabs/Edificios" unique_id=746909207]
+[node name="Blue" type="Button" parent="BuildControls/Content/Tools/BuildTabs/Edificios" unique_id=746909207]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(132, 44)
 layout_mode = 2
@@ -1040,13 +1067,13 @@ size_flags_horizontal = 3
 tooltip_text = "Pulsa R para girar el módulo antes de colocarlo."
 text = "Comercio"
 
-[node name="Transporte" type="HBoxContainer" parent="BuildControls/Tools/BuildTabs" unique_id=1441454349]
+[node name="Transporte" type="HBoxContainer" parent="BuildControls/Content/Tools/BuildTabs" unique_id=1441454349]
 visible = false
 layout_mode = 2
 mouse_filter = 2
 metadata/_tab_index = 1
 
-[node name="TramTool" type="Button" parent="BuildControls/Tools/BuildTabs/Transporte" unique_id=1223887922]
+[node name="TramTool" type="Button" parent="BuildControls/Content/Tools/BuildTabs/Transporte" unique_id=1223887922]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(180, 44)
 layout_mode = 2
@@ -1055,7 +1082,7 @@ tooltip_text = "Marca el origen y las paradas con clics. Pulsa Finalizar línea 
 toggle_mode = true
 text = "Tranvía"
 
-[node name="StreetTool" type="Button" parent="BuildControls/Tools/BuildTabs/Transporte" unique_id=274806373]
+[node name="StreetTool" type="Button" parent="BuildControls/Content/Tools/BuildTabs/Transporte" unique_id=274806373]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
@@ -1063,7 +1090,7 @@ tooltip_text = "Traza una calle con clics. Los habitantes caminan el doble de r�
 toggle_mode = true
 text = "Calle peatonal"
 
-[node name="BulldozerTool" type="Button" parent="BuildControls/Tools" unique_id=158471116]
+[node name="BulldozerTool" type="Button" parent="BuildControls/Content/Tools" unique_id=158471116]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(98, 44)
 layout_mode = 2
@@ -1184,10 +1211,10 @@ autowrap_mode = 2
 [connection signal="value_changed" from="TramPanel/Settings/WagonSlider" to="." method="_on_wagon_count_changed"]
 [connection signal="pressed" from="TramPanel/Settings/Close" to="." method="close_tram_panel"]
 [connection signal="pressed" from="BuildingPanel/Details/Header/Close" to="." method="close_building_panel"]
-[connection signal="tab_changed" from="BuildControls/Tools/BuildTabs" to="." method="_on_build_tab_changed"]
-[connection signal="pressed" from="BuildControls/Tools/BuildTabs/Edificios/Red" to="." method="_request_build" binds= [0]]
-[connection signal="pressed" from="BuildControls/Tools/BuildTabs/Edificios/Green" to="." method="_request_build" binds= [1]]
-[connection signal="pressed" from="BuildControls/Tools/BuildTabs/Edificios/Blue" to="." method="_request_build" binds= [2]]
-[connection signal="toggled" from="BuildControls/Tools/BuildTabs/Transporte/TramTool" to="." method="_on_tram_toggled"]
-[connection signal="toggled" from="BuildControls/Tools/BuildTabs/Transporte/StreetTool" to="." method="_on_street_toggled"]
-[connection signal="toggled" from="BuildControls/Tools/BulldozerTool" to="." method="_on_bulldozer_toggled"]
+[connection signal="tab_changed" from="BuildControls/Content/Tools/BuildTabs" to="." method="_on_build_tab_changed"]
+[connection signal="pressed" from="BuildControls/Content/Tools/BuildTabs/Edificios/Red" to="." method="_request_build" binds= [0]]
+[connection signal="pressed" from="BuildControls/Content/Tools/BuildTabs/Edificios/Green" to="." method="_request_build" binds= [1]]
+[connection signal="pressed" from="BuildControls/Content/Tools/BuildTabs/Edificios/Blue" to="." method="_request_build" binds= [2]]
+[connection signal="toggled" from="BuildControls/Content/Tools/BuildTabs/Transporte/TramTool" to="." method="_on_tram_toggled"]
+[connection signal="toggled" from="BuildControls/Content/Tools/BuildTabs/Transporte/StreetTool" to="." method="_on_street_toggled"]
+[connection signal="toggled" from="BuildControls/Content/Tools/BulldozerTool" to="." method="_on_bulldozer_toggled"]
