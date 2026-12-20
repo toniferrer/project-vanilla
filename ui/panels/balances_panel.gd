@@ -1,0 +1,51 @@
+extends PanelContainer
+
+const BalanceText := preload("res://ui/balance_text.gd")
+const CityLaws := preload("res://laws/city_laws.gd")
+
+var _balance_laws: CityLaws
+var _law_balance_rows: Dictionary = {}
+
+
+func bind_laws(laws: CityLaws) -> void:
+	_balance_laws = laws
+	var table: GridContainer = %RentToday.get_parent()
+	for id in CityLaws.BALANCE_LABELS:
+		var title: Label = %RentLabel.duplicate()
+		var today: RichTextLabel = %RentToday.duplicate()
+		var yesterday: RichTextLabel = %RentYesterday.duplicate()
+		for cell: Control in [title, today, yesterday]:
+			cell.unique_name_in_owner = false
+			table.add_child(cell)
+			cell.hide()
+		title.text = CityLaws.BALANCE_LABELS[id]
+		if id == CityLaws.MINOR_RENT_EXEMPTION:
+			title.mouse_filter = Control.MOUSE_FILTER_PASS
+			title.tooltip_text = "Importe que la ciudad dejó de cobrar. Ya está descontado del alquiler de vivienda."
+		_law_balance_rows[id] = [title, today, yesterday]
+
+
+func update_daily_balances(transport: int, rent: int, transport_yesterday: int, rent_yesterday: int,
+		laws_today: Dictionary, laws_yesterday: Dictionary) -> void:
+	%TransportToday.text = BalanceText.format_balance(self, transport, true, true)
+	%TransportYesterday.text = BalanceText.format_balance(self, transport_yesterday, true, true)
+	for id in _law_balance_rows:
+		var cells: Array = _law_balance_rows[id]
+		var active: bool = _balance_laws.active_value(id) != null
+		for cell: Control in cells:
+			cell.visible = active
+		if not active:
+			continue
+		var today := int(laws_today.get(id, 0))
+		var yesterday := int(laws_yesterday.get(id, 0))
+		cells[1].text = BalanceText.format_balance(self, today, true, true)
+		cells[2].text = BalanceText.format_balance(self, yesterday, true, true)
+		if id in CityLaws.RENT_LAWS:
+			rent -= today
+			rent_yesterday -= yesterday
+	var remaining_rent := rent != 0 or rent_yesterday != 0
+	%RentLabel.visible = remaining_rent
+	%RentToday.visible = remaining_rent
+	%RentYesterday.visible = remaining_rent
+	%RentToday.text = BalanceText.format_balance(self, rent, true, true)
+	%RentYesterday.text = BalanceText.format_balance(self, rent_yesterday, true, true)

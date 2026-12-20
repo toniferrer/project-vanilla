@@ -5,6 +5,9 @@ signal building_demolished(building: Polygon2D)
 signal building_entrance_closed(building: Polygon2D, exit_building: Polygon2D)
 signal tram_demolished(line: TramLine, replacement_number: int)
 
+const CitySnapshot := preload("res://saves/city_snapshot.gd")
+const BuildingConnectivity := preload("res://world/construction/building_connectivity.gd")
+const DailyAccounts := preload("res://world/economy/daily_accounts.gd")
 const BuildingScene := preload("res://buildings/building_module.tscn")
 const Building := preload("res://buildings/building.gd")
 const Residential := preload("res://buildings/residential.gd")
@@ -14,8 +17,13 @@ const BUILDING_SCRIPTS := [
 	Residential,
 	Industry,
 	Commerce,
+	preload("res://buildings/central_bank.gd"),
 ]
-const Routes := preload("res://inhabitants/resident_routes.gd")
+const PedestrianShader := preload("res://inhabitants/pedestrian.gdshader")
+const PedestrianAtlas := preload("res://inhabitants/pedestrian_atlas.png")
+const PEDESTRIAN_QUAD_SIZE := 14.0
+const CITIZEN_HIGHLIGHT_COLOR := Color("#8de9ff")
+const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const Trails := preload("res://world/transport/walking_trails.gd")
 const TramLine := preload("res://world/transport/tram_line.gd")
 const PedestrianStreet := preload("res://world/transport/pedestrian_street.gd")
@@ -23,26 +31,32 @@ const CityEconomy := preload("res://world/economy/city_economy.gd")
 const Currency := preload("res://world/economy/currency.gd")
 const GlassTheme := preload("res://ui/glass_theme.tres")
 const CityLaws := preload("res://laws/city_laws.gd")
-const PREVIEW_OPACITY := 0.45
-const BLOCKED_PREVIEW_COLOR := Color(0.25, 0.25, 0.25, PREVIEW_OPACITY)
+const Park := preload("res://buildings/park.gd")
+const BuildTool := preload("res://world/construction/build_tool.gd")
+const DemolitionTool := preload("res://world/construction/demolition_tool.gd")
 const DAY_DURATION := SaveGames.DAY_DURATION
 const DAYS_PER_MONTH := 30
 const MONTHS_PER_YEAR := 12
 const DAYS_PER_YEAR := CityEconomy.DAYS_PER_YEAR
 const HOURS_PER_DAY := 24
 const MINUTES_PER_DAY := HOURS_PER_DAY * 60
+const LOADING_ROUTE_WINDOW_HOURS := 0.5
+const LOADING_ROUTE_BUDGET_MSEC := 1500
 const DETAILED_WALK_MARGIN := 96.0
 const MIN_WALK_BATCH_TICKS := 4
 const WALK_BATCH_VARIANTS := 3
-const NIGHT_LIGHT := Color(0.52, 0.61, 0.82)
+const PHYSICS_FRAME_BUDGET_USEC := 7500.0
+const TRAIL_SAMPLE_BACKLOG := 2048
+const NIGHT_LIGHT := Color(0.38, 0.46, 0.68)
 const DAWN_LIGHT := Color(0.98, 0.80, 0.65)
 const DUSK_LIGHT := Color(1.0, 0.73, 0.53)
+const SHADOW_DIRECTION := Vector2(0.65, 0.76)
+const SHADOW_FEATHER := 3
 const MIN_LINE_LENGTH := 20.0
-const BUILD_GRID_SPACING := 24.0
 const COURTYARD_TREE_SPACING := 24.0
 const COURTYARD_TREE_MARGIN := 8.0
-const BUILD_GRID_SNAP_DISTANCE := 6.0
 const LINE_NODE_SNAP_RADIUS := 16.0
+const LINE_NODE_CELL_SIZE := 64.0
 const BUILD_GRID_COLOR := Color(0.24, 0.31, 0.40, 0.28)
 
 enum LineTool { NONE, TRAM, STREET }
@@ -51,50 +65,117 @@ class Arrival:
 	var inhabitant: Building.Inhabitant
 	var home: Residential
 	var slot: int
-	var revision := -1
-	var path := PackedVector2Array()
-	var waypoint := 1
 
-var _build_kind := Building.Kind.RESIDENTIAL
-var _placing := false
-var _build_turns := 0
-var _prefer_module_entrance := false
+
+class PedestrianBatch:
+	# Transform2D (8 valores) y datos personalizados (4 valores).
+	const STRIDE := 12
+	const INITIAL_CAPACITY := 64
+	var mesh := MultiMesh.new()
+	var buffer := PackedFloat32Array()
+	var count := 0
+
+
+	func _init(quad: QuadMesh, bounds: Rect2) -> void:
+		mesh.transform_format = MultiMesh.TRANSFORM_2D
+		mesh.use_custom_data = true
+		mesh.mesh = quad
+		var area := bounds.grow(32.0)
+		mesh.custom_aabb = AABB(Vector3(area.position.x, area.position.y, -1.0), Vector3(area.size.x, area.size.y, 2.0))
+
+
+	func append(point: Vector2, appearance: Color) -> void:
+		if count == mesh.instance_count:
+			var capacity := maxi(INITIAL_CAPACITY, count * 2)
+			buffer.resize(capacity * STRIDE)
+			for index in range(count, capacity):
+				buffer[index * STRIDE] = 1.0
+				buffer[index * STRIDE + 5] = 1.0
+			mesh.instance_count = capacity
+		var offset := count * STRIDE
+		buffer[offset + 3] = point.x
+		buffer[offset + 7] = point.y
+		buffer[offset + 8] = appearance.r
+		buffer[offset + 9] = appearance.g
+		buffer[offset + 10] = appearance.b
+		buffer[offset + 11] = appearance.a
+		count += 1
+
+
+	func publish() -> void:
+		if count > 0:
+			mesh.buffer = buffer
+		if mesh.visible_instance_count != count:
+			mesh.visible_instance_count = count
+
 
 var _line_tool := LineTool.NONE
 var _line_points := PackedVector2Array()
 var _line_markers := PackedInt32Array()
 var _line_preview_destination := Vector2.ZERO
 var _line_preview_revision := -1
-var _bulldozer_active := false
 var _building_entrances: Dictionary[Building, Building] = {}
+var _modules_by_entrance: Dictionary[Building, Dictionary] = {}
+var _restoring_resident_slots := false
+var _vacant_homes: Array[Residential] = []
+var _factory_entrances: Array[Industry] = []
+var _shop_entrances: Array[Commerce] = []
+var _line_node_cells: Dictionary[LineTool, Dictionary] = {}
+var _has_central_bank := false
 var _courtyard_lawn: Array[Rect2] = []
+var _courtyard_geometry_dirty := true
+var _courtyard_canopies := PackedVector2Array()
+var _shadow_minute := -1
+var _headlight_daylight := -1.0
+var _overview := false
+var _pedestrian_material: ShaderMaterial
+var _resident_batch: PedestrianBatch
+var _arrival_batch: PedestrianBatch
+var _shadow_offset := Vector2.ZERO
+var _building_shadow: Texture2D
+var _tree_shadow: Texture2D
+var _shelter_shadow: Texture2D
 var _selected_building: Building
+var _selected_citizen: Building.Inhabitant
 var _day := 1
+var _loading_city := false
 var _session_menu_open := false
 var _day_elapsed := 0.0
+var _notification_elapsed := 0.0
 var _game_speed := 1
+var _simulation_paused := false
 var _wellbeing := 100
 var _negative_balances_yesterday := 0
 var _age_counts_pending := false
 var _arrivals: Array[Arrival] = []
 var _walking_tick := 0
+var _resident_wait_deadlines: Dictionary[Building.Inhabitant, float] = {}
+var _resident_wait_batches: Dictionary[int, Dictionary] = {}
+var _residents_waiting_at_home: Dictionary[Building.Inhabitant, bool] = {}
+var _last_sleep_route_minute := -1
 var _walking_step := 0.0
-var _detailed_walk_area := Rect2()
 var _walking_batches: Dictionary[int, Dictionary] = {}
+var _physics_frame_start := 0
+var _physics_frame_ticks := 0
+var _estimated_tick_usec := 0.0
 var _next_tram_number := 1
 var _laws := CityLaws.new()
 var _economy := CityEconomy.new(_laws)
 var _tram_maintenance_today := 0
-var _routes := Routes.new(Building.Inhabitant.RADIUS)
+var _routes := Routes.new(Building.Inhabitant.RADIUS, 0.1, 8.0 * BuildTool.GRID_SPACING)
 var _track_routes := Routes.new(TramLine.CLEARANCE)
 var _street_routes := Routes.new(PedestrianStreet.STREET_WIDTH / 2.0, 0.0)
 
 @onready var _buildings: Node2D = $Buildings
 @onready var _ui := $GameUI
+@onready var _citizen_highlight: Node2D = $CitizenHighlight
 @onready var _ground: Polygon2D = $Ground
 @onready var _courtyards: Node2D = $Courtyards
-@onready var _courtyard_trees: Node2D = $Courtyards/CourtyardTrees
+@onready var _parks: Node2D = $Courtyards/Parks
+@onready var _courtyard_trees: Node2D = $CourtyardTrees
+@onready var _city_shadows: Node2D = $CityShadows
 @onready var _build_grid: Node2D = $BuildGrid
+@onready var _demolition_tool: DemolitionTool = $DemolitionPreview
 @onready var _daylight: CanvasModulate = $Daylight
 @onready var _trails: Trails = $WalkingTrails
 @onready var _tram_lines: Node2D = $TramLines
@@ -103,22 +184,32 @@ var _street_routes := Routes.new(PedestrianStreet.STREET_WIDTH / 2.0, 0.0)
 @onready var _line_preview: Line2D = $LinePreview
 @onready var _line_origin: Polygon2D = $LineOrigin
 @onready var _line_snap_marker: Node2D = $LineSnapMarker
-@onready var _square: PackedVector2Array = $Buildings/InitialResidence.polygon
-@onready var _preview: Polygon2D = $Buildings/BuildPreview
-var _preview_entrance: Polygon2D
+var _square: PackedVector2Array
+var _building_material: ShaderMaterial
+@onready var _build_tool: BuildTool = $Buildings/BuildPreview
 @onready var _external_connection := $ExternalConnection
 @onready var _base_time_scale := Engine.time_scale
 @onready var _base_physics_ticks := Engine.physics_ticks_per_second
+@onready var _resident_wait_step := _base_time_scale / _base_physics_ticks
 @onready var _base_physics_steps := Engine.max_physics_steps_per_frame
 
 
 func _ready() -> void:
-	var initial_building: Building = $Buildings/InitialResidence
+	var building_template := BuildingScene.instantiate() as Building
+	_square = building_template.polygon
+	_building_material = building_template.material
+	_demolition_tool.configure(_tram_lines, $Camera2D,
+		_demolishable_module_at, _routes.street_near, _ui.covers_pointer)
 	var ground_corners := _ground.polygon
 	var grid_bounds := Rect2(ground_corners[0], ground_corners[2] - ground_corners[0])
+	_setup_pedestrian_batches(grid_bounds)
 	_build_grid.draw.connect(_draw_build_grid.bind(grid_bounds))
 	_courtyards.draw.connect(_draw_courtyards.bind(grid_bounds))
 	_courtyard_trees.draw.connect(_draw_courtyard_trees)
+	_building_shadow = _make_shadow_texture(Vector2i(_square[2] - _square[0]), 3.0)
+	_tree_shadow = _make_shadow_texture(Vector2i(12, 12), 6.0)
+	_shelter_shadow = _make_shadow_texture(Vector2i(22, 6), 2.0)
+	_city_shadows.draw.connect(_draw_city_shadows)
 	_line_snap_marker.draw.connect(_draw_line_snap_marker)
 	_routes.bounds = Rect2(_ground.to_global(ground_corners[0]), ground_corners[2] - ground_corners[0]).grow(-Building.Inhabitant.RADIUS)
 	_trails.bounds = Rect2(_trails.to_local(_ground.to_global(ground_corners[0])), ground_corners[2] - ground_corners[0])
@@ -135,24 +226,31 @@ func _ready() -> void:
 	_laws.changed.connect(_on_law_changed)
 	_ui.session_menu_changed.connect(_set_session_menu_open)
 	_ui.game_speed_changed.connect(_set_game_speed)
+	_ui.simulation_pause_changed.connect(_set_simulation_paused)
 	_ui.save_requested.connect(_save_game)
 	_ui.leave_requested.connect(_leave_game)
 	_ui.building_panel_closed.connect(_clear_building_selection)
 	_ui.building_residents_requested.connect(_load_building_residents)
-	_preview.polygon = _square
-	_preview.material = initial_building.material
-	_preview_entrance = initial_building.get_node("Entrance").duplicate() as Polygon2D
-	_preview_entrance.color = Color(0.12, 0.19, 0.26)
-	_preview_entrance.show()
-	_preview.add_child(_preview_entrance)
+	_ui.citizen_changed.connect(_select_citizen)
+	_citizen_highlight.draw.connect(_draw_citizen_highlight)
+	_build_tool.configure(building_template, _ui.covers_pointer, _can_place, _can_place_park)
+	building_template.free()
 	var city := SaveGames.take_pending_city()
-	if city.is_empty():
-		_register_building(initial_building)
-	else:
-		_buildings.remove_child(initial_building)
-		initial_building.queue_free()
+	if not city.is_empty():
+		_loading_city = true
+		get_tree().paused = true
+		_ui.hide()
+		_ui.set_process_unhandled_input(false)
+		$LoadingScreen.show()
+		$Camera2D.set_process(false)
+		$Camera2D.set_process_unhandled_input(false)
+		# Dibuja la pantalla antes de restaurar los datos de la ciudad.
+		await get_tree().process_frame
+		await get_tree().process_frame
 		_restore_city(city)
+	_update_overview()
 	_ui.refresh_economy()
+	_update_notifications()
 	_update_tram_maintenance()
 	_update_date()
 	_ui.update_wellbeing(_wellbeing)
@@ -160,6 +258,29 @@ func _ready() -> void:
 	_update_clock()
 	_ui.build_tab_changed.connect(_on_build_tab_changed)
 	process_priority = 1
+	if _loading_city:
+		await _prepare_loading_routes()
+		_loading_city = false
+		$LoadingScreen.hide()
+		_ui.show()
+		_ui.set_process_unhandled_input(true)
+		$Camera2D.set_process(true)
+		$Camera2D.set_process_unhandled_input(true)
+		_update_simulation_pause()
+
+
+func _prepare_loading_routes() -> void:
+	$LoadingScreen/Center/Panel/Padding/Content/Status.text = "Preparando los próximos trayectos…"
+	var hour := _current_hour()
+	for arrival in _arrivals:
+		var entrance: Building = _building_entrances[arrival.home as Building]
+		arrival.inhabitant.queue_loading_arrival(entrance)
+	for resident: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
+		resident.queue_loading_trip(hour, hour + LOADING_ROUTE_WINDOW_HOURS)
+	var deadline := Time.get_ticks_msec() + LOADING_ROUTE_BUDGET_MSEC
+	while _routes.has_pending_route_requests() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+		_routes.process_route_requests()
 
 
 func _exit_tree() -> void:
@@ -175,16 +296,25 @@ func _set_game_speed(multiplier: int) -> void:
 	Engine.time_scale = _base_time_scale * multiplier
 	# Conserva la duración de cada paso de la simulación.
 	Engine.physics_ticks_per_second = _base_physics_ticks * multiplier
-	Engine.max_physics_steps_per_frame = _base_physics_steps * multiplier
+	Engine.max_physics_steps_per_frame = _base_physics_steps
+	_estimated_tick_usec = 0.0
 	_ui.set_game_speed(multiplier)
 
 
 func _physics_process(delta: float) -> void:
 	if get_tree().paused:
 		return
+	if _physics_frame_ticks == 0:
+		_physics_frame_start = Time.get_ticks_usec()
+	_physics_frame_ticks += 1
 	_walking_tick += 1
 	_walking_step = delta
-	_detailed_walk_area = (get_canvas_transform().affine_inverse() * get_viewport_rect()).grow(DETAILED_WALK_MARGIN)
+	var view := get_canvas_transform().affine_inverse() * get_viewport_rect()
+	var previous_area := _routes.pedestrian_detail_area
+	_routes.pedestrian_detail_area = view.grow(DETAILED_WALK_MARGIN)
+	if previous_area.has_area() and not previous_area.encloses(view):
+		# Un salto o un cambio de zoom puede revelar peatones con pasos pendientes.
+		_flush_walking_batches(_walking_tick)
 	var previous_hour := floori(_current_hour())
 	_day_elapsed += delta
 	_trails.advance(delta)
@@ -192,11 +322,11 @@ func _physics_process(delta: float) -> void:
 		_flush_walking_batches(_walking_tick)
 		_day_elapsed -= DAY_DURATION
 		_close_wellbeing()
-		var output := _settle_businesses() + _economy.rent_income_today + _economy.ticket_income_today
+		var output := DailyAccounts.settle_businesses(_economy, _laws, _factory_entrances, _shop_entrances) + _economy.rent_income_today + _economy.ticket_income_today
+		_close_resident_balances()
 		_economy.close_day(_tram_maintenance_today)
 		for line: TramLine in _tram_lines.get_children():
 			line.close_day()
-		_close_resident_balances()
 		_day += 1
 		var starts_year := (_day - 1) % DAYS_PER_YEAR == 0
 		_economy.close_monetary_day(output, starts_year)
@@ -212,14 +342,75 @@ func _physics_process(delta: float) -> void:
 	if previous_hour != floori(_current_hour()):
 		_try_spawn_arrival()
 	_update_clock()
+	_advance_resident_waits()
 	_resume_walking_batch(_walking_tick, _walking_tick, true)
+
+
+func _schedule_resident_wait(resident: Building.Inhabitant, duration: float, at_home: bool,
+		wake_hour := -1.0) -> bool:
+	if _resident_wait_deadlines.has(resident):
+		return true
+	if wake_hour >= 0.0:
+		duration = wake_hour * DAY_DURATION / HOURS_PER_DAY - _day_elapsed
+	# Conserva la fracción de paso al guardar y vence en el primer paso que la alcanza.
+	var deadline := _walking_tick + duration / _resident_wait_step
+	if deadline >= 9007199254740991.0:
+		return false
+	if deadline <= _walking_tick:
+		deadline = _walking_tick + 1.0
+	var due := ceili(deadline)
+	_resident_wait_deadlines[resident] = deadline
+	if not _resident_wait_batches.has(due):
+		_resident_wait_batches[due] = {}
+	_resident_wait_batches[due][resident] = true
+	if at_home:
+		_residents_waiting_at_home[resident] = true
+	return true
+
+
+func _cancel_resident_wait(resident: Building.Inhabitant) -> bool:
+	if not _resident_wait_deadlines.has(resident):
+		return false
+	var due := ceili(_resident_wait_deadlines[resident])
+	_resident_wait_deadlines.erase(resident)
+	_residents_waiting_at_home.erase(resident)
+	var batch: Dictionary = _resident_wait_batches[due]
+	batch.erase(resident)
+	if batch.is_empty():
+		_resident_wait_batches.erase(due)
+	return true
+
+
+func _resident_wait_remaining(resident: Building.Inhabitant, fallback: float) -> float:
+	if not _resident_wait_deadlines.has(resident):
+		return fallback
+	return maxf(0.0, (_resident_wait_deadlines[resident] - _walking_tick) * _resident_wait_step)
+
+
+func _advance_resident_waits() -> void:
+	# Prepara los trayectos de quienes duermen o descansan en casa.
+	var minute := floori(_current_hour() * 60.0)
+	if minute != _last_sleep_route_minute:
+		_last_sleep_route_minute = minute
+		if minute < Building.Inhabitant.WORK_ROUTE_NIGHT_MINUTES:
+			for resident in _residents_waiting_at_home:
+				resident._queue_night_work_route()
+	if not _resident_wait_batches.has(_walking_tick):
+		return
+	var batch: Dictionary = _resident_wait_batches[_walking_tick]
+	var residents := batch.keys()
+	# Conserva el orden de los cobros simultáneos, incluida la última unidad de comida.
+	residents.sort_custom(func(a: Node, b: Node) -> bool: return b.is_greater_than(a))
+	for resident: Building.Inhabitant in residents:
+		if batch.has(resident):
+			_cancel_resident_wait(resident)
+			if not resident.is_queued_for_deletion():
+				resident.finish_timed_wait()
 
 
 func _defer_walking(resident: Building.Inhabitant, target: Vector2, delta: float, bedtime: float) -> bool:
 	var start := resident.global_position
-	if _detailed_walk_area.has_point(start):
-		return false
-	var ticks := MIN_WALK_BATCH_TICKS + resident.get_instance_id() % WALK_BATCH_VARIANTS
+	var ticks := MIN_WALK_BATCH_TICKS * _game_speed + resident.get_instance_id() % WALK_BATCH_VARIANTS
 	var duration := ticks * delta
 	if _day_elapsed + duration >= DAY_DURATION \
 			or (_current_hour() < bedtime and _current_hour() + duration * HOURS_PER_DAY / DAY_DURATION >= bedtime):
@@ -228,7 +419,7 @@ func _defer_walking(resident: Building.Inhabitant, target: Vector2, delta: float
 	if start.distance_squared_to(target) <= distance * distance:
 		return false
 	var end := start.move_toward(target, distance)
-	if not _routes.is_clear_of_street_cells(start, end):
+	if _routes.pedestrian_detail_applies(start, end) or not _routes.is_clear_of_street_cells(start, end):
 		return false
 	var due := _walking_tick + ticks
 	if not _walking_batches.has(due):
@@ -262,11 +453,13 @@ func _update_date() -> void:
 
 
 func _age_inhabitants() -> void:
+	var working_age_count := 0
 	for resident: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
 		if not resident.is_queued_for_deletion():
-			resident.age += 1
-			if resident.home_building != null and resident.age == resident.minimum_working_age:
-				_economy.add_working_age_resident()
+			resident.grow_older()
+			if resident.home_building != null:
+				working_age_count += int(resident.can_work())
+	_economy.set_working_age_population(working_age_count)
 	_queue_population_age_counts()
 	_ui.refresh_building_residents()
 
@@ -304,23 +497,32 @@ func _update_population_age_counts() -> void:
 
 
 func _close_resident_balances() -> void:
-	_negative_balances_yesterday = 0
-	for family: Building.Inhabitant.Family in _family_members():
-		if family.balance < 0:
-			_negative_balances_yesterday += 1
+	_negative_balances_yesterday = DailyAccounts.close_resident_balances(_economy, _laws, _family_members())
 	_ui.update_negative_balances_yesterday(_negative_balances_yesterday)
 
 
 func _family_members(home: Building = null) -> Dictionary:
 	var families := {}
-	for resident: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
+	var residents: Array = get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP) if home == null else _residents_at_home(home)
+	for resident: Building.Inhabitant in residents:
 		if resident.family == null or resident.is_queued_for_deletion():
 			continue
-		if home == null or resident.home_building == home:
-			if not families.has(resident.family):
-				families[resident.family] = []
-			families[resident.family].append(resident)
+		if not families.has(resident.family):
+			families[resident.family] = []
+		families[resident.family].append(resident)
 	return families
+
+
+func _residents_at_home(entrance: Building) -> Array[Building.Inhabitant]:
+	var residents: Array[Building.Inhabitant] = []
+	var modules: Array = _modules_by_entrance.get(entrance, {}).keys()
+	# Conserva el orden del árbol que determina qué familia se elige primero.
+	modules.sort_custom(_building_added_before)
+	for tile: Building in modules:
+		for child in tile.get_children():
+			if child is Building.Inhabitant and child.home_building == entrance and not child.is_queued_for_deletion():
+				residents.append(child)
+	return residents
 
 
 func _has_staying_adult(members: Array) -> bool:
@@ -349,6 +551,7 @@ func _sample_average_wealth() -> void:
 func _new_family() -> Building.Inhabitant.Family:
 	var family := Building.Inhabitant.Family.new()
 	family.balance_changed.connect(_ui.refresh_building_residents)
+	family.food_stock_changed.connect(_ui.refresh_building_residents)
 	return family
 
 
@@ -356,11 +559,11 @@ func _join_family(resident: Building.Inhabitant, families: Dictionary) -> void:
 	for family: Building.Inhabitant.Family in families:
 		var members: Array = families[family]
 		if members.size() < Building.Inhabitant.MAX_FAMILY_SIZE and _has_staying_adult(members):
-			resident.family = family
+			resident.join_family(family)
 			members.append(resident)
 			return
 	if resident.age >= Building.Inhabitant.ADULT_AGE:
-		resident.family = _new_family()
+		resident.join_family(_new_family())
 		families[resident.family] = [resident]
 	else:
 		resident.start_family_departure()
@@ -369,37 +572,32 @@ func _join_family(resident: Building.Inhabitant, families: Dictionary) -> void:
 func _close_wellbeing() -> void:
 	var possible := 0
 	var covered := 0
-	var free_rent := _economy.housing_rent() == 0
 	for member in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
 		var resident := member as Building.Inhabitant
 		if resident.is_queued_for_deletion() or not resident.has_completed_full_day():
 			continue
 		possible += 3
-		covered += resident.needs_met(free_rent)
+		covered += resident.needs_met(_economy.housing_rent_for(resident) == 0)
 	_wellbeing = floori(100.0 * covered / possible) if possible > 0 else 100
 	_ui.update_wellbeing(_wellbeing)
 
 
 func _try_spawn_arrival() -> void:
-	if _wellbeing <= 50:
+	if _laws.active_value(CityLaws.SUSPEND_ARRIVALS) != null or _wellbeing <= 50:
 		return
 	var origin: Vector2 = _external_connection.arrival_position()
-	for child in _buildings.get_children():
-		var home := child as Residential
-		if home == null:
-			continue
+	if not _routes.pedestrian_step_is_clear(0, origin, origin):
+		return
+	var preferences := Routes.TransportPreferences.new(Building.Inhabitant.WALK_PREFERENCE, Building.Inhabitant.TRAM_PREFERENCE)
+	for home in _vacant_homes:
 		var slot := home.vacant_slot()
-		if slot < 0:
-			continue
-		var path := _arrival_path(home, origin)
-		if not path.is_empty():
-			var arrival := _create_arrival(home, slot, origin)
-			arrival.path = path
-			arrival.revision = _routes.revision
+		var trip := _routes.find_visit(origin, _building_entrances[home as Building], preferences, TramLine.MAX_FARE)
+		if trip != null:
+			_create_arrival(home, slot, origin, trip)
 			return
 
 
-func _create_arrival(home: Residential, slot: int, origin: Vector2) -> Arrival:
+func _create_arrival(home: Residential, slot: int, origin: Vector2, trip: Routes.Visit = null) -> Arrival:
 	var arrival := Arrival.new()
 	arrival.home = home
 	arrival.slot = slot
@@ -408,144 +606,205 @@ func _create_arrival(home: Residential, slot: int, origin: Vector2) -> Arrival:
 	arrival.inhabitant.z_index = _external_connection.z_index + 1
 	home.reserve_slot(slot)
 	arrival.inhabitant.walked.connect(_trails.record_walk)
+	arrival.inhabitant.walked_batch.connect(_trails.record_walk_batch)
+	tram_demolished.connect(arrival.inhabitant.on_tram_demolished)
 	add_child(arrival.inhabitant)
+	arrival.inhabitant.start_inbound(_routes, _building_entrances[home as Building], trip)
 	arrival.inhabitant.global_position = origin
+	arrival.inhabitant.reset_physics_interpolation()
 	_arrivals.append(arrival)
 	return arrival
-
-
-func _arrival_path(home: Residential, origin: Vector2) -> PackedVector2Array:
-	var entrance := _building_entrances[home as Building]
-	return _routes.find_path(origin, Routes.access_point(entrance))
 
 
 func _update_arrivals(delta: float) -> void:
 	for index in range(_arrivals.size() - 1, -1, -1):
 		var arrival := _arrivals[index]
-		var inhabitant := arrival.inhabitant
-		if arrival.revision != _routes.revision:
-			arrival.path = _arrival_path(arrival.home, inhabitant.global_position)
-			arrival.waypoint = 1
-			arrival.revision = _routes.revision
-		if arrival.path.is_empty():
-			continue
-		var remaining := delta
-		while arrival.waypoint < arrival.path.size() and remaining > 0.0:
-			var start := inhabitant.global_position
-			var target := arrival.path[arrival.waypoint]
-			var speed := _routes.walking_speed(start)
-			var duration := minf(remaining, start.distance_to(target) / speed)
-			inhabitant.walk_inbound(start.move_toward(target, speed * duration), duration)
-			remaining -= duration
-			if not inhabitant.global_position.is_equal_approx(target):
-				break
-			inhabitant.global_position = target
-			arrival.waypoint += 1
-		if arrival.waypoint >= arrival.path.size():
+		arrival.inhabitant.update_inbound_entrance(_building_entrances[arrival.home as Building])
+		if arrival.inhabitant.advance_inbound(delta):
 			_arrivals.remove_at(index)
-			arrival.home.settle_arrival(inhabitant, arrival.slot)
+			tram_demolished.disconnect(arrival.inhabitant.on_tram_demolished)
+			arrival.home.settle_arrival(arrival.inhabitant, arrival.slot)
 
 
 func _update_clock() -> void:
-	_ui.update_clock(floori(_day_elapsed * MINUTES_PER_DAY / DAY_DURATION))
+	var minute := floori(_day_elapsed * MINUTES_PER_DAY / DAY_DURATION)
+	_ui.update_clock(minute)
 	var hour := _current_hour()
-	var daylight := smoothstep(5.0, 8.0, hour) * (1.0 - smoothstep(18.0, 21.0, hour))
+	var daylight := _daylight_at(hour)
 	var dawn := smoothstep(5.0, 6.5, hour) * (1.0 - smoothstep(6.5, 8.0, hour))
 	var dusk := smoothstep(18.0, 19.5, hour) * (1.0 - smoothstep(19.5, 21.0, hour))
 	_daylight.color = NIGHT_LIGHT.lerp(Color.WHITE, daylight).lerp(DAWN_LIGHT, dawn * 0.65).lerp(DUSK_LIGHT, dusk * 0.68)
-	var building_material := _preview.material as ShaderMaterial
-	building_material.set_shader_parameter(&"night_window_light", 1.0 - daylight)
+	_building_material.set_shader_parameter(&"night_window_light", 1.0 - daylight)
+	if not is_equal_approx(daylight, _headlight_daylight):
+		_headlight_daylight = daylight
+		for line: TramLine in _tram_lines.get_children():
+			line.set_daylight(daylight)
+	_city_shadows.self_modulate = Color(0.13, 0.19, 0.26, 0.26 * daylight)
+	var shadow_minute := minute - posmod(minute, 5)
+	if shadow_minute != _shadow_minute:
+		_shadow_minute = shadow_minute
+		var sun_height := sin(PI * clampf((shadow_minute / 60.0 - 5.0) / 16.0, 0.0, 1.0))
+		_shadow_offset = SHADOW_DIRECTION * lerpf(15.0, 4.0, sun_height)
+		_city_shadows.queue_redraw()
 
 
-func _settle_businesses() -> int:
-	var product_price := _economy.indexed_price(Industry.PRODUCT_PRICE)
-	var import_price := _economy.indexed_price(Commerce.IMPORT_PRICE)
-	var factories: Array[Industry] = []
-	var shops: Array[Commerce] = []
-	var total_stock := 0
-	var total_orders := 0
-	for tile: Building in _building_entrances:
-		if _building_entrances[tile] != tile:
-			continue
-		if tile is Industry:
-			factories.append(tile)
-			total_stock += tile.inventory
-		elif tile is Commerce:
-			shops.append(tile)
-			total_orders += tile.order_size()
-
-	var local_stock := mini(total_stock, total_orders)
-	var deliveries: Array[Dictionary] = []
-	var unassigned := local_stock
-	if total_orders > 0:
-		for shop in shops:
-			var share := shop.order_size() * local_stock
-			var units := share / total_orders
-			deliveries.append({"shop": shop, "units": units, "remainder": share % total_orders})
-			unassigned -= units
-		deliveries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-			if a.remainder != b.remainder:
-				return a.remainder > b.remainder
-			return _business_position_before(a.shop, b.shop)
-		)
-		for index in deliveries.size():
-			var delivery := deliveries[index]
-			var units: int = delivery.units + int(index < unassigned)
-			delivery.shop.settle_day(units, product_price, import_price)
-	else:
-		for shop in shops:
-			shop.settle_day(0, product_price, import_price)
-
-	factories.sort_custom(_business_position_before)
-	var remaining_local := local_stock
-	var total_rent := 0
-	var output := 0
-	var commerce_rate := _business_rent_rate(CityLaws.COMMERCIAL_RENT)
-	for shop in shops:
-		output += int(shop.yesterday.revenue) - int(shop.yesterday.cost)
-		var rent := shop.daily_rent(commerce_rate)
-		shop.balance -= rent
-		total_rent += rent
-	var industry_rate := _business_rent_rate(CityLaws.INDUSTRIAL_RENT)
-	for factory in factories:
-		output += int(factory.today.produced) * product_price
-		var supplied := mini(factory.inventory, remaining_local)
-		remaining_local -= supplied
-		var rent := factory.daily_rent(industry_rate)
-		factory.settle_day(rent, supplied, product_price)
-		total_rent += rent
-	if total_rent > 0:
-		_economy.collect_rent(total_rent)
-	return output
+func _make_shadow_texture(size: Vector2i, radius: float) -> Texture2D:
+	var padding := Vector2i.ONE * SHADOW_FEATHER
+	var image := Image.create_empty(size.x + padding.x * 2, size.y + padding.y * 2, false, Image.FORMAT_RGBA8)
+	var half_size := Vector2(size) * 0.5
+	for y in range(image.get_height()):
+		for x in range(image.get_width()):
+			var point := Vector2(x, y) + Vector2(0.5, 0.5) - Vector2(padding) - half_size
+			var corner := point.abs() - half_size + Vector2.ONE * radius
+			var distance := corner.max(Vector2.ZERO).length() + minf(maxf(corner.x, corner.y), 0.0) - radius
+			image.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0 - smoothstep(-1.0, SHADOW_FEATHER, distance)))
+	return ImageTexture.create_from_image(image)
 
 
-func _business_rent_rate(id: String) -> int:
-	var amount: Variant = _laws.active_value(id)
-	return 0 if amount == null else int(amount)
+func _draw_city_shadows() -> void:
+	var building_origin := _shadow_offset - _building_shadow.get_size() * 0.5
+	for tile in _buildings.get_children():
+		if tile is Building and not tile.is_queued_for_deletion():
+			_city_shadows.draw_texture(_building_shadow, tile.position + building_origin)
 
+	var tree_origin := _shadow_offset * 0.55 - _tree_shadow.get_size() * 0.5
+	for center in _courtyard_canopies:
+		_city_shadows.draw_texture(_tree_shadow, center + tree_origin)
 
-func _business_position_before(a: Building, b: Building) -> bool:
-	return a.position.y < b.position.y or (a.position.y == b.position.y and a.position.x < b.position.x)
+	for line: TramLine in _tram_lines.get_children():
+		line.draw_shelter_shadows(_city_shadows, _shelter_shadow, _shadow_offset * 0.35)
 
 
 func _current_hour() -> float:
 	return _day_elapsed * HOURS_PER_DAY / DAY_DURATION
 
 
-func _process(_delta: float) -> void:
+func _daylight_at(hour: float) -> float:
+	return smoothstep(5.0, 8.0, hour) * (1.0 - smoothstep(18.0, 21.0, hour))
+
+
+func _update_notifications() -> void:
+	var stock_warnings := PackedStringArray()
+	for shop in _shop_entrances:
+		if shop.ran_out_today:
+			var cell := (shop.position / BuildTool.GRID_SPACING).round()
+			stock_warnings.append("El comercio de la casilla (%d, %d) se ha quedado sin stock hoy." % [cell.x, cell.y])
+	_ui.update_city_notifications(_vacant_homes.is_empty() and _routes.has_job_openings(), stock_warnings)
+
+
+func _process(delta: float) -> void:
+	if _loading_city:
+		return
+	_update_physics_budget()
+	_trails.process_pending()
+	_update_overview()
+	_update_pedestrian_batches()
+	_update_citizen_highlight()
 	if not get_tree().paused:
+		_routes.refresh_frequent_visits(_day, _current_hour())
 		_routes.process_route_requests()
+	_ui.update_development_routes(_routes)
+	_notification_elapsed += delta
+	if _notification_elapsed >= 0.25:
+		_notification_elapsed = 0.0
+		_update_notifications()
+		_ui.refresh_citizen_panel()
 	if _selected_building != null:
 		_refresh_building_details()
-	if _placing:
-		_update_build_preview(get_viewport().get_mouse_position())
+	if _build_tool.active:
+		_build_tool.update_preview(get_viewport().get_mouse_position())
 	elif _line_tool != LineTool.NONE:
 		_update_line_preview(get_viewport().get_mouse_position())
+	if _demolition_tool.active and not _session_menu_open:
+		_demolition_tool.update_preview(get_viewport().get_mouse_position())
+
+
+func _update_physics_budget() -> void:
+	if _physics_frame_ticks > 0:
+		var tick_usec := float(Time.get_ticks_usec() - _physics_frame_start) / _physics_frame_ticks
+		_estimated_tick_usec = tick_usec if _estimated_tick_usec == 0.0 else lerpf(_estimated_tick_usec, tick_usec, 0.35)
+		_physics_frame_ticks = 0
+	if _estimated_tick_usec <= 0.0:
+		return
+	var steps := clampi(floori(PHYSICS_FRAME_BUDGET_USEC / _estimated_tick_usec), 1, _base_physics_steps)
+	# Si se acumulan pisadas, deja más fotogramas para vaciar la cola de senderos.
+	if _trails.pending_samples() > TRAIL_SAMPLE_BACKLOG:
+		steps = 1
+	Engine.max_physics_steps_per_frame = mini(steps, Engine.max_physics_steps_per_frame + 1)
+
+
+func _update_overview() -> void:
+	var overview: bool = $Camera2D.is_overview()
+	if _overview == overview:
+		return
+	_overview = overview
+	_ground.material.set_shader_parameter(&"map_overview", overview)
+	_building_material.set_shader_parameter(&"map_overview", overview)
+	_courtyard_trees.visible = not overview
+	_city_shadows.visible = not overview
+	_trails.visible = not overview
+	for line: TramLine in _tram_lines.get_children():
+		line.set_overview(overview)
+	for street: PedestrianStreet in _pedestrian_streets.get_children():
+		street.set_overview(overview)
+
+func _setup_pedestrian_batches(bounds: Rect2) -> void:
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE * PEDESTRIAN_QUAD_SIZE
+	var material := ShaderMaterial.new()
+	material.shader = PedestrianShader
+	material.set_shader_parameter(&"adult_age", float(Building.Inhabitant.ADULT_AGE))
+	material.set_shader_parameter(&"quad_size", PEDESTRIAN_QUAD_SIZE)
+	material.set_shader_parameter(&"pedestrian_atlas", PedestrianAtlas)
+	_pedestrian_material = material
+	_resident_batch = PedestrianBatch.new(quad, bounds)
+	_arrival_batch = PedestrianBatch.new(quad, bounds)
+	_add_pedestrian_batch(_resident_batch, material, _buildings, _buildings.z_index)
+	_add_pedestrian_batch(_arrival_batch, material, _external_connection, _external_connection.z_index + 1)
+
+
+func _add_pedestrian_batch(batch: PedestrianBatch, material: ShaderMaterial, after: Node2D, layer: int) -> void:
+	var instance := MultiMeshInstance2D.new()
+	instance.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	instance.multimesh = batch.mesh
+	instance.material = material
+	instance.z_index = layer
+	add_child(instance)
+	move_child(instance, after.get_index() + 1)
+
+
+func _update_pedestrian_batches() -> void:
+	_resident_batch.count = 0
+	_arrival_batch.count = 0
+	if not _overview:
+		var view := (get_canvas_transform().affine_inverse() * get_viewport_rect()).grow(PEDESTRIAN_QUAD_SIZE / 2.0)
+		var tick := Engine.get_physics_frames()
+		var fraction := Engine.get_physics_interpolation_fraction() if not get_tree().paused else 1.0
+		var to_map := global_transform.affine_inverse()
+		for person: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
+			if not person.is_visible_in_tree() or person.is_queued_for_deletion():
+				continue
+			var point := person.visual_position(tick, fraction)
+			if view.has_point(point):
+				var batch := _arrival_batch if person.z_index > 0 else _resident_batch
+				batch.append(to_map * point, person.visual_appearance())
+	_resident_batch.publish()
+	_arrival_batch.publish()
 
 
 func _draw_courtyards(bounds: Rect2) -> void:
-	_courtyard_lawn.clear()
+	if _courtyard_geometry_dirty:
+		_rebuild_courtyard_lawn(bounds)
+		_courtyard_geometry_dirty = false
 	_courtyard_trees.queue_redraw()
+	for park: Park in _parks.get_children():
+		_courtyards.draw_rect(Park.footprint(park.position), Color.WHITE)
+	for strip in _courtyard_lawn:
+		_courtyards.draw_rect(strip, Color.WHITE)
+
+
+func _rebuild_courtyard_lawn(bounds: Rect2) -> void:
+	_courtyard_lawn.clear()
 	var footprints: Array[Rect2] = []
 	# El margen representa el exterior incluso junto al borde del mapa.
 	bounds = bounds.grow(1.0)
@@ -613,12 +872,12 @@ func _draw_courtyards(bounds: Rect2) -> void:
 		cursor += 1
 	for index in strips.size():
 		if visited[index] == 0:
-			var strip := strips[index]
-			_courtyard_lawn.append(strip)
-			_courtyards.draw_rect(strip, Color.WHITE)
+			_courtyard_lawn.append(strips[index])
 
 
 func _draw_courtyard_trees() -> void:
+	_courtyard_canopies.clear()
+	_city_shadows.queue_redraw()
 	var spacing := COURTYARD_TREE_SPACING
 	var margin := Vector2.ONE * COURTYARD_TREE_MARGIN
 	for strip in _courtyard_lawn:
@@ -628,10 +887,13 @@ func _draw_courtyard_trees() -> void:
 			while x < strip.end.x:
 				var center := Vector2(x, y)
 				var canopy_bounds := Rect2(center - margin, margin * 2.0)
-				if _courtyard_contains(canopy_bounds):
+				if _courtyard_contains(canopy_bounds) and not _overlaps_park(canopy_bounds):
 					_draw_courtyard_planting(center, posmod(hash(center), 3))
 				x += spacing
 			y += spacing
+	for park: Park in _parks.get_children():
+		for index in park.trees.size():
+			_draw_courtyard_planting(park.trees[index], park.tree_variants[index])
 
 
 func _draw_courtyard_planting(center: Vector2, variant: int) -> void:
@@ -647,7 +909,7 @@ func _draw_courtyard_planting(center: Vector2, variant: int) -> void:
 
 	var foliage := Color("#30552d") if variant == 0 else Color("#526931")
 	var highlights := Color("#568440") if variant == 0 else Color("#919847")
-	_courtyard_trees.draw_circle(center + Vector2(2, 2), 6.0, Color("#24382259"), true, -1.0, true)
+	_courtyard_canopies.append(center)
 	_courtyard_trees.draw_circle(center, 6.0, foliage, true, -1.0, true)
 	_courtyard_trees.draw_circle(center + Vector2(-2, -2), 4.0, foliage.lerp(highlights, 0.7), true, -1.0, true)
 	_courtyard_trees.draw_circle(center + Vector2(2, -1), 3.0, highlights, true, -1.0, true)
@@ -664,65 +926,74 @@ func _courtyard_contains(area: Rect2) -> bool:
 
 func _draw_build_grid(bounds: Rect2) -> void:
 	var lines := PackedVector2Array()
-	var x := ceilf(bounds.position.x / BUILD_GRID_SPACING) * BUILD_GRID_SPACING
+	var x := ceilf(bounds.position.x / BuildTool.GRID_SPACING) * BuildTool.GRID_SPACING
 	while x < bounds.end.x:
 		lines.append(Vector2(x, bounds.position.y))
 		lines.append(Vector2(x, bounds.end.y))
-		x += BUILD_GRID_SPACING
-	var y := ceilf(bounds.position.y / BUILD_GRID_SPACING) * BUILD_GRID_SPACING
+		x += BuildTool.GRID_SPACING
+	var y := ceilf(bounds.position.y / BuildTool.GRID_SPACING) * BuildTool.GRID_SPACING
 	while y < bounds.end.y:
 		lines.append(Vector2(bounds.position.x, y))
 		lines.append(Vector2(bounds.end.x, y))
-		y += BUILD_GRID_SPACING
+		y += BuildTool.GRID_SPACING
 	_build_grid.draw_multiline(lines, BUILD_GRID_COLOR)
 
 
 func _update_construction_mode() -> void:
-	var active := _placing or _line_tool != LineTool.NONE or _bulldozer_active
+	var active := _is_construction_mode_active()
 	if active:
 		_ui.close_building_panel()
+		_ui.close_citizen_panel()
 	_build_grid.visible = active
-	_ui.set_build_capacity_hint(_placing, _build_kind)
-	get_tree().paused = active or _session_menu_open
+	_ui.set_build_capacity_hint(_build_tool.active and not _build_tool.placing_park, _build_tool.kind)
+	_update_simulation_pause()
+
+
+func _set_simulation_paused(paused: bool) -> void:
+	_simulation_paused = paused
+	_update_simulation_pause()
+
+
+func _update_simulation_pause() -> void:
+	get_tree().paused = _loading_city or _simulation_paused or _session_menu_open or _is_construction_mode_active()
+
+
+func _is_construction_mode_active() -> bool:
+	return _build_tool.active or _line_tool != LineTool.NONE or _demolition_tool.active
 
 
 func _select_build_kind(kind: Building.Kind) -> void:
-	if not _economy.can_afford(_economy.indexed_price(Building.CONSTRUCTION_COST)):
+	if not _can_build_kind(kind):
 		return
-	_build_kind = kind
-	_build_turns = 0
-	_prefer_module_entrance = false
-	_placing = true
+	_build_tool.start(kind)
+	_activate_placement()
+
+
+func _can_build_kind(kind: Building.Kind) -> bool:
+	return (kind != Building.Kind.CENTRAL_BANK or not _has_central_bank) \
+		and _economy.can_afford(_economy.indexed_price(Building.construction_cost(kind)))
+
+
+func _set_central_bank_built(built: bool) -> void:
+	_has_central_bank = built
+	_ui.set_central_bank_built(built)
+
+
+func _select_park() -> void:
+	if not _economy.can_afford(_economy.indexed_price(Park.CONSTRUCTION_COST)):
+		return
+	_build_tool.start_park()
+	_activate_placement()
+
+
+func _activate_placement() -> void:
 	_set_line_tool(LineTool.NONE)
 	_set_bulldozer_mode(false)
-	_update_build_preview(get_viewport().get_mouse_position())
-
-
-func _update_build_preview(pointer: Vector2) -> void:
-	_preview.visible = get_viewport_rect().has_point(pointer) and not _ui.covers_pointer(pointer)
-	if not _preview.visible:
-		return
-
-	_preview.position = _construction_position(pointer)
-	_preview_entrance.rotation = _build_turns * PI / 2.0
-	if _can_place(_preview.position):
-		_preview.color = Color(Building.COLORS[_build_kind], PREVIEW_OPACITY)
-	else:
-		_preview.color = BLOCKED_PREVIEW_COLOR
+	_build_tool.update_preview(get_viewport().get_mouse_position())
 
 
 func _map_position(viewport_position: Vector2) -> Vector2:
 	return _buildings.get_global_transform_with_canvas().affine_inverse() * viewport_position
-
-
-func _construction_position(pointer: Vector2) -> Vector2:
-	var position_on_map := _map_position(pointer)
-	var grid_position := position_on_map.snapped(Vector2.ONE * BUILD_GRID_SPACING)
-	if absf(position_on_map.x - grid_position.x) <= BUILD_GRID_SNAP_DISTANCE:
-		position_on_map.x = grid_position.x
-	if absf(position_on_map.y - grid_position.y) <= BUILD_GRID_SNAP_DISTANCE:
-		position_on_map.y = grid_position.y
-	return position_on_map
 
 
 func _set_line_tool(tool: LineTool) -> void:
@@ -770,15 +1041,15 @@ func _toggle_line_tool(tool: LineTool, enabled: bool) -> void:
 		_set_line_tool(LineTool.NONE)
 
 
-func _on_build_tab_changed(tab: int) -> void:
-	if tab == 0:
+func _on_build_tab_changed(_tab: int) -> void:
+	if _line_tool != LineTool.NONE:
 		_set_line_tool(LineTool.NONE)
-	else:
+	if _build_tool.active:
 		_finish_placement()
 
 
 func _set_bulldozer_mode(enabled: bool) -> void:
-	_bulldozer_active = enabled
+	_demolition_tool.set_active(enabled)
 	_ui.set_bulldozer_active(enabled)
 	if enabled:
 		_set_line_tool(LineTool.NONE)
@@ -852,9 +1123,7 @@ func _finish_line() -> void:
 
 	if _line_tool == LineTool.STREET:
 		for street: PedestrianStreet in connected:
-			_routes.remove_street(street)
-			container.remove_child(street)
-			street.queue_free()
+			_remove_street(street)
 		_add_street(points)
 		_set_line_tool(LineTool.NONE)
 		return
@@ -942,17 +1211,32 @@ func _add_street(points: PackedVector2Array) -> void:
 	var street := PedestrianStreet.new()
 	_pedestrian_streets.add_child(street)
 	street.configure(points)
+	street.set_overview(_overview)
 	_routes.add_street(street)
+	_line_node_cells.erase(LineTool.STREET)
+
+
+func _remove_street(street: PedestrianStreet) -> void:
+	_routes.remove_street(street)
+	_pedestrian_streets.remove_child(street)
+	street.queue_free()
+	_line_node_cells.erase(LineTool.STREET)
 
 
 func _add_tram(number: int, points: PackedVector2Array, stops: PackedInt32Array) -> TramLine:
 	var tram := TramLine.new()
+	tram.rider_mesh = _resident_batch.mesh.mesh
+	tram.rider_material = _pedestrian_material
 	tram.line_number = number
 	tram.ticket_sold.connect(_economy.collect_ticket)
 	tram.capacity_changed.connect(_update_tram_maintenance)
 	_tram_lines.add_child(tram)
 	tram.configure(points, stops)
+	tram.set_overview(_overview)
+	tram.set_daylight(_daylight_at(_current_hour()))
+	_city_shadows.queue_redraw()
 	_routes.add_tram_line(tram)
+	_line_node_cells.erase(LineTool.TRAM)
 	return tram
 
 
@@ -971,6 +1255,8 @@ func _update_daily_balances() -> void:
 		_economy.rent_income_today,
 		_economy.transport_balance_yesterday,
 		_economy.rent_income_yesterday,
+		_economy.law_balance_today,
+		_economy.law_balance_yesterday,
 	)
 
 
@@ -983,6 +1269,7 @@ func _tram_line_at(pointer: Vector2) -> TramLine:
 	var closest_lines: Array[TramLine] = []
 	for line: TramLine in _tram_lines.get_children():
 		var line_distance := line.platform_distance_squared(point, 3.0 / zoom)
+		line_distance = minf(line_distance, line.wagon_distance_squared(point))
 		for stop in line.stop_count():
 			var stop_distance := point.distance_squared_to(line.stop_position(stop))
 			if stop_distance <= hit_radius * hit_radius:
@@ -1011,26 +1298,57 @@ func _line_position(pointer: Vector2) -> Vector2:
 
 
 func _nearest_line_node(pointer: Vector2) -> Vector2:
-	var container := _pedestrian_streets if _line_tool == LineTool.STREET else _tram_lines
+	if not _line_node_cells.has(_line_tool):
+		_rebuild_line_node_cells()
+	var cells := _line_node_cells[_line_tool]
 	var routes := _active_line_routes()
 	var canvas_transform := get_canvas_transform()
+	var radius := Vector2.ONE * LINE_NODE_SNAP_RADIUS
+	var world_area := canvas_transform.affine_inverse() * Rect2(pointer - radius, radius * 2.0)
+	var first := Vector2i((world_area.position / LINE_NODE_CELL_SIZE).floor())
+	var last := Vector2i((world_area.end / LINE_NODE_CELL_SIZE).floor())
 	var closest := Vector2.INF
 	var closest_distance := LINE_NODE_SNAP_RADIUS * LINE_NODE_SNAP_RADIUS
-	for line in container.get_children():
-		var points: PackedVector2Array = line.segments()
-		for point in points:
-			var distance := pointer.distance_squared_to(canvas_transform * point)
-			if distance < closest_distance and routes.is_walkable(point):
-				closest = point
-				closest_distance = distance
+	var closest_order := -1
+	for y in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			var cell := Vector2i(x, y)
+			if not cells.has(cell):
+				continue
+			var points: Dictionary = cells[cell]
+			for point: Vector2 in points:
+				var distance := pointer.distance_squared_to(canvas_transform * point)
+				var order: int = points[point]
+				var is_closer := distance < closest_distance
+				var wins_tie := distance == closest_distance and closest_order >= 0 and order < closest_order
+				if (is_closer or wins_tie) and routes.is_walkable(point):
+					closest = point
+					closest_distance = distance
+					closest_order = order
 	return closest
 
 
+func _rebuild_line_node_cells() -> void:
+	var container := _pedestrian_streets if _line_tool == LineTool.STREET else _tram_lines
+	var cells: Dictionary[Vector2i, Dictionary] = {}
+	var order := 0
+	for line in container.get_children():
+		for point: Vector2 in line.segments():
+			var cell := Vector2i((point / LINE_NODE_CELL_SIZE).floor())
+			if not cells.has(cell):
+				cells[cell] = {}
+			if not cells[cell].has(point):
+				cells[cell][point] = order
+				order += 1
+	_line_node_cells[_line_tool] = cells
+
+
 func _line_grid_position(pointer: Vector2) -> Vector2:
-	var grid_position := _buildings.to_global(_construction_position(pointer))
+	var map_position := _map_position(pointer)
+	var grid_position := _buildings.to_global(BuildTool.snap_to_grid(map_position))
 	if _line_tool == LineTool.STREET:
-		var world_pointer := _buildings.to_global(_map_position(pointer))
-		return _street_routes.snap_to_obstacle_edge(world_pointer, grid_position, BUILD_GRID_SNAP_DISTANCE)
+		var world_pointer := _buildings.to_global(map_position)
+		return _street_routes.snap_to_obstacle_edge(world_pointer, grid_position, BuildTool.GRID_SNAP_DISTANCE)
 	return grid_position
 
 
@@ -1071,13 +1389,25 @@ func _draw_line_snap_marker() -> void:
 	_line_snap_marker.draw_arc(Vector2.ZERO, 10.0, 0.0, TAU, 32, color, 2.0, true)
 
 
-func _unhandled_input(event: InputEvent) -> void:
-	if _session_menu_open:
+func _input(event: InputEvent) -> void:
+	if _session_menu_open or not (_build_tool.active or _demolition_tool.active or _line_tool != LineTool.NONE):
 		return
-	if _placing and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R:
-		_build_turns = (_build_turns + 1) % 4
-		_prefer_module_entrance = true
-		_update_build_preview(get_viewport().get_mouse_position())
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		if _ui.development_panel_covers_pointer(event.position):
+			return
+		if _build_tool.active:
+			_finish_placement()
+		elif _demolition_tool.active:
+			_set_bulldozer_mode(false)
+		else:
+			_set_line_tool(LineTool.NONE)
+		get_viewport().set_input_as_handled()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _loading_city or _session_menu_open:
+		return
+	if _build_tool.handle_rotation(event):
 		get_viewport().set_input_as_handled()
 	elif _line_tool != LineTool.NONE and _line_markers.size() >= 2 and event.is_action_pressed("ui_accept"):
 		_finish_line()
@@ -1087,22 +1417,83 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if _line_tool != LineTool.NONE:
 			_select_line_point(_line_position(event.position))
-		elif _bulldozer_active:
-			_demolish_at(_buildings.to_global(_map_position(event.position)))
-		elif _placing:
-			_place_building(_construction_position(event.position))
+		elif _demolition_tool.active:
+			_demolish_at(event.position)
+		elif _build_tool.active:
+			var location := _build_tool.placement_position(event.position)
+			if _build_tool.placing_park:
+				_place_park(location)
+			else:
+				_place_building(location)
 		else:
+			var citizen := _citizen_at(event.position)
+			if citizen != null:
+				_ui.open_citizen_panel(citizen)
+				get_viewport().set_input_as_handled()
+				return
+			var closed_citizen: bool = _ui.close_citizen_panel()
 			var building := _building_at(_buildings.to_global(_map_position(event.position)))
-			if building != null:
+			if building != null and building.kind() == Building.Kind.CENTRAL_BANK:
+				_ui.close_building_panel()
+				_ui.close_tram_panel()
+				_ui.open_economy()
+			elif building != null:
+				_clear_building_selection()
 				_selected_building = building
+				_set_building_highlight(_building_entrances[building], true)
 				_ui.open_building_panel()
 				_refresh_building_details()
 			else:
 				var line := _tram_line_at(event.position)
 				if line == null:
+					var closed_building: bool = _ui.close_building_panel()
+					var closed_tram: bool = _ui.close_tram_panel()
+					if closed_building or closed_tram or closed_citizen:
+						get_viewport().set_input_as_handled()
 					return
 				_ui.open_tram_panel(line)
 		get_viewport().set_input_as_handled()
+
+
+func _select_citizen(citizen: Building.Inhabitant) -> void:
+	_selected_citizen = citizen
+	$Camera2D.follow_citizen(citizen)
+	_update_citizen_highlight()
+
+
+func _update_citizen_highlight() -> void:
+	var selected := is_instance_valid(_selected_citizen) and not _selected_citizen.is_queued_for_deletion()
+	_citizen_highlight.visible = selected
+	if not selected:
+		return
+	var fraction := Engine.get_physics_interpolation_fraction() if not get_tree().paused else 1.0
+	_citizen_highlight.global_position = _selected_citizen.visual_position(Engine.get_physics_frames(), fraction)
+	_citizen_highlight.scale = Vector2.ONE * maxf(1.0, 1.4 / $Camera2D.zoom.x)
+
+
+func _draw_citizen_highlight() -> void:
+	var center := Vector2(0, -0.5)
+	_citizen_highlight.draw_arc(center, 6.0, 0.0, TAU, 32, Color("#24364a"), 2.8, true)
+	_citizen_highlight.draw_arc(center, 6.0, 0.0, TAU, 32, CITIZEN_HIGHLIGHT_COLOR, 1.3, true)
+
+
+func _citizen_at(viewport_position: Vector2) -> Building.Inhabitant:
+	if $Camera2D.is_overview():
+		return null
+	var closest: Building.Inhabitant
+	var closest_distance := INF
+	var tick := Engine.get_physics_frames()
+	var fraction := Engine.get_physics_interpolation_fraction() if not get_tree().paused else 1.0
+	for citizen: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
+		if not citizen.is_visible_in_tree() or citizen.is_queued_for_deletion():
+			continue
+		var transform := citizen.get_global_transform_with_canvas()
+		var radius := maxf(6.0, transform.x.length() * 4.0)
+		var distance := viewport_position.distance_squared_to(get_canvas_transform() * citizen.visual_position(tick, fraction))
+		if distance <= radius * radius and distance < closest_distance:
+			closest = citizen
+			closest_distance = distance
+	return closest
 
 
 func _building_at(point: Vector2) -> Building:
@@ -1112,8 +1503,26 @@ func _building_at(point: Vector2) -> Building:
 	return null
 
 
+func _demolishable_module_at(point: Vector2) -> Polygon2D:
+	var building := _building_at(point)
+	if building != null:
+		return building
+	for park: Park in _parks.get_children():
+		if Geometry2D.is_point_in_polygon(park.to_local(point), park.polygon):
+			return park
+	return null
+
+
 func _clear_building_selection() -> void:
+	var entrance: Building = _building_entrances.get(_selected_building)
+	if entrance != null:
+		_set_building_highlight(entrance, false)
 	_selected_building = null
+
+
+func _set_building_highlight(entrance: Building, highlighted: bool) -> void:
+	for tile: Building in _modules_by_entrance.get(entrance, {}):
+		tile.set_instance_shader_parameter(&"highlighted", highlighted)
 
 
 func _refresh_building_details() -> void:
@@ -1123,9 +1532,9 @@ func _refresh_building_details() -> void:
 		return
 	var rent_rate := 0
 	if entrance is Industry:
-		rent_rate = _business_rent_rate(CityLaws.INDUSTRIAL_RENT)
+		rent_rate = DailyAccounts.business_rent_rate(_laws, CityLaws.INDUSTRIAL_RENT)
 	elif entrance is Commerce:
-		rent_rate = _business_rent_rate(CityLaws.COMMERCIAL_RENT)
+		rent_rate = DailyAccounts.business_rent_rate(_laws, CityLaws.COMMERCIAL_RENT)
 	_ui.update_building_details(entrance, rent_rate, _shift_wage())
 
 
@@ -1133,47 +1542,164 @@ func _load_building_residents() -> void:
 	var entrance: Building = _building_entrances.get(_selected_building)
 	if not entrance is Residential:
 		return
-	var residents: Array[Building.Inhabitant] = []
-	for resident: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
-		if resident.home_building == entrance and not resident.is_queued_for_deletion():
-			residents.append(resident)
-	_ui.update_building_residents(residents)
+	_ui.update_building_residents(_residents_at_home(entrance))
 
 
-func _demolish_at(point: Vector2) -> void:
+func _demolish_at(pointer: Vector2) -> void:
 	_flush_walking_batches(_walking_tick + 1)
-	var candidate := _building_at(point)
-	if candidate != null:
-		if _building_entrances.has(candidate):
-			var entrance: Building = _building_entrances[candidate]
-			if entrance is Industry:
-				_economy.demolished_output_today += int(entrance.today.produced) * _economy.indexed_price(Industry.PRODUCT_PRICE)
-			elif entrance is Commerce:
-				_economy.demolished_output_today += int(entrance.today.revenue) - int(entrance.today.cost)
-			for tile: Building in _building_entrances.keys():
-				if _building_entrances[tile] == entrance:
-					_building_entrances.erase(tile)
-					_remove_building(tile)
-		else:
-			_remove_building(candidate)
-		_courtyards.queue_redraw()
-		return
-
-	var closest: Node2D
-	var distance_limit := maxf(6.0, 8.0 / $Camera2D.zoom.x)
-	for line: TramLine in _tram_lines.get_children():
-		var distance := line.distance_to_track(point)
-		if distance < distance_limit:
-			distance_limit = distance
-			closest = line
-	var street := _routes.street_near(point, distance_limit)
-	if street != null:
-		_routes.remove_street(street)
-		street.get_parent().remove_child(street)
-		street.queue_free()
-	elif closest != null:
-		_remove_tram(closest)
+	var target := _demolition_tool.target_at(pointer)
+	_demolition_tool.clear_preview()
+	if target is Building:
+		_demolish_module(target)
+	elif target is Park:
+		_track_routes.remove_building(target)
+		_street_routes.remove_building(target)
+		_parks.remove_child(target)
+		target.queue_free()
+		_regenerate_parks()
+	elif target is PedestrianStreet:
+		_remove_street(target)
+	elif target is TramLine:
+		_remove_tram(target)
 		_update_tram_maintenance()
+
+
+func _demolish_module(module: Building) -> void:
+	var old_entrance: Building = _building_entrances[module]
+	var families := _family_members(old_entrance) if module is Residential else {}
+	_unlink_building_module(module, old_entrance)
+	_building_entrances.erase(module)
+	var components := _remaining_building_components(old_entrance)
+	var replacement: Building
+	var largest_size := 0
+	for modules: Array[Building] in components:
+		var entrance := old_entrance
+		if not modules.has(old_entrance):
+			entrance = _open_component_entrance(modules)
+		for tile: Building in modules:
+			_set_building_entrance(tile, entrance)
+			if old_entrance != entrance and tile is Residential:
+				for child in tile.get_children():
+					if child is Building.Inhabitant and not child.is_queued_for_deletion():
+						child.resettle_at_home()
+		_update_building_outline(entrance)
+		_update_building_capacity(entrance)
+		if modules.size() > largest_size:
+			largest_size = modules.size()
+			replacement = entrance
+	if module == old_entrance and (module is Industry or module is Commerce):
+		if replacement != null:
+			replacement.opening_minute = module.opening_minute
+			replacement.absorb_business(module)
+			building_entrance_closed.emit(module, replacement)
+		elif module is Industry:
+			_economy.demolished_output_today += int(module.today.produced) * _economy.indexed_price(Industry.PRODUCT_PRICE)
+		else:
+			_economy.demolished_output_today += int(module.today.revenue) - int(module.today.cost)
+	elif Building.is_business(old_entrance.kind()):
+		for resident: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
+			resident.release_excess_job(old_entrance)
+	_rehouse_displaced_families(families, module)
+	if module is Residential:
+		for child in module.get_children():
+			if child is Building.Inhabitant:
+				child.leave_displaced_home()
+	_remove_building(module)
+	if module.kind() == Building.Kind.CENTRAL_BANK:
+		_set_central_bank_built(false)
+	for arrival in _arrivals:
+		arrival.inhabitant.update_inbound_entrance(_building_entrances[arrival.home as Building])
+	_ui.refresh_building_residents()
+
+
+func _remaining_building_components(entrance: Building) -> Array:
+	var footprints: Dictionary[Building, Rect2] = {}
+	var size := _square[2] - _square[0]
+	var tiles: Array = _modules_by_entrance.get(entrance, {}).keys()
+	tiles.sort_custom(_building_added_before)
+	for tile: Building in tiles:
+		footprints[tile] = Rect2(tile.position + _square[0], size)
+	return BuildingConnectivity.components(footprints, size.x)
+
+
+func _open_component_entrance(modules: Array[Building]) -> Building:
+	modules.sort_custom(func(a: Building, b: Building) -> bool: return a.position.x > b.position.x)
+	for tile: Building in modules:
+		for offset in 4:
+			var turns := (tile.entrance_turns + offset) % 4
+			if _module_access_is_clear(tile, turns):
+				if turns != tile.entrance_turns:
+					_rotate_component_entrance(tile, turns)
+				_routes.open_building_entrance(tile)
+				tile.restore_opening_minute({})
+				return tile
+	var entrance := modules[0]
+	_routes.open_building_entrance(entrance)
+	entrance.restore_opening_minute({})
+	return entrance
+
+
+func _rotate_component_entrance(tile: Building, turns: int) -> void:
+	var footprint := Rect2(tile.to_global(_square[0]), _square[2] - _square[0])
+	_track_routes.remove_building(tile)
+	_street_routes.remove_building(tile)
+	tile.set_entrance_turns(turns)
+	_track_routes.add_building(tile, footprint)
+	_street_routes.add_building(tile, footprint)
+
+
+func _module_access_is_clear(tile: Building, turns: int) -> bool:
+	var access := Routes.access_area(tile.position, turns)
+	if not _routes.bounds.encloses(Rect2(_buildings.to_global(access.position), access.size)):
+		return false
+	for other: Building in _building_entrances:
+		if other != tile and _routes.clearance_rect(
+				Rect2(other.position + _square[0], _square[2] - _square[0])).intersects(access):
+			return false
+	return true
+
+
+func _rehouse_displaced_families(families: Dictionary, demolished: Building) -> void:
+	if families.is_empty():
+		return
+	var housing := {}
+	for tile: Building in _building_entrances:
+		if tile is Residential:
+			var entrance: Building = _building_entrances[tile]
+			if not housing.has(entrance):
+				housing[entrance] = []
+			housing[entrance].append(tile)
+	for members: Array in families.values():
+		var home: Building = members[0].home_building
+		if members.all(func(resident: Building.Inhabitant) -> bool:
+				return resident.get_parent() != demolished and resident.home_building == home):
+			continue
+		var destination: Array = []
+		var most_members := -1
+		for entrance: Building in housing:
+			var staying := 0
+			for resident: Building.Inhabitant in members:
+				if resident.get_parent() != demolished and resident.home_building == entrance:
+					staying += 1
+			var places := staying
+			for tile: Residential in housing[entrance]:
+				places += tile.vacant_slot_count()
+			if places >= members.size() and staying > most_members:
+				destination = housing[entrance]
+				most_members = staying
+		if destination.is_empty():
+			for resident: Building.Inhabitant in members:
+				resident.leave_displaced_home()
+			continue
+		var entrance: Building = _building_entrances[destination[0]]
+		for resident: Building.Inhabitant in members:
+			var previous_module := resident.get_parent() as Building
+			if previous_module != demolished and resident.home_building == entrance:
+				continue
+			for tile: Residential in destination:
+				if tile.vacant_slot() >= 0:
+					tile.move_resident_here(resident)
+					break
 
 
 func _remove_tram(line: TramLine, replacement_number := 0) -> void:
@@ -1181,13 +1707,20 @@ func _remove_tram(line: TramLine, replacement_number := 0) -> void:
 	_routes.remove_tram_line(line)
 	tram_demolished.emit(line, replacement_number)
 	_tram_lines.remove_child(line)
+	_line_node_cells.erase(LineTool.TRAM)
+	_city_shadows.queue_redraw()
 	line.queue_free()
 
 
 func _remove_building(building: Building) -> void:
+	if building is Residential:
+		building.resident_count_changed.disconnect(_on_resident_count_changed.bind(building))
+		building.vacancy_changed.disconnect(_update_vacant_home.bind(building))
+		_vacant_homes.erase(building)
+	_remove_business_entrance(building)
 	for index in range(_arrivals.size() - 1, -1, -1):
 		if _arrivals[index].home == building:
-			_arrivals[index].inhabitant.queue_free()
+			_arrivals[index].inhabitant.leave_displaced_home()
 			_arrivals.remove_at(index)
 	if building == _selected_building:
 		_ui.close_building_panel()
@@ -1200,26 +1733,16 @@ func _remove_building(building: Building) -> void:
 	building_demolished.emit(building)
 	_buildings.remove_child(building)
 	building.queue_free()
-
-
-func _adjacent_building_entrances(footprint: Rect2, kind: Building.Kind) -> Array[Building]:
-	var entrances: Array[Building] = []
-	for tile: Building in _building_entrances:
-		if tile.kind() != kind:
-			continue
-		var occupied := Rect2(tile.position + _square[0], footprint.size)
-		if Building.shares_edge(footprint, occupied):
-			var entrance: Building = _building_entrances[tile]
-			if not entrances.has(entrance):
-				entrances.append(entrance)
-	return entrances
+	_courtyard_geometry_dirty = true
+	_courtyards.queue_redraw()
 
 
 func _update_building_outline(entrance: Building) -> void:
+	var highlighted: bool = _building_entrances.get(_selected_building) == entrance
 	var footprints: Dictionary[Building, Rect2] = {}
-	for tile: Building in _building_entrances:
-		if _building_entrances[tile] == entrance:
-			footprints[tile] = Rect2(tile.position + _square[0], _square[2] - _square[0])
+	for tile: Building in _modules_by_entrance.get(entrance, {}):
+		footprints[tile] = Rect2(tile.position + _square[0], _square[2] - _square[0])
+	var neighbors := BuildingConnectivity.edge_neighbors(footprints, _square[2].x - _square[0].x)
 	for tile: Building in footprints:
 		var square_corners := Vector4.ZERO
 		var join_start := Vector4(24.0, 24.0, 24.0, 24.0)
@@ -1227,10 +1750,8 @@ func _update_building_outline(entrance: Building) -> void:
 		var second_join_start := join_start
 		var second_join_end := join_start
 		var footprint := footprints[tile]
-		for neighbor: Building in footprints:
+		for neighbor: Building in neighbors[tile]:
 			var occupied := footprints[neighbor]
-			if neighbor == tile or not Building.shares_edge(footprint, occupied):
-				continue
 			var side: int
 			var axis: int
 			if is_equal_approx(occupied.end.y, footprint.position.y):
@@ -1265,43 +1786,35 @@ func _update_building_outline(entrance: Building) -> void:
 		tile.set_instance_shader_parameter(&"roof_kind", int(tile.kind()))
 		tile.set_instance_shader_parameter(&"roof_offset", tile.position - entrance.position)
 		tile.set_instance_shader_parameter(&"roof_variant", float(posmod(hash(entrance.position), 101)) / 100.0)
+		tile.set_instance_shader_parameter(&"highlighted", highlighted)
 
 
-func _entrance_to_keep(entrances: Array[Building], location: Vector2) -> Building:
-	if _prefer_module_entrance:
-		return null
-	var easternmost: Building
-	for entrance: Building in entrances:
-		if entrance.position.x >= location.x and (easternmost == null or entrance.position.x > easternmost.position.x):
-			easternmost = entrance
-	return easternmost
-
-
-func _can_place(location: Vector2) -> bool:
+func _can_place(location: Vector2, kind: Building.Kind, turns: int, prefer_module_entrance: bool) -> bool:
+	if not _can_build_kind(kind):
+		return false
 	var footprint := Rect2(location + _square[0], _square[2] - _square[0])
+	if _overlaps_park(footprint):
+		return false
 	var clearance := _routes.clearance_rect(footprint)
-	var joining := _adjacent_building_entrances(footprint, _build_kind)
-	var retained_entrance := _entrance_to_keep(joining, location)
-	var access := Routes.access_area(location, _build_turns)
+	var joining := BuildingConnectivity.adjacent_entrances(footprint, kind, _square[0], _building_entrances)
+	var retained_entrance := BuildingConnectivity.entrance_to_keep(
+		joining, footprint, location, kind, turns, _square[0], prefer_module_entrance, _building_entrances
+	)
+	var access := Routes.access_area(location, turns)
 	if retained_entrance != null:
 		access = Routes.access_area(retained_entrance.position, retained_entrance.entrance_turns)
+		if clearance.intersects(access):
+			return false
 	var world_access := Rect2(_buildings.to_global(access.position), access.size)
 	if not _routes.bounds.encloses(world_access):
 		return false
 	for corner in _square:
 		if not Geometry2D.is_point_in_polygon(location + corner, _ground.polygon):
 			return false
-	var track_clearance := _track_routes.clearance_rect(Rect2(_buildings.to_global(footprint.position), footprint.size))
-	for tram: TramLine in _tram_lines.get_children():
-		var points := tram.segments()
-		for index in range(1, points.size()):
-			if Routes.segment_intersects_area(points[index - 1], points[index], track_clearance):
-				return false
-	var street_clearance := _street_routes.clearance_rect(Rect2(_buildings.to_global(footprint.position), footprint.size))
-	if _routes.street_intersects(street_clearance):
+	if _overlaps_transport(Rect2(_buildings.to_global(footprint.position), footprint.size)):
 		return false
 	for building: Node2D in _buildings.get_children():
-		if building == _preview:
+		if building == _build_tool:
 			continue
 		var occupied := Rect2(building.position + _square[0], footprint.size)
 		if footprint.intersects(occupied):
@@ -1326,14 +1839,78 @@ func _can_place(location: Vector2) -> bool:
 	return true
 
 
+func _overlaps_transport(world_footprint: Rect2) -> bool:
+	var track_clearance := _track_routes.clearance_rect(world_footprint)
+	for tram: TramLine in _tram_lines.get_children():
+		if tram.overlaps_platforms(world_footprint):
+			return true
+		var points := tram.segments()
+		for index in range(1, points.size()):
+			if Routes.segment_intersects_area(points[index - 1], points[index], track_clearance):
+				return true
+	return _routes.street_intersects(_street_routes.clearance_rect(world_footprint))
+
+
+func _overlaps_park(footprint: Rect2) -> bool:
+	for park: Park in _parks.get_children():
+		if footprint.intersects(Park.footprint(park.position)):
+			return true
+	return false
+
+
+func _can_place_park(location: Vector2) -> bool:
+	var footprint := Park.footprint(location)
+	var map_bounds := Rect2(_ground.polygon[0], _ground.polygon[2] - _ground.polygon[0])
+	if not map_bounds.encloses(footprint) or _overlaps_park(footprint):
+		return false
+	for tile in _buildings.get_children():
+		if tile is Building and footprint.intersects(Rect2(tile.position + _square[0], _square[2] - _square[0])):
+			return false
+	return not _overlaps_transport(Rect2(_parks.to_global(footprint.position), footprint.size))
+
+
+func _add_park(location: Vector2) -> void:
+	var park := Park.new()
+	park.position = location
+	_parks.add_child(park)
+	var footprint := Park.footprint(park.global_position)
+	_track_routes.add_building(park, footprint, false)
+	_street_routes.add_building(park, footprint, false)
+
+
+func _regenerate_parks() -> void:
+	Park.regenerate(_parks.get_children())
+	_courtyards.queue_redraw()
+
+
+func _place_park(location: Vector2) -> void:
+	_flush_walking_batches(_walking_tick + 1)
+	var cost := _economy.indexed_price(Park.CONSTRUCTION_COST)
+	if not _economy.can_afford(cost) or not _can_place_park(location):
+		return
+	_add_park(location)
+	_regenerate_parks()
+	_finish_placement()
+	_economy.change_money(-cost)
+	_show_construction_cost(cost, _parks.to_global(location - Vector2(0, Park.HALF_SIZE.y)))
+
+
 func _place_building(location: Vector2) -> void:
 	_flush_walking_batches(_walking_tick + 1)
-	var cost := _economy.indexed_price(Building.CONSTRUCTION_COST)
-	if not _placing or not _economy.can_afford(cost) or not _can_place(location):
+	if not _build_tool.active:
+		return
+	var kind := _build_tool.kind
+	var cost := _economy.indexed_price(Building.construction_cost(kind))
+	var turns := _build_tool.turns
+	var prefer_module_entrance := _build_tool.prefer_module_entrance
+	if not _can_place(location, kind, turns, prefer_module_entrance):
 		return
 
-	var building := _instantiate_building(_build_kind, location, _build_turns)
-	_register_building(building)
+	var building := _instantiate_building(kind, location, turns)
+	_register_building(building, prefer_module_entrance)
+	if building is Commerce:
+		var shop := _building_entrances[building] as Commerce
+		shop.inventory += Commerce.STOCK_PER_MODULE
 	_finish_placement()
 	_economy.change_money(-cost)
 	_show_construction_cost(cost, building.to_global(Vector2(0, _square[0].y)))
@@ -1365,17 +1942,20 @@ func _instantiate_building(kind: Building.Kind, location: Vector2, entrance_turn
 	tile.set_entrance_turns(entrance_turns)
 	tile.color = Building.COLORS[kind]
 	_buildings.add_child(tile)
+	_courtyard_geometry_dirty = true
+	_courtyards.queue_redraw()
 	return tile
 
 
-func _register_building(building: Building) -> void:
+func _register_building(building: Building, prefer_module_entrance := false) -> void:
 	var footprint := Rect2(building.to_global(_square[0]), _square[2] - _square[0])
-	_register_connected_building(building, footprint)
+	_register_connected_building(building, footprint, prefer_module_entrance)
 	_register_building_module(building, footprint)
-	_courtyards.queue_redraw()
 
 
 func _register_building_module(building: Building, footprint: Rect2) -> void:
+	if building.kind() == Building.Kind.CENTRAL_BANK:
+		_set_central_bank_built(true)
 	var jobs := building.module_job_capacity()
 	if jobs > 0:
 		_economy.change_jobs(jobs)
@@ -1383,23 +1963,69 @@ func _register_building_module(building: Building, footprint: Rect2) -> void:
 	_street_routes.add_building(building, footprint)
 	building.routes = _routes
 	building.inhabitant_spawned.connect(_on_inhabitant_spawned)
+	if building is Residential:
+		building.resident_count_changed.connect(_on_resident_count_changed.bind(building))
+		building.vacancy_changed.connect(_update_vacant_home.bind(building))
+		_update_vacant_home(building)
 
 
-func _register_connected_building(building: Building, footprint: Rect2) -> void:
+func _building_added_before(a: Building, b: Building) -> bool:
+	return a.get_index() < b.get_index()
+
+
+func _update_vacant_home(home: Residential) -> void:
+	var index := _vacant_homes.bsearch_custom(home, _building_added_before)
+	if home.vacant_slot() >= 0:
+		if index == _vacant_homes.size() or _vacant_homes[index] != home:
+			_vacant_homes.insert(index, home)
+	elif index < _vacant_homes.size() and _vacant_homes[index] == home:
+		_vacant_homes.remove_at(index)
+
+
+func _remove_business_entrance(building: Building) -> void:
+	if building is Industry:
+		_factory_entrances.erase(building)
+	elif building is Commerce:
+		_shop_entrances.erase(building)
+
+
+func _unlink_building_module(tile: Building, entrance: Building) -> void:
+	var modules: Dictionary = _modules_by_entrance[entrance]
+	modules.erase(tile)
+	if modules.is_empty():
+		_modules_by_entrance.erase(entrance)
+
+
+func _set_building_entrance(tile: Building, entrance: Building) -> void:
+	var previous: Building = _building_entrances.get(tile)
+	if previous == entrance:
+		return
+	if previous != null:
+		_unlink_building_module(tile, previous)
+	_building_entrances[tile] = entrance
+	if not _modules_by_entrance.has(entrance):
+		_modules_by_entrance[entrance] = {}
+	_modules_by_entrance[entrance][tile] = true
+	tile.set_entrance(entrance)
+
+
+func _register_connected_building(building: Building, footprint: Rect2, prefer_module_entrance: bool) -> void:
 	var local_footprint := Rect2(building.position + _square[0], footprint.size)
-	var joining := _adjacent_building_entrances(local_footprint, building.kind())
-	var entrance := _entrance_to_keep(joining, building.position)
+	var joining := BuildingConnectivity.adjacent_entrances(local_footprint, building.kind(), _square[0], _building_entrances)
+	var entrance := BuildingConnectivity.entrance_to_keep(
+		joining, local_footprint, building.position, building.kind(), building.entrance_turns, _square[0],
+		prefer_module_entrance, _building_entrances
+	)
 	if entrance == null:
 		entrance = building
-		if building.kind() != Building.Kind.RESIDENTIAL:
+		if Building.is_business(building.kind()):
 			building.restore_opening_minute({})
 	_routes.add_building(building, footprint, entrance == building)
-	for tile: Building in _building_entrances:
-		if joining.has(_building_entrances[tile]):
-			_building_entrances[tile] = entrance
-			tile.set_entrance(entrance)
-	_building_entrances[building] = entrance
-	building.set_entrance(entrance)
+	for previous: Building in joining:
+		if previous != entrance:
+			for tile: Building in _modules_by_entrance[previous].keys():
+				_set_building_entrance(tile, entrance)
+	_set_building_entrance(building, entrance)
 	_update_building_outline(entrance)
 	_update_building_capacity(entrance)
 	for old_entrance: Building in joining:
@@ -1407,6 +2033,7 @@ func _register_connected_building(building: Building, footprint: Rect2) -> void:
 			if entrance is Industry or entrance is Commerce:
 				entrance.absorb_business(old_entrance)
 			_routes.close_building_entrance(old_entrance)
+			_remove_business_entrance(old_entrance)
 			building_entrance_closed.emit(old_entrance, entrance)
 			old_entrance.set_group_capacity(0, 0, 0)
 
@@ -1415,28 +2042,49 @@ func _update_building_capacity(entrance: Building) -> void:
 	var capacity := 0
 	var residents := 0
 	var jobs := 0
-	for tile: Building in _building_entrances:
-		if _building_entrances[tile] == entrance:
-			capacity += tile.module_capacity()
-			residents += tile.resident_count()
-			jobs += tile.module_job_capacity()
+	for tile: Building in _modules_by_entrance.get(entrance, {}):
+		capacity += tile.module_capacity()
+		residents += tile.resident_count()
+		jobs += tile.module_job_capacity()
 	entrance.set_group_capacity(capacity, residents, jobs)
+	if entrance is Industry:
+		var update_roofs := _update_industrial_roofs.bind(entrance)
+		if not entrance.roof_activity_changed.is_connected(update_roofs):
+			entrance.roof_activity_changed.connect(update_roofs)
+		_update_industrial_roofs(entrance)
+		var index := _factory_entrances.bsearch_custom(entrance, DailyAccounts.business_position_before)
+		if index == _factory_entrances.size() or _factory_entrances[index] != entrance:
+			_factory_entrances.insert(index, entrance)
+	elif entrance is Commerce:
+		var index := _shop_entrances.bsearch_custom(entrance, _building_added_before)
+		if index == _shop_entrances.size() or _shop_entrances[index] != entrance:
+			_shop_entrances.insert(index, entrance)
+	if jobs > 0:
+		_routes.refresh_employment_service(entrance)
 
 
-func _update_home_capacity(inhabitant: Building.Inhabitant) -> void:
-	var entrance := inhabitant.home_building as Building
-	if _building_entrances.has(entrance):
-		_update_building_capacity(entrance)
+func _update_industrial_roofs(entrance: Industry) -> void:
+	var active := entrance.group_occupancy() > 0
+	for tile: Building in _modules_by_entrance.get(entrance, {}):
+		tile.set_instance_shader_parameter(&"industrial_roof_active", active)
+
+
+func _on_resident_count_changed(delta: int, module: Residential) -> void:
+	if _restoring_resident_slots:
+		return
+	var entrance: Residential = _building_entrances.get(module)
+	if entrance != null:
+		entrance.set_group_resident_count(entrance.group_occupancy() + delta)
 
 
 func _finish_placement() -> void:
-	_placing = false
-	_preview.hide()
+	_build_tool.finish()
 	_update_construction_mode()
 
 
 func _on_inhabitant_spawned(inhabitant: Building.Inhabitant) -> void:
 	inhabitant.minimum_working_age = _laws.working_age()
+	inhabitant.retirement_age = _laws.retirement_age()
 	inhabitant.begin_day(_day)
 	_register_resident(inhabitant)
 	_join_family(inhabitant, _family_members(inhabitant.home_building as Building))
@@ -1446,30 +2094,40 @@ func _on_inhabitant_spawned(inhabitant: Building.Inhabitant) -> void:
 func _register_resident(inhabitant: Building.Inhabitant) -> void:
 	inhabitant.current_hour = _current_hour
 	inhabitant.indexed_price = _economy.indexed_price
+	inhabitant.food_subsidy_per_unit = _economy.food_subsidy_per_unit
+	inhabitant.food_subsidy_paid.connect(_pay_food_subsidy)
 	inhabitant.defer_walking = _defer_walking
+	inhabitant.schedule_wait = _schedule_resident_wait
+	inhabitant.cancel_wait = _cancel_resident_wait
+	inhabitant.remaining_wait = _resident_wait_remaining
+	inhabitant._schedule_timed_wait()
 	inhabitant.city_exit = _external_connection.arrival_position()
 	if not inhabitant.walked.is_connected(_trails.record_walk):
 		inhabitant.walked.connect(_trails.record_walk)
+	if not inhabitant.walked_batch.is_connected(_trails.record_walk_batch):
+		inhabitant.walked_batch.connect(_trails.record_walk_batch)
 	inhabitant.shift_completed.connect(_on_shift_completed.bind(inhabitant))
 	inhabitant.departed.connect(_on_inhabitant_departed.bind(inhabitant))
 	day_started.connect(inhabitant.begin_day)
 	building_demolished.connect(inhabitant.on_building_demolished)
 	building_entrance_closed.connect(inhabitant.on_building_entrance_closed)
 	tram_demolished.connect(inhabitant.on_tram_demolished)
-	_update_home_capacity(inhabitant)
 	_economy.add_resident(inhabitant)
 
 
 func _on_law_changed(id: String) -> void:
-	if id != CityLaws.WORKING_AGE:
+	if CityLaws.BALANCE_LABELS.has(id):
+		_update_daily_balances()
+	if id != CityLaws.WORKING_AGE and id != CityLaws.RETIREMENT_AGE:
 		return
 	_flush_walking_batches(_walking_tick + 1)
 	var minimum_age := _laws.working_age()
+	var retirement_age := _laws.retirement_age()
 	var working_age_count := 0
 	for resident: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
 		if resident.home_building == null or resident.is_queued_for_deletion():
 			continue
-		resident.update_working_age(minimum_age)
+		resident.update_working_ages(minimum_age, retirement_age)
 		working_age_count += int(resident.can_work())
 	_economy.set_working_age_population(working_age_count)
 
@@ -1481,18 +2139,26 @@ func _shift_wage() -> int:
 
 func _on_shift_completed(workplace: Polygon2D, inhabitant: Building.Inhabitant) -> void:
 	var wage := _shift_wage()
+	var tax := _economy.wage_tax(wage)
 	if workplace is Industry or workplace is Commerce:
 		workplace.complete_shift(wage)
-	inhabitant.money += wage
+	inhabitant.money += wage - tax
+	if tax > 0:
+		_economy.apply_law_balance(CityLaws.WAGE_TAX, tax)
+
+
+func _pay_food_subsidy(amount: int) -> void:
+	_economy.apply_law_balance(CityLaws.FOOD_SUBSIDY, -amount)
 
 
 func _on_inhabitant_departed(inhabitant: Building.Inhabitant) -> void:
-	_update_home_capacity(inhabitant)
 	_economy.remove_resident(inhabitant)
 	_ui.refresh_building_residents()
 
 func _set_session_menu_open(open: bool) -> void:
 	_session_menu_open = open
+	if open:
+		_demolition_tool.clear_preview()
 	$Camera2D.set_process(not open)
 	$Camera2D.set_process_unhandled_input(not open)
 	_update_construction_mode()
@@ -1517,78 +2183,40 @@ func _leave_game(save_first: bool) -> void:
 
 func _capture_city() -> Dictionary:
 	_flush_walking_batches(_walking_tick + 1)
-	var tiles: Array[Building] = []
-	var indices := {}
-	for child in _buildings.get_children():
-		if child is Building and not child.is_queued_for_deletion():
-			indices[child] = tiles.size()
-			tiles.append(child)
-	var buildings: Array = []
-	var resident_keys := {}
-	var family_ids := {}
-	for tile in tiles:
-		buildings.append(tile.save_state(indices, resident_keys, family_ids))
-	var families: Array[int] = []
-	families.resize(family_ids.size())
-	for family: Building.Inhabitant.Family in family_ids:
-		families[family_ids[family]] = family.balance
-	var streets: Array = []
-	for street: PedestrianStreet in _pedestrian_streets.get_children():
-		if not street.is_queued_for_deletion():
-			streets.append(SaveGames.points_data(street.segments()))
-	var trams: Array = []
-	for tram: TramLine in _tram_lines.get_children():
-		if not tram.is_queued_for_deletion():
-			var state := tram.save_state(resident_keys)
-			state["points"] = SaveGames.points_data(tram.segments())
-			trams.append(state)
-	var walked_trails: Array = []
-	for trail in _routes.remembered_trails():
-		walked_trails.append(SaveGames.points_data(trail))
-	var arrivals: Array = []
-	for arrival in _arrivals:
-		arrivals.append({
-			"home": indices[arrival.home], "slot": arrival.slot,
-			"age": arrival.inhabitant.age,
-			"full_name": arrival.inhabitant.full_name,
-			"position": SaveGames.vector_data(arrival.inhabitant.global_position),
-		})
-	return {
+	var city := CitySnapshot.capture_entities(
+		_buildings, _pedestrian_streets, _parks, _tram_lines, _arrivals, _building_entrances, _routes
+	)
+	city.merge({
 		"day": _day, "elapsed": _day_elapsed, "balance": _economy.money, "laws": _laws.save_state(),
 		"game_speed": _game_speed,
 		"rent_income_today": _economy.rent_income_today, "ticket_income_today": _economy.ticket_income_today,
 		"rent_income_yesterday": _economy.rent_income_yesterday,
+		"law_balance_today": _economy.law_balance_today.duplicate(),
+		"law_balance_yesterday": _economy.law_balance_yesterday.duplicate(),
 		"transport_balance_yesterday": _economy.transport_balance_yesterday,
 		"average_wealth": _economy.average_wealth,
 		"monetary": _economy.save_monetary_state(),
 		"negative_balances_yesterday": _negative_balances_yesterday,
-		"wellbeing": _wellbeing, "arrivals": arrivals, "families": families,
-		"walked_trails": walked_trails,
+		"wellbeing": _wellbeing,
 		"walking_marks": _trails.save_state(),
+		"walking_texel_size": Trails.TEXEL_SIZE,
 		"camera": SaveGames.vector_data($Camera2D.position), "zoom": $Camera2D.zoom.x,
-		"next_line": _next_tram_number, "buildings": buildings, "streets": streets, "trams": trams,
-	}
+		"next_line": _next_tram_number,
+	})
+	return city
 
 
 func _restore_city(city: Dictionary) -> void:
-	_courtyards.queue_redraw()
 	_day = int(city.day)
 	_day_elapsed = float(city.elapsed)
-	_set_game_speed(int(city.get("game_speed", 1)))
+	_set_game_speed(1)
 	_wellbeing = int(city.get("wellbeing", 100))
 	_negative_balances_yesterday = int(city.get("negative_balances_yesterday", 0)) if city.has("families") else -1
-	_trails.restore_state(city.get("walking_marks", []))
+	_trails.restore_state(
+		city.get("walking_marks", []), float(city.get("walking_texel_size", Trails.LEGACY_TEXEL_SIZE))
+	)
 	_next_tram_number = int(city.next_line)
-	_economy.money = int(city.balance)
-	_economy.restore_monetary_state(city.get("monetary", {}))
-	_economy.rent_income_today = int(city.get("rent_income_today", 0))
-	_economy.rent_income_yesterday = int(city.get("rent_income_yesterday", 0))
-	_economy.transport_balance_yesterday = int(city.get("transport_balance_yesterday", 0))
-	if city.has("ticket_income_today"):
-		_economy.ticket_income_today = int(city.ticket_income_today)
-	else:
-		for tram: Dictionary in city.trams:
-			_economy.ticket_income_today += int(tram.today_revenue)
+	CitySnapshot.restore_accounts(city, _economy)
 	_laws.restore_city(city)
 	$Camera2D.position = SaveGames.read_vector(city.camera)
 	$Camera2D.zoom = Vector2.ONE * float(city.zoom)
@@ -1606,14 +2234,16 @@ func _restore_city(city: Dictionary) -> void:
 		var footprint := Rect2(tile.to_global(_square[0]), _square[2] - _square[0])
 		_routes.add_building(tile, footprint, tile == entrance)
 		_register_building_module(tile, footprint)
-		_building_entrances[tile] = entrance
-		tile.set_entrance(entrance)
+		_set_building_entrance(tile, entrance)
 	for tile in tiles:
 		if _building_entrances[tile] == tile:
 			_update_building_outline(tile)
 			_update_building_capacity(tile)
 	for street in city.streets:
 		_add_street(SaveGames.read_points(street))
+	for park in city.get("parks", []):
+		_add_park(SaveGames.read_vector(park))
+	_regenerate_parks()
 	for trail in city.get("walked_trails", []):
 		var points := SaveGames.read_points(trail)
 		_routes.remember_walked_segment(points[0], points[1])
@@ -1622,15 +2252,21 @@ func _restore_city(city: Dictionary) -> void:
 		trams.append(_add_tram(int(tram.number), SaveGames.read_points(tram.points), PackedInt32Array(tram.stops)))
 	var residents := {}
 	var residents_in_motion := {}
+	var resident_commutes := {}
 	var legacy_balances := {}
 	var families: Array[Building.Inhabitant.Family] = []
+	var family_food_stocks: Array = city.get("family_food_stocks", [])
 	for balance in city.get("families", []):
 		var family := _new_family()
 		family.balance = int(balance)
+		if families.size() < family_food_stocks.size():
+			family.food_stock = int(family_food_stocks[families.size()])
 		families.append(family)
+	_restoring_resident_slots = true
+	var occupancy: Dictionary[Residential, int] = {}
 	for index in tiles.size():
 		for state: Dictionary in city.buildings[index].residents:
-			var resident := tiles[index].restore_resident(state, _day, _laws.working_age())
+			var resident := tiles[index].restore_resident(state, _day, _laws.working_age(), _laws.retirement_age())
 			residents["%d/%d" % [index, int(state.slot)]] = resident
 			if city.has("families"):
 				var family_id := int(state.family)
@@ -1641,21 +2277,28 @@ func _restore_city(city: Dictionary) -> void:
 			_register_resident(resident)
 			var workplace := int(state.get("workplace", -1))
 			if workplace >= 0:
-				resident.restore_workplace(tiles[workplace])
+				resident.restore_workplace(tiles[workplace], state.get("motion"))
 			if state.has("motion"):
 				residents_in_motion[resident] = state.motion
+			if state.has("commute"):
+				resident_commutes[resident] = state.commute
+		if tiles[index] is Residential:
+			var entrance: Residential = _building_entrances[tiles[index]]
+			occupancy[entrance] = occupancy.get(entrance, 0) + tiles[index].resident_count()
+	for entrance: Residential in occupancy:
+		entrance.set_group_resident_count(occupancy[entrance])
+	_restoring_resident_slots = false
 	for arrival: Dictionary in city.get("arrivals", []):
 		var restored := _create_arrival(tiles[int(arrival.home)] as Residential, int(arrival.slot),
 			SaveGames.read_vector(arrival.position))
 		restored.inhabitant.age = int(arrival.get("age", restored.inhabitant.age))
 		restored.inhabitant.full_name = arrival.get("full_name", restored.inhabitant.full_name)
-	for index in trams.size():
-		trams[index].restore_state(city.trams[index], residents)
-	var trams_by_number := {}
-	for tram in trams:
-		trams_by_number[tram.line_number] = tram
-	for resident in residents_in_motion:
-		resident.restore_motion(residents_in_motion[resident], tiles, trams_by_number)
+		restored.inhabitant.money = int(arrival.get("balance", 0))
+		restored.inhabitant.restore_migration_prepaid_line(int(arrival.get("prepaid_line", 0)))
+		residents["%d/%d" % [int(arrival.home), int(arrival.slot)]] = restored.inhabitant
+		if arrival.has("motion"):
+			residents_in_motion[restored.inhabitant] = arrival.motion
+	CitySnapshot.restore_routes(city, tiles, trams, _routes, residents, resident_commutes, residents_in_motion)
 	if not city.has("families"):
 		_restore_legacy_families(legacy_balances)
 	if city.has("families") and city.has("average_wealth"):

@@ -1,63 +1,67 @@
 extends CanvasLayer
 
 signal build_requested(kind: Building.Kind)
+signal park_requested
 signal tram_toggled(enabled: bool)
 signal street_toggled(enabled: bool)
 signal bulldozer_toggled(enabled: bool)
 signal build_tab_changed(tab: int)
 signal session_menu_changed(open: bool)
 signal game_speed_changed(multiplier: int)
+signal simulation_pause_changed(paused: bool)
 signal save_requested
 signal leave_requested(save_first: bool)
 signal building_panel_closed
 signal building_residents_requested
+signal citizen_changed(citizen: Building.Inhabitant)
 
-const Routes := preload("res://inhabitants/resident_routes.gd")
+const Routes := preload("res://world/transport/navigation/resident_routes.gd")
+const BalancesPanel := preload("res://ui/panels/balances_panel.gd")
+const BalanceText := preload("res://ui/balance_text.gd")
+const TramPanel := preload("res://ui/panels/tram_panel.gd")
 const TramLine := preload("res://world/transport/tram_line.gd")
 const Currency := preload("res://world/economy/currency.gd")
 const Building := preload("res://buildings/building.gd")
+const Park := preload("res://buildings/park.gd")
 const CityLaws := preload("res://laws/city_laws.gd")
 const LawsPanel := preload("res://laws/laws_panel.gd")
+const WikiPanel := preload("res://ui/panels/wiki_panel.gd")
 const CityEconomy := preload("res://world/economy/city_economy.gd")
-const EconomyPanel := preload("res://ui/economy_panel.gd")
+const EconomyPanel := preload("res://ui/panels/economy_panel.gd")
+const BuildingPanel := preload("res://ui/panels/building_panel.gd")
+const CitizenPanel := preload("res://ui/panels/citizen_panel.gd")
 const Industry := preload("res://buildings/industrial.gd")
 const Commerce := preload("res://buildings/commercial.gd")
 const Residential := preload("res://buildings/residential.gd")
 const PedestrianStreet := preload("res://world/transport/pedestrian_street.gd")
-const BUILDING_TITLES := ["Vivienda", "Industria", "Comercio"]
-const BUILDING_CAPTIONS := ["Ocupación", "Capacidad", "En atención"]
-var _building_icons: Array[Texture2D] = []
 var _build_button_titles: Array[String] = []
 var _economy: CityEconomy
-var _selected_tram: TramLine
 var _displayed_minute := -1
-var _building_residents_loaded := false
+var _has_central_bank := false
 
 @onready var _hud: HBoxContainer = $HUD
 @onready var _wealth_stat: RichTextLabel = %WealthStat
 @onready var _unemployment_stat: Label = %UnemploymentStat
-@onready var _hud_buttons: Array[Button] = [%MoneyCount, %PopulationCount, %GdpCount]
-@onready var _hud_popovers: Array[PanelContainer] = [$BalancesPanel, $PopulationDetails, $GdpDetails]
-@onready var _hud_chevrons: Array[Label] = [%MoneyChevron, %PopulationChevron, %GdpChevron]
+@onready var _hud_buttons: Array[Button] = [%MoneyCount, %PopulationCount]
+@onready var _hud_popovers: Array[PanelContainer] = [$BalancesPanel, $PopulationDetails]
+@onready var _hud_chevrons: Array[Label] = [%MoneyChevron, %PopulationChevron]
 @onready var _laws_panel: LawsPanel = $LawsPanel
+@onready var _balances_panel: BalancesPanel = $BalancesPanel
+@onready var _wiki_panel: WikiPanel = $WikiPanel
 @onready var _economy_panel: EconomyPanel = $EconomyPanel
 @onready var _day_count: Label = %DayCount
 @onready var _clock: Label = %Clock
 @onready var _game_speed: OptionButton = %GameSpeed
 @onready var _build_buttons: Array[Button] = [%Red, %Green, %Blue]
-@onready var _tram_panel: PanelContainer = $TramPanel
-@onready var _building_panel: PanelContainer = $BuildingPanel
+@onready var _tram_panel: TramPanel = $TramPanel
+@onready var _building_panel: BuildingPanel = $BuildingPanel
+@onready var _citizen_panel: CitizenPanel = $CitizenPanel
 
 
 func _ready() -> void:
-	var icon_sheet := preload("res://ui/building_inspector_icons.svg")
-	for index in BUILDING_TITLES.size():
-		var icon := AtlasTexture.new()
-		icon.atlas = icon_sheet
-		icon.region = Rect2(index * 24, 0, 24, 24)
-		_building_icons.append(icon)
 	%SessionButton.pressed.connect(_open_session_menu)
 	_game_speed.item_selected.connect(_on_game_speed_selected)
+	%PauseSimulation.toggled.connect(_on_simulation_pause_toggled)
 	%SaveCity.pressed.connect(func() -> void: save_requested.emit())
 	%LeaveCity.pressed.connect(_show_leave_confirmation.bind(true))
 	%ResumeCity.pressed.connect(_close_session_menu)
@@ -70,11 +74,17 @@ func _ready() -> void:
 		button.icon = _make_swatch(Building.COLORS[index].lightened(0.25))
 	%TramTool.icon = _make_swatch(Routes.TramLine.TRACK_COLOR)
 	%StreetTool.icon = _make_swatch(PedestrianStreet.STREET_COLOR)
+	%ParkTool.icon = _make_swatch(Park.COLOR)
+	%CentralBankTool.icon = _make_swatch(Building.COLORS[Building.Kind.CENTRAL_BANK])
 	%LawsButton.pressed.connect(_toggle_laws)
+	%WikiButton.pressed.connect(_toggle_wiki)
+	_wiki_panel.close_requested.connect(_close_wiki)
 	%EconomyButton.pressed.connect(_toggle_economy)
-	%OpenEconomy.pressed.connect(_open_economy)
 	_economy_panel.close_requested.connect(close_economy)
-	%ResidentsToggle.toggled.connect(_on_residents_toggled)
+	_building_panel.closed.connect(building_panel_closed.emit)
+	_building_panel.residents_requested.connect(building_residents_requested.emit)
+	_building_panel.resident_selected.connect(open_citizen_panel)
+	_citizen_panel.citizen_changed.connect(citizen_changed.emit)
 	%PopulationAgeToggle.toggled.connect(_toggle_population_ages)
 	_laws_panel.close_requested.connect(close_laws)
 	update_population_age_counts(PackedInt32Array([0, 0, 0, 0, 0]))
@@ -84,12 +94,16 @@ func _ready() -> void:
 		_hud_popovers[index].minimum_size_changed.connect(_position_hud_popover.bind(index), CONNECT_DEFERRED)
 	_hud.resized.connect(_position_hud_popovers)
 	get_viewport().size_changed.connect(_position_hud_popovers)
-	%FareSlider.max_value = TramLine.MAX_FARE
-	%WagonSlider.max_value = TramLine.MAX_WAGONS
 
 
 func set_game_speed(multiplier: int) -> void:
 	_game_speed.select(_game_speed.get_item_index(multiplier))
+
+
+func _on_simulation_pause_toggled(paused: bool) -> void:
+	%PauseSimulation.text = "▶" if paused else "Ⅱ"
+	%PauseSimulation.tooltip_text = "Reanudar simulación" if paused else "Pausar simulación"
+	simulation_pause_changed.emit(paused)
 
 
 func _on_game_speed_selected(index: int) -> void:
@@ -103,23 +117,27 @@ func _make_swatch(color: Color) -> ImageTexture:
 	return ImageTexture.create_from_image(image)
 
 
+func update_city_notifications(housing_shortage: bool, stock_warnings: PackedStringArray) -> void:
+	$Notifications.update_city_warnings(housing_shortage, stock_warnings)
+
+
 func update_population(total: int) -> void:
 	%PopulationValue.text = Currency.format_whole(total)
 
 
 func update_population_age_counts(counts: PackedInt32Array) -> void:
 	%PopulationAges.text = (
-		"Menores de 5 años  %d\n"
-		+ "Niños de 5 a 13 años  %d\n"
-		+ "Adolescentes de 14 a 17 años  %d\n"
-		+ "Adultos de 18 a 67 años  %d\n"
-		+ "Mayores de 67 años  %d"
+		"%d menores de 5 años\n"
+		+ "%d de 5 a 13 años\n"
+		+ "%d de 14 a 17 años\n"
+		+ "%d de 18 a 67 años\n"
+		+ "%d mayores de 67 años"
 	) % Array(counts)
 
 
 func update_average_wealth(average_wealth: float) -> void:
 	var amount := ("%.2f" % average_wealth).replace(".", ",")
-	_wealth_stat.text = _color_balance(amount + " ç", average_wealth)
+	_wealth_stat.text = BalanceText.color_balance(_hud, amount + " ç", average_wealth)
 
 
 func update_wellbeing(percent: int) -> void:
@@ -129,6 +147,7 @@ func update_wellbeing(percent: int) -> void:
 
 func update_unemployment(total: int) -> void:
 	_unemployment_stat.text = str(total)
+	$Notifications.update_job_shortage(maxi(0, -total))
 
 
 func update_negative_balances_yesterday(total: int) -> void:
@@ -141,26 +160,22 @@ func _toggle_population_ages(expanded: bool) -> void:
 	%AgeDetails.visible = expanded
 
 
-func _balance_color(amount: float) -> Color:
-	var color_name := &"positive_balance" if amount > 0 else &"negative_balance"
-	return _hud.get_theme_color(color_name, &"BalanceText")
-
-
-func _color_balance(value: String, amount: float) -> String:
-	if amount == 0:
-		return value
-	return "[color=#%s]%s[/color]" % [_balance_color(amount).to_html(false), value]
-
-
-func _format_balance(amount: int, group_thousands := false, show_plus := false) -> String:
-	var prefix := "+" if show_plus and amount > 0 else ""
-	return _color_balance(prefix + Currency.format_amount(amount, group_thousands), amount)
-
-
 func update_money(amount: int) -> void:
-	%MoneyValue.text = _format_balance(amount, true)
+	%MoneyValue.text = BalanceText.format_balance(_hud, amount, true)
 	for button in _build_buttons:
 		button.disabled = amount < _economy.indexed_price(Building.CONSTRUCTION_COST)
+	%ParkTool.disabled = amount < _economy.indexed_price(Park.CONSTRUCTION_COST)
+	%CentralBankTool.disabled = _has_central_bank or amount < _central_bank_cost()
+	if _has_central_bank:
+		%CentralBankTool.tooltip_text = "Ya hay un Banco Central en la ciudad."
+	elif %CentralBankTool.disabled:
+		%CentralBankTool.tooltip_text = "Saldo insuficiente para construir el Banco Central."
+	else:
+		%CentralBankTool.tooltip_text = "Desbloquea Economía. Pulsa R para girar el módulo."
+
+
+func _central_bank_cost() -> int:
+	return _economy.indexed_price(Building.construction_cost(Building.Kind.CENTRAL_BANK))
 
 
 func update_day(day: int, month: int, year: int) -> void:
@@ -179,8 +194,11 @@ func update_clock(minute_of_day: int) -> void:
 func _toggle_hud_popover(expanded: bool, index: int) -> void:
 	if expanded:
 		_close_hud_popovers()
-		close_laws()
+		if _laws_panel.visible:
+			_laws_panel.request_close(_close_laws_and_open.bind(_toggle_hud_popover.bind(true, index)))
+			return
 		close_economy()
+		_close_wiki()
 		_hud_buttons[index].grab_focus()
 	_set_hud_popover(index, expanded)
 
@@ -220,11 +238,38 @@ func _hud_card_rect(index: int) -> Rect2:
 
 func bind_laws(laws: CityLaws) -> void:
 	_laws_panel.bind_laws(laws)
+	_balances_panel.bind_laws(laws)
+
+
+func _toggle_wiki() -> void:
+	if not _close_wiki():
+		_open_wiki()
+
+
+func _open_wiki() -> void:
+	if _laws_panel.visible:
+		%WikiButton.set_pressed_no_signal(false)
+		_laws_panel.request_close(_close_laws_and_open.bind(_open_wiki))
+		return
+	close_economy()
+	_close_hud_popovers()
+	_wiki_panel.open()
+	%WikiButton.set_pressed_no_signal(true)
+
+
+func _close_wiki() -> bool:
+	if not _wiki_panel.visible:
+		return false
+	_wiki_panel.hide()
+	%WikiButton.set_pressed_no_signal(false)
+	%WikiButton.grab_focus()
+	return true
 
 
 func _toggle_laws() -> void:
 	if not close_laws():
 		close_economy()
+		_close_wiki()
 		_close_hud_popovers()
 		_laws_panel.open()
 		%LawsButton.set_pressed_no_signal(true)
@@ -233,51 +278,63 @@ func _toggle_laws() -> void:
 func close_laws() -> bool:
 	if not _laws_panel.visible:
 		return false
+	%LawsButton.set_pressed_no_signal(true)
+	_laws_panel.request_close(_close_laws_and_open)
+	return true
+
+
+func _close_laws_and_open(next: Callable = Callable()) -> void:
 	_laws_panel.hide()
 	%LawsButton.set_pressed_no_signal(false)
 	%LawsButton.grab_focus()
-	return true
+	if next.is_valid():
+		next.call()
 
 
 func bind_economy(economy: CityEconomy) -> void:
 	_economy = economy
+	_tram_panel.economy = economy
+	_building_panel.configure(economy, $BuildControls)
 	_economy_panel.bind_economy(economy)
 	economy.monetary_state_changed.connect(refresh_economy)
 
 
 func refresh_economy() -> void:
-	var gdp := "Pendiente"
-	var detailed_gdp := gdp
-	if not _economy.gdp_history.is_empty():
-		var whole_crowns := roundi(_economy.annual_gdp / Currency.UNIT)
-		gdp = _color_balance(Currency.format_whole(whole_crowns) + "ç", whole_crowns)
-		detailed_gdp = _format_balance(roundi(_economy.annual_gdp), true)
-	var forecast := ("%.2f" % snappedf(_economy.forecast_inflation(), 0.01)).replace(".", ",")
-	%GdpStat.text = gdp
-	%GdpForecast.text = "%s %% inflación esperada" % forecast
-	%GdpDetailValue.text = detailed_gdp
-	%GdpDetailInflation.text = ("%.2f %%" % _economy.annual_inflation).replace(".", ",")
-	%GdpDetailForecast.text = "%s %%" % forecast
-	%GdpDetailExchange.text = Currency.format_exchange_rate(_economy.euros_per_crown)
 	var cost := _economy.indexed_price(Building.CONSTRUCTION_COST)
 	for index in _build_buttons.size():
 		_build_buttons[index].text = "%s  %s" % [_build_button_titles[index], Currency.format_amount(cost)]
+	%ParkTool.text = "Parque  %s" % Currency.format_amount(_economy.indexed_price(Park.CONSTRUCTION_COST))
+	%CentralBankTool.text = "Banco Central  %s" % Currency.format_amount(_central_bank_cost())
 	update_money(_economy.money)
 	_economy_panel.refresh()
-	if _selected_tram != null:
-		_refresh_tram_panel()
+	_tram_panel.refresh()
 
 
 func _toggle_economy() -> void:
 	if not close_economy():
-		_open_economy()
+		open_economy()
 
 
-func _open_economy() -> void:
-	close_laws()
+func open_economy() -> void:
+	if not _has_central_bank:
+		return
+	if _laws_panel.visible:
+		%EconomyButton.set_pressed_no_signal(false)
+		_laws_panel.request_close(_close_laws_and_open.bind(open_economy))
+		return
 	_close_hud_popovers()
+	_close_wiki()
 	_economy_panel.open()
 	%EconomyButton.set_pressed_no_signal(true)
+
+
+func set_central_bank_built(built: bool) -> void:
+	_has_central_bank = built
+	if not built:
+		close_economy()
+	%EconomyButton.disabled = not built
+	%EconomyButton.tooltip_text = "" if built else "Construye un Banco Central en Gobierno para abrir Economía."
+	update_money(_economy.money)
 
 
 func close_economy() -> bool:
@@ -289,225 +346,57 @@ func close_economy() -> bool:
 	return true
 
 
-func update_daily_balances(transport: int, rent: int, transport_yesterday: int, rent_yesterday: int) -> void:
-	%TransportToday.text = _format_balance(transport, true, true)
-	%TransportYesterday.text = _format_balance(transport_yesterday, true, true)
-	%RentToday.text = _format_balance(rent, true, true)
-	%RentYesterday.text = _format_balance(rent_yesterday, true, true)
+func update_daily_balances(transport: int, rent: int, transport_yesterday: int, rent_yesterday: int,
+		laws_today: Dictionary, laws_yesterday: Dictionary) -> void:
+	_balances_panel.update_daily_balances(transport, rent, transport_yesterday, rent_yesterday, laws_today, laws_yesterday)
 
 
 func open_tram_panel(line: TramLine) -> void:
 	close_building_panel()
-	if _selected_tram != line:
-		close_tram_panel()
-		_selected_tram = line
-		line.set_selected(true)
-		line.details_changed.connect(_refresh_tram_panel)
-	_refresh_tram_panel()
-	_tram_panel.show()
-	%FareSlider.grab_focus()
+	_tram_panel.open(line)
 
 
 func selected_tram() -> TramLine:
-	return _selected_tram
+	return _tram_panel.selected_tram()
 
 
 func close_tram_panel(line: TramLine = null) -> bool:
-	if _selected_tram == null or (line != null and line != _selected_tram):
-		return false
-	_selected_tram.details_changed.disconnect(_refresh_tram_panel)
-	_selected_tram.set_selected(false)
-	_selected_tram = null
-	_tram_panel.hide()
-	return true
-
-
-func _refresh_tram_panel() -> void:
-	%TramTitle.text = "Línea %d de tranvía" % _selected_tram.line_number
-	%TramDetails.text = "%d paradas · %d plazas\nHabitantes transportados\nHoy %d · Ayer %d" % [
-		_selected_tram.stop_count(), _selected_tram.capacity(),
-		_selected_tram.transported_today(), _selected_tram.transported_yesterday,
-	]
-	var expected_cost := _selected_tram.maintenance_cost(
-		_economy.indexed_price(TramLine.STOP_MAINTENANCE), _economy.indexed_price(TramLine.WAGON_MAINTENANCE)
-	)
-	var revenue := _selected_tram.ticket_revenue_yesterday
-	%TramProfitability.text = "Rentabilidad · %s\nCobrado ayer · %s\nMantenimiento previsto · %s" % [
-		_format_balance(revenue - expected_cost),
-		Currency.format_amount(revenue),
-		Currency.format_amount(expected_cost),
-	]
-	%FareAmount.text = "Billete · %s" % Currency.format_amount(_selected_tram.fare)
-	%FareSlider.set_value_no_signal(_selected_tram.fare)
-	%TrainAmount.text = "Tranvías · %d / %d" % [_selected_tram.train_count(), _selected_tram.stop_count()]
-	var train_slider: HSlider = %TrainSlider
-	if train_slider.max_value != _selected_tram.stop_count():
-		train_slider.set_block_signals(true)
-		train_slider.max_value = _selected_tram.stop_count()
-		train_slider.set_block_signals(false)
-	train_slider.set_value_no_signal(_selected_tram.train_count())
-	%WagonAmount.text = "Vagones por tranvía · %d" % _selected_tram.wagon_count
-	%WagonSlider.set_value_no_signal(_selected_tram.wagon_count)
-
-
-func _on_fare_changed(value: float) -> void:
-	if _selected_tram != null:
-		_selected_tram.set_fare(roundi(value))
-
-
-func _on_wagon_count_changed(value: float) -> void:
-	if _selected_tram != null:
-		_selected_tram.set_wagon_count(roundi(value))
-		%WagonSlider.set_value_no_signal(_selected_tram.wagon_count)
-
-
-func _on_train_count_changed(value: float) -> void:
-	if _selected_tram != null:
-		_selected_tram.set_train_count(roundi(value))
+	return _tram_panel.close(line)
 
 
 func open_building_panel() -> void:
 	close_tram_panel()
-	_building_residents_loaded = false
-	%ResidentList.text = ""
-	%ResidentsToggle.set_pressed_no_signal(false)
-	_on_residents_toggled(false)
-	_building_panel.show()
-	%Scroll.scroll_vertical = 0
+	_building_panel.open()
 
 
 func close_building_panel() -> bool:
-	if not _building_panel.visible:
-		return false
-	_building_panel.hide()
-	building_panel_closed.emit()
-	return true
+	return _building_panel.close()
 
 
-func _on_residents_toggled(expanded: bool) -> void:
-	if expanded and not _building_residents_loaded:
-		building_residents_requested.emit()
-	%ResidentList.visible = expanded
-	%ResidentsToggle.text = "▾ Habitantes" if expanded else "▸ Habitantes"
-	_fit_building_panel.call_deferred()
+func open_citizen_panel(citizen: Building.Inhabitant) -> void:
+	close_building_panel()
+	close_tram_panel()
+	_citizen_panel.open(citizen)
+
+
+func close_citizen_panel() -> bool:
+	return _citizen_panel.close()
+
+
+func refresh_citizen_panel() -> void:
+	_citizen_panel.refresh()
 
 
 func refresh_building_residents() -> void:
-	_building_residents_loaded = false
-	if _building_panel.visible and %ResidentList.visible:
-		building_residents_requested.emit()
-		_fit_building_panel.call_deferred()
+	_building_panel.refresh_residents()
 
 
 func update_building_residents(residents: Array[Building.Inhabitant]) -> void:
-	var rows := PackedStringArray()
-	if residents.is_empty():
-		rows.append("Sin habitantes")
-	var families := {}
-	var leaving := PackedStringArray()
-	for resident in residents:
-		var age_text := "1 año" if resident.age == 1 else "%d años" % resident.age
-		var row := "•  %s · %s" % [resident.full_name.replace("[", "[lb]"), age_text]
-		if resident.family == null:
-			leaving.append(row)
-		else:
-			if not families.has(resident.family):
-				families[resident.family] = []
-			families[resident.family].append(row)
-	for family: Building.Inhabitant.Family in families:
-		rows.append("Familia · Saldo %s" % _format_balance(family.balance, true))
-		rows.append_array(PackedStringArray(families[family]))
-	if not leaving.is_empty():
-		rows.append("De salida de la ciudad")
-		rows.append_array(leaving)
-	%ResidentList.text = "\n".join(rows)
-	_building_residents_loaded = true
+	_building_panel.update_residents(residents)
 
 
 func update_building_details(building: Building, rent_rate: int, wage: int) -> void:
-	var kind := building.kind()
-	var capacity := building.group_capacity()
-	var used := building.group_occupancy()
-	%BuildingTitle.text = BUILDING_TITLES[kind]
-	%BuildingIcon.texture = _building_icons[kind]
-	%BuildingCapacityCaption.text = BUILDING_CAPTIONS[kind]
-	%BuildingCapacityCard.visible = kind != Building.Kind.INDUSTRIAL
-	%BuildingCapacity.text = "%d / %d" % [used, capacity]
-	var is_residential := kind == Building.Kind.RESIDENTIAL
-	%BuildingJobsCard.visible = not is_residential
-	%ResidentsToggle.visible = is_residential
-	%ResidentList.visible = is_residential and %ResidentsToggle.button_pressed
-	var employment := building.employment_service()
-	if employment != null:
-		%BuildingJobs.text = "%d / %d" % [employment.assigned_jobs(), building.group_job_capacity()]
-	%BusinessToday.visible = employment != null
-	%BusinessYesterday.visible = employment != null
-	%BusinessOpening.visible = employment != null
-	if employment != null:
-		var minute := building.opening_minute
-		%BusinessOpening.text = "Abre a las %02d:%02d" % [minute / 60, minute % 60]
-	if building is Industry:
-		_update_industry_details(building, rent_rate, wage)
-	elif building is Commerce:
-		_update_commerce_details(building, rent_rate, wage)
-	_fit_building_panel.call_deferred()
-
-
-func _update_industry_details(industry: Industry, rent_rate: int, wage: int) -> void:
-	%BusinessToday.text = ("Existencias · %d\nProducción hoy · %d\nSaldo · %s\n\n" +
-		"Producción por turno · %d\nSalario por unidad · %s\nVenta local y exportación · %s/u\nAlquiler diario · %s") % [
-		industry.inventory, industry.today.produced, _format_balance(industry.balance, true),
-		Industry.PRODUCTS_PER_SHIFT, Currency.format_amount(roundi(float(wage) / Industry.PRODUCTS_PER_SHIFT)),
-		Currency.format_amount(_economy.indexed_price(Industry.PRODUCT_PRICE)),
-		Currency.format_amount(industry.daily_rent(rent_rate), true),
-	]
-	var close := industry.yesterday
-	%BusinessYesterday.text = "Ayer\nSin datos" if close.is_empty() else (
-		"Ayer\nVendidas a tiendas · %d\nExportadas · %d\nIngresos · %s\nSalarios · %s\nAlquiler · %s\nResultado · %s"
-	) % [
-		close.local, close.exported, Currency.format_amount(close.revenue, true),
-		Currency.format_amount(close.wages, true), Currency.format_amount(close.rent, true),
-		_format_balance(close.revenue - close.wages - close.rent, true),
-	]
-
-
-func _update_commerce_details(shop: Commerce, rent_rate: int, wage: int) -> void:
-	var price := _economy.indexed_price(Building.Inhabitant.FOOD_PRICE)
-	var local_price := _economy.indexed_price(Industry.PRODUCT_PRICE)
-	var import_price := _economy.indexed_price(Commerce.IMPORT_PRICE)
-	%BusinessToday.text = ("Existencias · %d / %d de objetivo\nVendidas hoy · %d\nSaldo · %s\n\n" +
-		"Precio al habitante · %s/u\nCompra local · %s/u · Margen %s/u\nImportación · %s/u · Margen %s/u\nSalario por turno · %s\nAlquiler diario · %s") % [
-		shop.inventory, shop.stock_target(), shop.today.sold, _format_balance(shop.balance, true),
-		Currency.format_amount(price), Currency.format_amount(local_price),
-		_format_balance(price - local_price), Currency.format_amount(import_price),
-		_format_balance(price - import_price), Currency.format_amount(wage),
-		Currency.format_amount(shop.daily_rent(rent_rate), true),
-	]
-	var close := shop.yesterday
-	%BusinessYesterday.text = "Ayer\nSin datos" if close.is_empty() else (
-		"Ayer\nRecibidas de fábricas · %d\nImportadas · %d\nVendidas · %d\nIngresos · %s\nMargen bruto · %s"
-	) % [
-		close.local, close.imported, close.sold, Currency.format_amount(close.revenue, true),
-		_format_balance(close.revenue - close.cost, true),
-	]
-
-
-func _fit_building_panel() -> void:
-	var body: VBoxContainer = %Body
-	var scroll: ScrollContainer = %Scroll
-	var details: VBoxContainer = $BuildingPanel/Details
-	var header: Control = $BuildingPanel/Details/Header
-	var panel_style := _building_panel.get_theme_stylebox("panel")
-	var bottom := get_viewport().get_visible_rect().end.y
-	var tools_rect: Rect2 = $BuildControls.get_global_rect()
-	if tools_rect.end.x > _building_panel.get_global_rect().position.x:
-		bottom = minf(bottom, tools_rect.position.y)
-	var available := bottom - _building_panel.offset_top - 16.0
-	available -= header.size.y + details.get_theme_constant("separation") + panel_style.get_minimum_size().y
-	var height := minf(body.get_combined_minimum_size().y, maxf(0.0, available))
-	if scroll.custom_minimum_size.y != height:
-		scroll.custom_minimum_size.y = height
-		_building_panel.reset_size.call_deferred()
+	_building_panel.update_details(building, rent_rate, wage)
 
 
 func covers_pointer(viewport_position: Vector2) -> bool:
@@ -519,16 +408,39 @@ func covers_pointer(viewport_position: Vector2) -> bool:
 			return true
 	return (
 		%SessionOverlay.visible
+		or development_panel_covers_pointer(viewport_position)
+		or $Notifications.covers_pointer(viewport_position)
 		or _game_speed.get_popup().visible
 		or $RightHUD/SessionPanel.get_global_rect().has_point(viewport_position)
 		or $PolicyButtons.get_global_rect().has_point(viewport_position)
 		or (_economy_panel.visible and _economy_panel.get_global_rect().has_point(viewport_position))
 		or (_laws_panel.visible and _laws_panel.get_global_rect().has_point(viewport_position))
+		or (_wiki_panel.visible and _wiki_panel.get_global_rect().has_point(viewport_position))
 		or (_tram_panel.visible and _tram_panel.get_global_rect().has_point(viewport_position))
 		or (_building_panel.visible and _building_panel.get_global_rect().has_point(viewport_position))
+		or (_citizen_panel.visible and _citizen_panel.get_global_rect().has_point(viewport_position))
 		or $RightHUD/DayPanel.get_global_rect().has_point(viewport_position)
 		or $BuildControls.get_global_rect().has_point(viewport_position)
 	)
+
+
+func development_panel_covers_pointer(viewport_position: Vector2) -> bool:
+	return $DevelopmentMode.visible and $DevelopmentMode.get_global_rect().has_point(viewport_position)
+
+
+func update_development_routes(routes: Routes) -> void:
+	if not $DevelopmentMode.visible:
+		return
+	var counts := routes.resident_route_counts()
+	var total := maxi(1, counts.x + counts.y + counts.z)
+	var rows: Array[Node] = $DevelopmentMode/Content/RouteStates.get_children()
+	for index in rows.size():
+		var row := rows[index]
+		var count: Label = row.get_node("Count")
+		var meter: ProgressBar = row.get_node("Meter")
+		count.text = str(counts[index])
+		meter.max_value = total
+		meter.value = counts[index]
 
 
 func _on_build_tab_changed(tab: int) -> void:
@@ -536,6 +448,10 @@ func _on_build_tab_changed(tab: int) -> void:
 
 func _request_build(kind_index: int) -> void:
 	build_requested.emit(kind_index as Building.Kind)
+
+
+func _request_park() -> void:
+	park_requested.emit()
 
 
 func set_build_capacity_hint(placing: bool, kind: Building.Kind) -> void:
@@ -641,9 +557,19 @@ func _show_leave_confirmation(confirming: bool) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.keycode == KEY_F12 and event.pressed and not event.echo:
+		if not %SessionOverlay.visible:
+			$DevelopmentMode.visible = not $DevelopmentMode.visible
+			if $DevelopmentMode.visible:
+				$DevelopmentMode/Content/Close.grab_focus()
+			get_viewport().set_input_as_handled()
+		return
 	if not event.is_action_pressed("ui_cancel"):
 		return
 	if not %SessionOverlay.visible:
+		if _close_wiki():
+			get_viewport().set_input_as_handled()
+			return
 		for index in _hud_popovers.size():
 			if _hud_popovers[index].visible:
 				_set_hud_popover(index, false)

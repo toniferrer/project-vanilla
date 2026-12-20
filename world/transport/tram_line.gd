@@ -9,53 +9,77 @@ const Currency := preload("res://world/economy/currency.gd")
 const SPEED := 860.0
 const STOP_TIME := 1.0
 const SEATS_PER_WAGON := 24
-const SEAT_ROWS := 4
-const EMPTY_SEAT_COLOR := Color("#657e92")
-const OCCUPIED_SEAT_COLOR := Color.RED
+const TramWagonTexture := preload("res://world/transport/tram_wagon.png")
+const SEATS_PER_SIDE := 12
 const MAX_WAGONS := 4
 const MAX_FARE := Currency.UNIT
 const STOP_MAINTENANCE := Currency.UNIT
 const WAGON_MAINTENANCE := 50
-const CAR_HALF_SIZE := Vector2(17, 8)
+const CAR_HALF_SIZE := Vector2(60, 20)
 const CAR_BODY := Rect2(-CAR_HALF_SIZE, CAR_HALF_SIZE * 2.0)
-const HEADLIGHT_COLOR := Color("#fff1b5")
+const WAGON_SPACING := CAR_BODY.size.x + 4.0
+const HEADLIGHT_X := CAR_HALF_SIZE.x * 0.9
+const HEADLIGHT_COLOR := Color("#ffb35c")
+const HEADLIGHT_RANGE := 120.0
+const HEADLIGHT_ENERGY := 1.8
+const HEADLIGHT_TEXTURE_RADIUS := 64.0
 const CLEARANCE := 20.0
 const TRACK_COLOR := Color("#526b80")
 const SELECTED_LINE_COLOR := Color("#8de9ff")
 const TRACK_WIDTH := 8.0
 const TRACK_BED_WIDTH := 15.0
-const TRACK_BED_COLOR := Color("#8e8982")
+const TramTrackTexture := preload("res://world/transport/tram_track.png")
+const TramRailsShader := preload("res://world/transport/tram_rails.gdshader")
 const RAIL_COLOR := Color("#3b4955")
-const TRACK_CENTER_COLOR := Color("#aca7a0")
 const TRIM_COLOR := Color("#e7f1f8")
-const PLATFORM_COLOR := Color(0.12, 0.19, 0.26, 0.93)
-const PLATFORM_WAITING_COLOR := Color(0.55, 0.16, 0.20, 0.93)
-const GroundSurface := preload("res://world/ground_surface.gdshader")
+const OVERVIEW_COLOR := Color("#8d939b")
 const STOP_RADIUS := 11.0
-const PLATFORM_BOUNDS := Rect2(-13, -7, 26, 14)
-const PLATFORM_OFFSET := 16.0
+const TramPlatformTexture := preload("res://world/transport/tram_platform.png")
+const PLATFORM_BOUNDS := Rect2(-52, -7, 104, 36)
+const PLATFORM_OFFSET := CAR_HALF_SIZE.y + 8.0
+const PLATFORM_QUEUE_COLUMNS := 15
+const PLATFORM_QUEUE_ROWS := 2
+const PLATFORM_SIDE_ROWS := 4
+const PLATFORM_QUEUE_SPACING := Vector2(6.5, 8.0)
+const PLATFORM_FRONT_ROW_Y := -1.5
+const PLATFORM_SHELTER_CENTER := Vector2(0, 19)
 const GlassTheme := preload("res://ui/glass_theme.tres")
+
+static var _headlight_texture: ImageTexture
+
 
 class StopEvent:
 	var stop: int
 	var distance: float
 	var arrival: float
 
+class Wagon extends Node2D:
+	var riders: MultiMesh
+	var riders_node: MultiMeshInstance2D
+	var headlight: PointLight2D
+
 class Train:
 	var phase := 0.0
 	var boarding_stop := -1
 	var direction := 1
+	var distance := -1.0
 	var position := Vector2.ZERO
-	var wagons: Array[Node2D] = []
-	var passengers := 0
+	var wagons: Array[Wagon] = []
+	var passengers: Dictionary[int, Color] = {}
 
 class Platform extends Node2D:
-	var waiting: Dictionary[int, bool] = {}
+	var waiting: Dictionary[int, Color] = {}
+	var figures: MultiMesh
+	var figures_node: MultiMeshInstance2D
+	var access_points: PackedVector2Array
 	var count: Label
+	var displayed_count := 0
 
 var length := 0.0
 var line_number := 0
 var fare := 0
+var rider_mesh: Mesh
+var rider_material: ShaderMaterial
 var wagon_count := 1
 var transported_yesterday := 0
 var ticket_revenue_yesterday := 0
@@ -66,16 +90,24 @@ var _schedule: Array[StopEvent] = []
 var _cycle_duration := 0.0
 var _half_cycle := 0.0
 var _time := 0.0
+var _daylight := 1.0
 var _trains: Array[Train] = []
+var _boarding_trains: Dictionary[Vector2i, Array] = {}
 var _passengers: Dictionary[int, Train] = {}
 var _transported_today: Dictionary[int, bool] = {}
 var _departed_riders_today := 0
 var _ticket_revenue_today := 0
 var _platforms: Dictionary[Vector2i, Platform] = {}
+var _dirty_platforms: Dictionary[Platform, bool] = {}
 var _selection: Line2D
+var _bed: Line2D
+var _rails: Line2D
+var _overview_track: Line2D
+var _overview := false
 
 
 func configure(points: PackedVector2Array, stop_indices: PackedInt32Array) -> void:
+	set_process(false)
 	_points = points
 	_stop_indices = stop_indices
 	_distances.append(0.0)
@@ -87,28 +119,31 @@ func configure(points: PackedVector2Array, stop_indices: PackedInt32Array) -> vo
 	var local_points := PackedVector2Array()
 	for point in points:
 		local_points.append(to_local(point))
-	var bed := Line2D.new()
-	bed.points = local_points
-	bed.width = TRACK_BED_WIDTH
-	bed.default_color = TRACK_BED_COLOR
-	var bed_material := ShaderMaterial.new()
-	bed_material.shader = GroundSurface
-	bed.material = bed_material
-	bed.set_instance_shader_parameter(&"gravel", true)
-	bed.joint_mode = Line2D.LINE_JOINT_ROUND
-	bed.begin_cap_mode = Line2D.LINE_CAP_ROUND
-	bed.end_cap_mode = Line2D.LINE_CAP_ROUND
-	bed.antialiased = true
+	var texture_points := PackedVector2Array([local_points[0]])
+	for index in range(1, local_points.size()):
+		var start := local_points[index - 1]
+		var finish := local_points[index]
+		# Limita el sesgo de las traviesas a la zona próxima a cada curva.
+		if start.distance_squared_to(finish) > 4.0 * TRACK_BED_WIDTH * TRACK_BED_WIDTH:
+			var inset := start.direction_to(finish) * TRACK_BED_WIDTH
+			texture_points.append(start + inset)
+			texture_points.append(finish - inset)
+		texture_points.append(finish)
+	var bed := _add_textured_track(texture_points)
 	# El pavimento cubre la base de la vía en los cruces.
 	bed.z_index = -1
-	add_child(bed)
-
-	_add_track_layer(local_points, TRACK_WIDTH, RAIL_COLOR)
-	_add_track_layer(local_points, TRACK_WIDTH - 3.0, TRACK_CENTER_COLOR)
+	_bed = bed
+	var rails := _add_textured_track(texture_points)
+	_rails = rails
+	var rails_material := ShaderMaterial.new()
+	rails_material.shader = TramRailsShader
+	rails.material = rails_material
 	_selection = _add_track_layer(local_points, 4.0, SELECTED_LINE_COLOR)
 	_selection.z_index = 1
 	_selection.draw.connect(_draw_selected_stops)
 	_selection.hide()
+	_overview_track = _add_track_layer(local_points, TRACK_WIDTH, OVERVIEW_COLOR)
+	_overview_track.hide()
 
 	for stop in stop_count():
 		if stop > 0:
@@ -118,6 +153,7 @@ func configure(points: PackedVector2Array, stop_indices: PackedInt32Array) -> vo
 
 	_add_train(0.0)
 	_update_schedule()
+	_apply_overview()
 
 
 func _add_platform(stop: int, direction: int) -> void:
@@ -127,11 +163,35 @@ func _add_platform(stop: int, direction: int) -> void:
 	var forward := (adjacent - center).normalized()
 	var right := Vector2(-forward.y, forward.x)
 	var platform := Platform.new()
-	platform.position = to_local(center + right * PLATFORM_OFFSET)
+	var along_track := 0.0
+	if stop > 0 and stop < stop_count() - 1:
+		var other_leg := _points[index - direction] - center
+		var lateral := other_leg.dot(right)
+		var clearance := TRACK_BED_WIDTH * 0.5
+		var near_edge := PLATFORM_OFFSET + PLATFORM_BOUNDS.position.y - clearance
+		if lateral > near_edge:
+			# En el interior de un giro, deja libre la vía del otro tramo.
+			var far_edge := PLATFORM_OFFSET + PLATFORM_BOUNDS.end.y + clearance
+			var along_other := other_leg.dot(forward)
+			var nearest := along_other * near_edge / lateral
+			var farthest := along_other * minf(far_edge / lateral, 1.0)
+			var half_length := PLATFORM_BOUNDS.size.x * 0.5 + clearance
+			if minf(nearest, farthest) < half_length:
+				along_track = maxf(0.0, maxf(nearest, farthest) + half_length)
+	platform.position = to_local(center + right * PLATFORM_OFFSET + forward * along_track)
 	platform.rotation = forward.angle()
 	platform.z_index = 2
+	platform.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	platform.draw.connect(_draw_platform.bind(platform))
 	add_child(platform)
+	platform.figures_node = _add_passenger_figures(platform, PLATFORM_BOUNDS, PLATFORM_QUEUE_COLUMNS)
+	platform.figures = platform.figures_node.multimesh
+	# El borde exterior mantiene libre el lado junto a la vía.
+	platform.access_points = PackedVector2Array([
+		platform.to_global(Vector2(0, 5)),
+		platform.to_global(Vector2(-9, 5)),
+		platform.to_global(Vector2(9, 5)),
+	])
 	_platforms[Vector2i(stop, direction)] = platform
 
 	var label := Label.new()
@@ -143,11 +203,43 @@ func _add_platform(stop: int, direction: int) -> void:
 	label.add_theme_color_override("font_color", TRIM_COLOR)
 	platform.add_child(label)
 	platform.count = label
-	_update_platform_count(platform)
+	label.hide()
 
 
 func set_selected(selected: bool) -> void:
 	_selection.visible = selected
+
+
+func set_overview(value: bool) -> void:
+	if _overview == value:
+		return
+	_overview = value
+	_apply_overview()
+
+
+func _apply_overview() -> void:
+	if _overview_track == null:
+		return
+	_bed.visible = not _overview
+	_rails.visible = not _overview
+	_overview_track.visible = _overview
+	for platform in _platforms.values():
+		platform.figures_node.visible = not _overview
+		platform.count.visible = platform.displayed_count > 0 and not _overview
+		platform.queue_redraw()
+	for train in _trains:
+		for wagon in train.wagons:
+			wagon.riders_node.visible = not _overview
+			wagon.queue_redraw()
+	_update_headlights()
+
+
+func set_daylight(value: float) -> void:
+	var updated := clampf(value, 0.0, 1.0)
+	if is_equal_approx(updated, _daylight):
+		return
+	_daylight = updated
+	_update_headlights()
 
 
 func _draw_selected_stops() -> void:
@@ -161,12 +253,41 @@ func stop_position(stop: int) -> Vector2:
 	return _points[_stop_indices[stop]]
 
 
+func boarding_access_points(stop: int, destination: int) -> PackedVector2Array:
+	var platform: Platform = _platforms.get(Vector2i(stop, signi(destination - stop)))
+	if platform == null:
+		return PackedVector2Array()
+	return platform.access_points
+
+
 func platform_distance_squared(point: Vector2, padding: float) -> float:
 	var distance := INF
 	for platform in _platforms.values():
 		if PLATFORM_BOUNDS.grow(padding).has_point(platform.to_local(point)):
 			distance = minf(distance, point.distance_squared_to(platform.global_position))
 	return distance
+
+
+func wagon_distance_squared(point: Vector2) -> float:
+	var distance := INF
+	for train in _trains:
+		for wagon in train.wagons:
+			if CAR_BODY.has_point(wagon.to_local(point)):
+				distance = minf(distance, point.distance_squared_to(wagon.global_position))
+	return distance
+
+
+func overlaps_platforms(world_rect: Rect2) -> bool:
+	for platform: Platform in _platforms.values():
+		var platform_transform := platform.global_transform
+		# Comprueba los ejes de ambos rectángulos para los andenes en diagonal.
+		var world_bounds := platform_transform * PLATFORM_BOUNDS
+		if not world_rect.intersects(world_bounds):
+			continue
+		var local_bounds := platform_transform.affine_inverse() * world_rect
+		if PLATFORM_BOUNDS.intersects(local_bounds):
+			return true
+	return false
 
 
 func stop_count() -> int:
@@ -198,12 +319,11 @@ func set_wagon_count(count: int) -> void:
 	if updated == wagon_count:
 		return
 	for train in _trains:
-		if train.passengers > updated * SEATS_PER_WAGON:
+		if train.passengers.size() > updated * SEATS_PER_WAGON:
 			return
 	wagon_count = updated
 	for train in _trains:
 		_resize_wagons(train)
-		_update_occupancy(train)
 	_update_schedule()
 	capacity_changed.emit()
 	details_changed.emit()
@@ -222,7 +342,7 @@ func set_train_count(count: int) -> void:
 		if train_count() <= target:
 			break
 		var train := _trains[index]
-		if train.passengers > 0:
+		if not train.passengers.is_empty():
 			continue
 		_trains.remove_at(index)
 		for wagon in train.wagons:
@@ -260,10 +380,17 @@ func _add_train(phase: float) -> void:
 
 func _resize_wagons(train: Train) -> void:
 	while train.wagons.size() < wagon_count:
-		var wagon := Node2D.new()
+		var wagon := Wagon.new()
+		wagon.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON
 		wagon.z_index = 1
+		wagon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		wagon.draw.connect(_draw_wagon.bind(wagon, train, train.wagons.size()))
 		add_child(wagon)
+		if train.wagons.is_empty():
+			wagon.headlight = _create_headlight()
+			wagon.add_child(wagon.headlight)
+		wagon.riders_node = _add_passenger_figures(wagon, CAR_BODY, SEATS_PER_WAGON)
+		wagon.riders = wagon.riders_node.multimesh
 		train.wagons.append(wagon)
 	while train.wagons.size() > wagon_count:
 		var wagon: Node2D = train.wagons.pop_back()
@@ -271,6 +398,7 @@ func _resize_wagons(train: Train) -> void:
 		wagon.queue_free()
 	for wagon in train.wagons:
 		wagon.queue_redraw()
+	_apply_overview()
 
 
 func transported_today() -> int:
@@ -308,39 +436,104 @@ func is_boarding(stop: int, passenger_id: int) -> bool:
 	return _passengers[passenger_id].boarding_stop == stop
 
 
-func add_waiting_passenger(stop: int, destination: int, passenger_id: int) -> void:
+func add_waiting_passenger(stop: int, destination: int, passenger_id: int, appearance: Color) -> void:
 	var platform := _platforms[Vector2i(stop, signi(destination - stop))]
-	platform.waiting[passenger_id] = true
-	_update_platform_count(platform)
+	if platform.waiting.has(passenger_id):
+		return
+	platform.waiting[passenger_id] = appearance
+	_mark_platform_dirty(platform)
 
 
 func remove_waiting_passenger(stop: int, destination: int, passenger_id: int) -> void:
 	var platform := _platforms[Vector2i(stop, signi(destination - stop))]
 	if platform.waiting.erase(passenger_id):
+		_mark_platform_dirty(platform)
+
+
+func _mark_platform_dirty(platform: Platform) -> void:
+	if _dirty_platforms.is_empty():
+		set_process(true)
+	_dirty_platforms[platform] = true
+
+
+func _process(_delta: float) -> void:
+	for platform in _dirty_platforms:
+		_update_platform_figures(platform)
 		_update_platform_count(platform)
+	_dirty_platforms.clear()
+	set_process(false)
 
 
 func _update_platform_count(platform: Platform) -> void:
+	var waiting := platform.waiting.size()
+	if waiting == platform.displayed_count:
+		return
+	platform.displayed_count = waiting
 	var label := platform.count
-	platform.queue_redraw()
-	label.visible = not platform.waiting.is_empty()
+	label.visible = waiting > 0 and not _overview
 	if not label.visible:
 		return
-	label.text = str(platform.waiting.size())
+	label.text = str(waiting)
 	label.add_theme_font_size_override("font_size", mini(10, floori(30.0 / label.text.length())))
 	label.reset_size()
 	label.pivot_offset = label.size / 2.0
-	label.position = -label.pivot_offset
+	label.position = PLATFORM_SHELTER_CENTER - label.pivot_offset
 
 
-func try_board(from_stop: int, to_stop: int, passenger_id: int, balance: int, prepaid := false) -> bool:
+func _update_platform_figures(platform: Platform) -> void:
+	var visible_count := platform.waiting.size()
+	var figures := platform.figures
+	if visible_count > figures.instance_count:
+		figures.instance_count = maxi(visible_count, figures.instance_count * 2)
+	var slot := 0
+	var bounds := PLATFORM_BOUNDS
+	for passenger in platform.waiting:
+		var point := _platform_queue_position(slot, visible_count)
+		figures.set_instance_transform_2d(slot, Transform2D(0.0, point))
+		figures.set_instance_custom_data(slot, platform.waiting[passenger])
+		bounds = bounds.expand(point)
+		slot += 1
+	_set_passenger_bounds(figures, bounds)
+	figures.visible_instance_count = visible_count
+
+
+func _platform_queue_position(slot: int, count: int) -> Vector2:
+	var inside_capacity := PLATFORM_QUEUE_COLUMNS * PLATFORM_QUEUE_ROWS
+	if slot >= inside_capacity:
+		return _platform_side_position(slot - inside_capacity, count - inside_capacity)
+	@warning_ignore("integer_division")
+	var row := slot / PLATFORM_QUEUE_COLUMNS
+	var row_count := mini(count - row * PLATFORM_QUEUE_COLUMNS, PLATFORM_QUEUE_COLUMNS)
+	var column := slot % PLATFORM_QUEUE_COLUMNS
+	var x := (column - (row_count - 1) * 0.5) * PLATFORM_QUEUE_SPACING.x
+	return Vector2(x, PLATFORM_FRONT_ROW_Y + row * PLATFORM_QUEUE_SPACING.y)
+
+
+func _platform_side_position(slot: int, count: int) -> Vector2:
+	var side := slot % 2
+	var side_slot := slot >> 1
+	var side_count := (count + 1 - side) >> 1
+	@warning_ignore("integer_division")
+	var column := side_slot / PLATFORM_SIDE_ROWS
+	var column_count := mini(side_count - column * PLATFORM_SIDE_ROWS, PLATFORM_SIDE_ROWS)
+	var row := side_slot % PLATFORM_SIDE_ROWS
+	var distance := PLATFORM_BOUNDS.size.x * 0.5 + (column + 1) * PLATFORM_QUEUE_SPACING.x
+	var y := PLATFORM_BOUNDS.get_center().y + (row - (column_count - 1) * 0.5) * PLATFORM_QUEUE_SPACING.y
+	return Vector2(-distance if side == 0 else distance, y)
+
+
+func try_board(from_stop: int, to_stop: int, passenger_id: int, appearance: Color,
+		balance: int, prepaid := false, allow_debt := false) -> bool:
 	var direction := 1 if to_stop > from_stop else -1
-	if (not prepaid and fare > maxi(0, balance)) or _passengers.has(passenger_id):
+	if (not prepaid and not allow_debt and fare > maxi(0, balance)) or _passengers.has(passenger_id):
 		return false
-	for train in _trains:
-		if train.boarding_stop != from_stop or train.direction != direction or train.passengers >= wagon_count * SEATS_PER_WAGON:
+	var platform_key := Vector2i(from_stop, direction)
+	if not _boarding_trains.has(platform_key):
+		return false
+	for train: Train in _boarding_trains[platform_key]:
+		if train.passengers.size() >= wagon_count * SEATS_PER_WAGON:
 			continue
-		_add_passenger(train, passenger_id)
+		_add_passenger(train, passenger_id, appearance)
 		_transported_today[passenger_id] = true
 		if not prepaid and fare > 0:
 			_ticket_revenue_today += fare
@@ -350,31 +543,50 @@ func try_board(from_stop: int, to_stop: int, passenger_id: int, balance: int, pr
 	return false
 
 
-func restore_passenger(passenger_id: int, train_index: int) -> void:
+func restore_passenger(passenger_id: int, train_index: int, appearance: Color) -> void:
 	var train := _trains[train_index]
-	if train.passengers == wagon_count * SEATS_PER_WAGON:
+	if train.passengers.size() == wagon_count * SEATS_PER_WAGON:
 		# Las partidas anteriores podían retirar vagones con pasajeros a bordo.
 		set_wagon_count(wagon_count + 1)
-	_add_passenger(train, passenger_id)
+	_add_passenger(train, passenger_id, appearance)
 
 
-func _add_passenger(train: Train, passenger_id: int) -> void:
+func _add_passenger(train: Train, passenger_id: int, appearance: Color) -> void:
+	var seat_index := train.passengers.size()
 	_passengers[passenger_id] = train
-	train.passengers += 1
-	_update_occupancy(train)
+	train.passengers[passenger_id] = appearance
+	_update_wagon_riders(train, seat_index)
 
 
 func alight(passenger_id: int) -> void:
 	var train: Train = _passengers.get(passenger_id)
 	if train != null:
+		var seat_index := train.passengers.keys().find(passenger_id)
 		_passengers.erase(passenger_id)
-		train.passengers -= 1
-		_update_occupancy(train)
+		train.passengers.erase(passenger_id)
+		_update_wagon_riders(train, seat_index)
 
 
-func _update_occupancy(train: Train) -> void:
-	for wagon in train.wagons:
-		wagon.queue_redraw()
+func _update_wagon_riders(train: Train, seat_index: int) -> void:
+	@warning_ignore("integer_division")
+	var first_wagon := seat_index / SEATS_PER_WAGON
+	var appearances := train.passengers.values()
+	for wagon_index in range(first_wagon, train.wagons.size()):
+		var riders := train.wagons[wagon_index].riders
+		var first_seat := wagon_index * SEATS_PER_WAGON
+		var occupied := clampi(appearances.size() - first_seat, 0, SEATS_PER_WAGON)
+		for seat in occupied:
+			# Cada pareja de cojines está separada de la siguiente por un reposabrazos.
+			var cushion := SEATS_PER_SIDE - 1 - (seat >> 1)
+			var pair := cushion >> 1
+			var upper_side := seat % 2 == 0
+			var uv := Vector2(0.168 + pair * 0.1255 + (cushion % 2) * 0.048,
+					0.304 if upper_side else 0.667)
+			var center := CAR_BODY.position + CAR_BODY.size * uv
+			var rotation := 0.0 if upper_side else PI
+			riders.set_instance_transform_2d(seat, Transform2D(rotation, center))
+			riders.set_instance_custom_data(seat, appearances[first_seat + seat])
+		riders.visible_instance_count = occupied
 
 
 func _stop_distance(stop: int) -> float:
@@ -423,15 +635,21 @@ func distance_to_track(point: Vector2) -> float:
 
 func _physics_process(delta: float) -> void:
 	_time = fposmod(_time + delta, _cycle_duration)
-	_update_schedule()
+	_update_schedule(false)
 
 
-func _update_schedule() -> void:
+func _update_schedule(reset_wagons := true) -> void:
+	_boarding_trains.clear()
 	for train in _trains:
-		_update_train(train, fposmod(_time + train.phase, _cycle_duration))
+		_update_train(train, fposmod(_time + train.phase, _cycle_duration), reset_wagons)
+		if train.boarding_stop >= 0:
+			var key := Vector2i(train.boarding_stop, train.direction)
+			if not _boarding_trains.has(key):
+				_boarding_trains[key] = []
+			_boarding_trains[key].append(train)
 
 
-func _update_train(train: Train, time: float) -> void:
+func _update_train(train: Train, time: float, reset_wagons: bool) -> void:
 	var low := 0
 	var high := _schedule.size()
 	while low + 1 < high:
@@ -442,35 +660,59 @@ func _update_train(train: Train, time: float) -> void:
 			high = middle
 	var current := _schedule[low]
 	var next := _schedule[(low + 1) % _schedule.size()]
-	train.direction = 1 if next.stop > current.stop else -1
+	var direction := 1 if next.stop > current.stop else -1
 	var elapsed := time - current.arrival
+	var was_boarding := train.boarding_stop
 	train.boarding_stop = current.stop if elapsed < STOP_TIME else -1
 	var travelled := maxf(0.0, elapsed - STOP_TIME) * SPEED
-	_update_car(train, move_toward(current.distance, next.distance, travelled))
+	var distance := move_toward(current.distance, next.distance, travelled)
+	# La interpolación de Godot necesita una posición nueva al entrar y salir de cada parada.
+	# En los ticks intermedios de la parada la posición no cambia y se omite la actualización.
+	if not reset_wagons and train.boarding_stop == was_boarding \
+			and distance == train.distance and direction == train.direction:
+		return
+	var direction_changed := direction != train.direction
+	train.distance = distance
+	train.direction = direction
+	_update_car(train, distance)
+	if reset_wagons or direction_changed:
+		# Al cambiar de sentido en una terminal el giro es instantáneo: no se interpola.
+		for wagon in train.wagons:
+			wagon.reset_physics_interpolation()
 
 
 func _update_car(train: Train, distance: float) -> void:
 	train.position = _track_transform(distance).origin
-	var spacing := minf(38.0, length / wagon_count)
-	var span := spacing * (wagon_count - 1)
-	var first := clampf(distance - span / 2.0, 0.0, length - span)
+	var span := WAGON_SPACING * (wagon_count - 1)
+	var first := distance - span / 2.0
+	if span <= length:
+		first = clampf(first, 0.0, length - span)
+	# En líneas cortas la composición puede sobresalir por las terminales.
+	var rotation_offset := PI if train.direction < 0 else 0.0
 	for index in wagon_count:
 		var offset := wagon_count - 1 - index if train.direction > 0 else index
 		var wagon := train.wagons[index]
-		wagon.global_transform = _track_transform(first + offset * spacing)
-		if train.direction < 0:
-			wagon.rotate(PI)
-		if wagon_count > 1:
-			wagon.scale = Vector2(minf(1.0, spacing / 38.0), maxf(0.5, minf(1.0, spacing / 20.0)))
+		wagon.global_transform = _track_transform(first + offset * WAGON_SPACING, rotation_offset)
 
 
-func _track_transform(distance: float) -> Transform2D:
+func _track_transform(distance: float, rotation_offset := 0.0) -> Transform2D:
 	var index := clampi(_distances.bsearch(distance), 1, _points.size() - 1)
 	var start := _points[index - 1]
 	var finish := _points[index]
-	var position_on_segment := clampf(inverse_lerp(_distances[index - 1], _distances[index], distance), 0.0, 1.0)
-	var angle := (finish - start).angle()
+	var position_on_segment := inverse_lerp(_distances[index - 1], _distances[index], distance)
+	var angle := (finish - start).angle() + rotation_offset
 	return Transform2D(angle, start.lerp(finish, position_on_segment))
+
+
+func _add_textured_track(points: PackedVector2Array) -> Line2D:
+	var track := _add_track_layer(points, TRACK_BED_WIDTH, Color.WHITE)
+	track.begin_cap_mode = Line2D.LINE_CAP_NONE
+	track.end_cap_mode = Line2D.LINE_CAP_NONE
+	track.texture = TramTrackTexture
+	track.texture_mode = Line2D.LINE_TEXTURE_TILE
+	track.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	track.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	return track
 
 
 func _add_track_layer(points: PackedVector2Array, width: float, color: Color) -> Line2D:
@@ -486,62 +728,109 @@ func _add_track_layer(points: PackedVector2Array, width: float, color: Color) ->
 	return layer
 
 
+func draw_shelter_shadows(layer: Node2D, texture: Texture2D, offset: Vector2) -> void:
+	for platform in _platforms.values():
+		var center := layer.to_local(platform.to_global(PLATFORM_SHELTER_CENTER)) + offset
+		layer.draw_set_transform(center, platform.global_rotation, Vector2(2.0, 2.0))
+		layer.draw_texture(texture, -texture.get_size() * 0.5)
+	layer.draw_set_transform(Vector2.ZERO)
+
+
 func _draw_platform(platform: Platform) -> void:
-	_draw_rounded_surface(platform, PLATFORM_BOUNDS, 2, TRIM_COLOR)
-	var color := PLATFORM_COLOR if platform.waiting.is_empty() else PLATFORM_WAITING_COLOR
-	_draw_rounded_surface(platform, PLATFORM_BOUNDS.grow(-1.0), 2, color)
-	_draw_rounded_surface(platform, Rect2(-11, 3, 22, 6), 2, Color("#243d52"))
-	_draw_rounded_surface(platform, Rect2(-10, 4, 20, 3), 1, Color("#7799ad"))
-	platform.draw_line(Vector2(-9, 4), Vector2(9, 4), Color("#b5d2df"), 1.0, true)
-	for passenger in mini(platform.waiting.size(), 5):
-		var center := Vector2(-9.0 + passenger * 4.5, -8.5)
-		platform.draw_circle(center + Vector2(0, 1.0), 2.0, RAIL_COLOR, true, -1.0, true)
-		platform.draw_circle(center, 1.35, TRIM_COLOR, true, -1.0, true)
+	if _overview:
+		platform.draw_rect(PLATFORM_BOUNDS, OVERVIEW_COLOR)
+		return
+	platform.draw_texture_rect(TramPlatformTexture, PLATFORM_BOUNDS, false)
 
 
 func _draw_wagon(wagon: Node2D, train: Train, wagon_index: int) -> void:
+	if _overview:
+		wagon.draw_rect(CAR_BODY, OVERVIEW_COLOR)
+		return
+	wagon.draw_texture_rect(TramWagonTexture, CAR_BODY, false)
 	if wagon_index == 0:
-		_draw_headlight_beam(wagon, -1.0)
-		_draw_headlight_beam(wagon, 1.0)
-	var paint := Color("#b5cbd9") if wagon_index == 0 else Color("#9db5c5")
-	_draw_rounded_surface(wagon, CAR_BODY.grow(0.5), 6, Color("#304557"))
-	_draw_rounded_surface(wagon, CAR_BODY.grow(-1.0), 5, paint)
-	_draw_rounded_surface(wagon, Rect2(-13, -6.5, 26, 13), 4, Color("#263b4e"))
-	var occupied := clampi(train.passengers - wagon_index * SEATS_PER_WAGON, 0, SEATS_PER_WAGON)
-	for seat in SEATS_PER_WAGON:
-		@warning_ignore("integer_division")
-		var column := seat / SEAT_ROWS
-		var row := seat % SEAT_ROWS
-		var center := Vector2(10.0 - column * 4.0, (row - 1.5) * 2.5)
-		center.y += -0.5 if row < SEAT_ROWS / 2.0 else 0.5
-		var color := OCCUPIED_SEAT_COLOR if seat < occupied else EMPTY_SEAT_COLOR
-		wagon.draw_circle(center, 1.1, color, true, -1.0, true)
-	for side in [-3.5, 3.5]:
-		if wagon_index == 0:
-			var headlight := Vector2(14.5, side)
-			wagon.draw_circle(headlight, 3.4, Color(1.0, 0.9, 0.57, 0.22), true, -1.0, true)
-			wagon.draw_circle(headlight, 1.6, HEADLIGHT_COLOR, true, -1.0, true)
-		if wagon_index == train.wagons.size() - 1:
-			wagon.draw_circle(Vector2(-14.5, side), 1.6, Color("#ff737f"), true, -1.0, true)
+		var headlight := Vector2(HEADLIGHT_X, 0.0)
+		wagon.draw_circle(headlight, 3.4, Color(HEADLIGHT_COLOR, 0.22), true, -1.0, true)
+		wagon.draw_circle(headlight, 1.6, HEADLIGHT_COLOR, true, -1.0, true)
+	if wagon_index == train.wagons.size() - 1:
+		wagon.draw_circle(Vector2(-HEADLIGHT_X, 0.0), 1.6, Color("#ff737f"), true, -1.0, true)
 
 
-func _draw_headlight_beam(wagon: Node2D, side: float) -> void:
-	var source := Vector2(16.0, side * 3.5)
-	var end := Vector2(49.0, side * 7.0)
-	var core := Color(HEADLIGHT_COLOR, 0.72)
-	var faded := Color(HEADLIGHT_COLOR, 0.0)
-	for edge in [-1.0, 1.0]:
-		wagon.draw_polygon(
-			PackedVector2Array([source, end, end + Vector2(0, edge * 6.0), source + Vector2(0, edge)]),
-			PackedColorArray([core, faded, faded, faded])
-		)
+func _create_headlight() -> PointLight2D:
+	var light := PointLight2D.new()
+	light.name = "Headlight"
+	light.position = Vector2(HEADLIGHT_X, 0.0)
+	light.texture = _get_headlight_texture()
+	light.texture_scale = HEADLIGHT_RANGE / HEADLIGHT_TEXTURE_RADIUS
+	light.color = HEADLIGHT_COLOR
+	var energy := HEADLIGHT_ENERGY * (1.0 - _daylight)
+	light.enabled = energy > 0.001 and not _overview
+	light.energy = energy if light.enabled else 0.0
+	light.blend_mode = Light2D.BLEND_MODE_ADD
+	light.shadow_enabled = false
+	return light
 
 
-func _draw_rounded_surface(item: CanvasItem, area: Rect2, radius: int, color: Color) -> void:
-	var surface := StyleBoxFlat.new()
-	surface.bg_color = color
-	surface.set_corner_radius_all(radius)
-	item.draw_style_box(surface, area)
+func _update_headlights() -> void:
+	var darkness := 1.0 - _daylight
+	for train in _trains:
+		if train.wagons.is_empty():
+			continue
+		var headlight: PointLight2D = train.wagons[0].headlight
+		if headlight == null:
+			continue
+		headlight.enabled = darkness > 0.001 and not _overview
+		headlight.energy = HEADLIGHT_ENERGY * darkness if headlight.enabled else 0.0
+
+
+static func _get_headlight_texture() -> ImageTexture:
+	if _headlight_texture != null:
+		return _headlight_texture
+	var size := int(HEADLIGHT_TEXTURE_RADIUS * 2.0 + 1.0)
+	var image := Image.create_empty(size, size, false, Image.FORMAT_RGBA8)
+	image.fill(Color(1.0, 1.0, 1.0, 0.0))
+	# La textura se centra en el faro; la mitad izquierda queda transparente.
+	# Estas anchuras conservan la apertura del haz anterior al aumentar su alcance.
+	var source_half_width := HEADLIGHT_TEXTURE_RADIUS / HEADLIGHT_RANGE
+	var end_half_width := HEADLIGHT_TEXTURE_RADIUS * 6.0 / 39.0
+	for y in range(size):
+		for x in range(size):
+			var dx := float(x) - HEADLIGHT_TEXTURE_RADIUS
+			if dx < 0.0 or dx > HEADLIGHT_TEXTURE_RADIUS:
+				continue
+			var dy := float(y) - HEADLIGHT_TEXTURE_RADIUS
+			var along := dx / HEADLIGHT_TEXTURE_RADIUS
+			var half_width := lerpf(source_half_width, end_half_width, along)
+			var feather := maxf(1.0, half_width * 0.35)
+			var lateral := 1.0 - smoothstep(maxf(0.0, half_width - feather), half_width + feather, absf(dy))
+			var longitudinal := 1.0 - smoothstep(0.1, 1.0, along)
+			var alpha := longitudinal * lateral
+			if alpha > 0.001:
+				image.set_pixel(x, y, Color(1.0, 1.0, 1.0, alpha))
+	_headlight_texture = ImageTexture.create_from_image(image)
+	return _headlight_texture
+
+
+func _add_passenger_figures(parent: Node2D, area: Rect2, capacity: int) -> MultiMeshInstance2D:
+	var instances := MultiMesh.new()
+	instances.transform_format = MultiMesh.TRANSFORM_2D
+	instances.use_custom_data = true
+	instances.mesh = rider_mesh
+	instances.instance_count = capacity
+	instances.visible_instance_count = 0
+	_set_passenger_bounds(instances, area)
+	var figures := MultiMeshInstance2D.new()
+	figures.multimesh = instances
+	figures.material = rider_material
+	parent.add_child(figures)
+	return figures
+
+
+func _set_passenger_bounds(instances: MultiMesh, area: Rect2) -> void:
+	var bounds := area.grow(instances.mesh.get_aabb().size.x * 0.5)
+	instances.custom_aabb = AABB(Vector3(bounds.position.x, bounds.position.y, -1),
+			Vector3(bounds.size.x, bounds.size.y, 2))
+
 
 func save_state(resident_keys: Dictionary) -> Dictionary:
 	var riders: Array[String] = []

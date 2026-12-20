@@ -2,10 +2,25 @@
 
 [ext_resource type="Script" uid="uid://dqovi0apn5uxf" path="res://buildings/building.gd" id="1_building"]
 [ext_resource type="Shader" uid="uid://ca87h1mo2x5w4" path="res://buildings/rounded_building.gdshader" id="2_rounded"]
+[ext_resource type="Texture2D" path="res://buildings/residential_roof.png" id="3_residential_roof"]
+[ext_resource type="Texture2D" path="res://buildings/industrial_roof.png" id="4_industrial_roof"]
+[ext_resource type="Texture2D" path="res://buildings/commercial_roof.png" id="5_commercial_roof"]
+[ext_resource type="Texture2D" path="res://buildings/techo_envejecido.webp" id="6_aged_roof"]
+[ext_resource type="Texture2D" path="res://buildings/techo_deteriorado.webp" id="7_damaged_roof"]
+[ext_resource type="Texture2D" path="res://buildings/techo_vegetacion.webp" id="8_overgrown_roof"]
+[ext_resource type="Texture2D" path="res://buildings/Techo de tejas con cúpula central.png" id="9_central_bank_roof"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_rounded"]
 shader = ExtResource("2_rounded")
 shader_parameter/night_window_light = 0.0
+shader_parameter/use_roof_textures = true
+shader_parameter/residential_roof = ExtResource("3_residential_roof")
+shader_parameter/industrial_roof = ExtResource("4_industrial_roof")
+shader_parameter/commercial_roof = ExtResource("5_commercial_roof")
+shader_parameter/residential_roof_aged = ExtResource("6_aged_roof")
+shader_parameter/residential_roof_damaged = ExtResource("7_damaged_roof")
+shader_parameter/residential_roof_overgrown = ExtResource("8_overgrown_roof")
+shader_parameter/central_bank_roof = ExtResource("9_central_bank_roof")
 
 [node name="BuildingModule" type="Polygon2D" unique_id=1534733066]
 material = SubResource("ShaderMaterial_rounded")

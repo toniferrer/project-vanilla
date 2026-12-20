@@ -1,0 +1,84 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/panels/tram_panel.gd" id="1_panel"]
+[ext_resource type="Theme" uid="uid://bclxm4b5hufbs" path="res://ui/glass_theme.tres" id="2_theme"]
+
+[node name="TramPanel" type="PanelContainer" unique_id=1732774921]
+visible = false
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -280.0
+offset_top = 78.0
+offset_right = -16.0
+grow_horizontal = 0
+theme = ExtResource("2_theme")
+script = ExtResource("1_panel")
+
+[node name="Settings" type="VBoxContainer" parent="." unique_id=1016037427]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="TramTitle" type="Label" parent="Settings" unique_id=1656376147]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="TramDetails" type="Label" parent="Settings" unique_id=327838290]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StatLabel"
+
+[node name="TramProfitability" type="RichTextLabel" parent="Settings" unique_id=679197725]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+autowrap_mode = 0
+
+[node name="FareAmount" type="Label" parent="Settings" unique_id=1939070478]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="FareSlider" type="HSlider" parent="Settings" unique_id=710468920]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Precio del billete entre 0 y 1 ç"
+mouse_default_cursor_shape = 2
+
+[node name="TrainAmount" type="Label" parent="Settings" unique_id=1712014783]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="TrainSlider" type="HSlider" parent="Settings" unique_id=1327198619]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Hasta un tranvía por parada. Solo se retiran tranvías vacíos."
+mouse_default_cursor_shape = 2
+min_value = 1.0
+value = 1.0
+
+[node name="WagonAmount" type="Label" parent="Settings" unique_id=1087074193]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="WagonSlider" type="HSlider" parent="Settings" unique_id=1158409907]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Cada vagón tiene 24 plazas. Solo se retiran vagones si quedan asientos para todos."
+mouse_default_cursor_shape = 2
+min_value = 1.0
+value = 1.0
+tick_count = 4
+ticks_on_borders = true
+
+[node name="Close" type="Button" parent="Settings" unique_id=1365378416]
+layout_mode = 2
+text = "Cerrar"
+
+[connection signal="value_changed" from="Settings/FareSlider" to="." method="_on_fare_changed"]
+[connection signal="value_changed" from="Settings/TrainSlider" to="." method="_on_train_count_changed"]
+[connection signal="value_changed" from="Settings/WagonSlider" to="." method="_on_wagon_count_changed"]
+[connection signal="pressed" from="Settings/Close" to="." method="close"]

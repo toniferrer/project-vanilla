@@ -34,9 +34,6 @@ mouse_filter = 2
 texture = SubResource("BackgroundTexture")
 expand_mode = 1
 
-[node name="Backdrop" type="BackBufferCopy" parent="." unique_id=289409378]
-copy_mode = 2
-
 [node name="Center" type="CenterContainer" parent="." unique_id=306894357]
 layout_mode = 0
 anchor_right = 1.0

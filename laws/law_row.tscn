@@ -1,0 +1,153 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://laws/law_row.gd" id="1"]
+
+[node name="LawRow" type="PanelContainer"]
+script = ExtResource("1")
+theme_type_variation = &"CompactPanelInset"
+
+[node name="Body" type="VBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Header" type="HBoxContainer" parent="Body"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 36)
+theme_override_constants/separation = 14
+
+[node name="Icon" type="TextureRect" parent="Body/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(28, 28)
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Info" type="VBoxContainer" parent="Body/Header"]
+layout_mode = 2
+size_flags_vertical = 4
+size_flags_horizontal = 3
+
+[node name="Title" type="Label" parent="Body/Header/Info"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+
+[node name="Description" type="Label" parent="Body/Header/Info"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 19
+theme_type_variation = &"StatLabel"
+autowrap_mode = 3
+visible = false
+
+[node name="Status" type="Label" parent="Body/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 21
+custom_minimum_size = Vector2(118, 0)
+
+[node name="Pending" type="Label" parent="Body/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 21
+text = "◷  Cambio pendiente"
+theme_type_variation = &"EconomyImpact"
+visible = false
+
+[node name="Amount" type="Label" parent="Body/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+custom_minimum_size = Vector2(100, 0)
+
+[node name="Edit" type="Button" parent="Body/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Editar"
+theme_override_font_sizes/font_size = 21
+custom_minimum_size = Vector2(105, 36)
+size_flags_vertical = 4
+
+[node name="Editor" type="VBoxContainer" parent="Body"]
+unique_name_in_owner = true
+layout_mode = 2
+visible = false
+theme_override_constants/separation = 8
+
+[node name="Values" type="HBoxContainer" parent="Body/Editor"]
+layout_mode = 2
+theme_override_constants/separation = 24
+
+[node name="Now" type="VBoxContainer" parent="Body/Editor/Values"]
+layout_mode = 2
+custom_minimum_size = Vector2(160, 0)
+
+[node name="Caption" type="Label" parent="Body/Editor/Values/Now"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 19
+text = "Actual"
+theme_type_variation = &"LawActive"
+
+[node name="Current" type="Label" parent="Body/Editor/Values/Now"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 25
+
+[node name="Arrow" type="Label" parent="Body/Editor/Values"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 25
+text = "→"
+
+[node name="Next" type="VBoxContainer" parent="Body/Editor/Values"]
+layout_mode = 2
+custom_minimum_size = Vector2(160, 0)
+
+[node name="Caption" type="Label" parent="Body/Editor/Values/Next"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 19
+text = "Propuesta"
+theme_type_variation = &"EconomyImpact"
+
+[node name="Proposal" type="Label" parent="Body/Editor/Values/Next"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 25
+
+[node name="Value" type="HSlider" parent="Body/Editor/Values"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+custom_minimum_size = Vector2(0, 40)
+size_flags_vertical = 4
+mouse_default_cursor_shape = 2
+
+[node name="Actions" type="HBoxContainer" parent="Body/Editor"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Repeal" type="Button" parent="Body/Editor/Actions"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Derogar"
+theme_override_font_sizes/font_size = 21
+custom_minimum_size = Vector2(130, 46)
+theme_type_variation = &"DemolishButton"
+
+[node name="Space" type="Control" parent="Body/Editor/Actions"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Discard" type="Button" parent="Body/Editor/Actions"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Descartar"
+theme_override_font_sizes/font_size = 21
+custom_minimum_size = Vector2(130, 46)
+
+[node name="Apply" type="Button" parent="Body/Editor/Actions"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Aplicar cambio"
+theme_override_font_sizes/font_size = 21
+custom_minimum_size = Vector2(130, 46)
+theme_type_variation = &"LawApply"

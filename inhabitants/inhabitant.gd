@@ -1,12 +1,14 @@
 extends Node2D
 
 signal walked(world_position: Vector2, duration: float)
+signal walked_batch(start: Vector2, stride: Vector2, steps: int, step_delta: float)
 signal rent_due
+signal food_subsidy_paid(amount: int)
 signal shift_completed(workplace: Polygon2D)
 signal departed
 
 # Este script delega el cálculo de rutas en resident_routes.gd.
-const Routes := preload("res://inhabitants/resident_routes.gd")
+const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const Currency := preload("res://world/economy/currency.gd")
 const ServiceQueue := preload("res://buildings/service_queue.gd")
 const MAP_GROUP := &"map_inhabitants"
@@ -24,18 +26,32 @@ const SURNAMES := [
 	"Romero", "Ruiz", "Sánchez", "Serrano", "Torres", "Vargas",
 ]
 const RADIUS := 3.0  # Radio de ocupación en píxeles del mapa.
+const PEDESTRIAN_BLOCK_LIMIT := 6.0
+const PEDESTRIAN_OVERLAP_DURATION := 10.0
+const DEPARTURE_BLOCK_LIMIT := 20.0
+const ACCESS_SPACING_DELAY := 0.25
+const PEDESTRIAN_SPACING_DELAY := 0.6
+const RELAXED_SPACING_FACTOR := 0.5
+const PEDESTRIAN_DETOUR_DELAY := 0.25
+const DOOR_YIELD_DISTANCE := 9.0
+const DOOR_ARRIVAL_RADIUS := RADIUS * 2.0
+const TRAM_APPROACH_DISTANCE := 32.0
+const TRAM_ARRIVAL_RADIUS := RADIUS * 2.0 + 2.0
 const WALK_PREFERENCE := 25  # De 1 a 50. Cuanto más alto, más favorece caminar.
 const TRAM_PREFERENCE := 30  # De 1 a 50. Cuanto más alto, más favorece el tranvía.
 const VISIT_DURATION := 5  # Segundos de visita a un vecino.
 const JOB_SEARCH_START_HOUR := 7.0
 const WORK_DURATION := 80.0
 const JOB_REVIEW_INTERVAL_DAYS := 7
+const WORK_ROUTE_NIGHT_MINUTES := 360
 const EARLIEST_BEDTIME := 22.5
 const LATEST_BEDTIME := 23.5
 const NEIGHBOR_VISIT_PERCENT := 30  # Probabilidad diaria, de 0 a 100.
 const HOME_DURATION := 80.0  # Segundos de sueño.
 const BASE_WAGE := 5 * Currency.UNIT
 const FOOD_PRICE := Currency.UNIT
+const FOOD_PURCHASE_UNITS := 15
+const FOOD_RESTOCK_THRESHOLD := 10
 const MAX_DAYS_WITHOUT_FOOD := 3
 const DEPARTURE_COLOR := Color("#343840")
 const PURCHASE_DURATION := 5.0
@@ -58,26 +74,33 @@ var color := Color.RED
 var routes: Routes
 var home_building: Polygon2D  # Cuadrado al que vuelve tras cada visita.
 var parking_offset_y := 0.0
-var represented_by_group := false:
-	set(grouped):
-		if represented_by_group == grouped:
-			return
-		represented_by_group = grouped
-		queue_redraw()
 var transport_preferences := Routes.TransportPreferences.new(WALK_PREFERENCE, TRAM_PREFERENCE)
 var current_hour: Callable
 var indexed_price: Callable
+var food_subsidy_per_unit: Callable
 var defer_walking: Callable
+var schedule_wait: Callable
+var cancel_wait: Callable
+var remaining_wait: Callable
 var _deferred_visit: Routes.Visit
 var _resumed_physics_frame := -1
 var city_exit: Vector2
 const CityLaws := preload("res://laws/city_laws.gd")
 var minimum_working_age := CityLaws.DEFAULT_WORKING_AGE
+var retirement_age := CityLaws.NO_RETIREMENT_AGE
 const ADULT_AGE := 18
 const MAX_FAMILY_SIZE := 4
 
 class Family extends RefCounted:
 	signal balance_changed
+	signal food_stock_changed
+
+	var food_stock := 0:
+		set(units):
+			if food_stock != units:
+				food_stock = units
+				food_stock_changed.emit()
+	var shopper_id := 0
 
 	var balance := 0:
 		set(amount):
@@ -86,11 +109,15 @@ class Family extends RefCounted:
 				balance_changed.emit()
 
 var family: Family
+var _balance_before_joining_family := 0
 var money: int:
 	get:
-		return family.balance if family != null else 0
+		return family.balance if family != null else _balance_before_joining_family
 	set(amount):
-		family.balance = amount
+		if family != null:
+			family.balance = amount
+		else:
+			_balance_before_joining_family = amount
 
 var _visit: Routes.Visit  # Cuadrado de destino y puntos del camino.
 var _activity := Activity.WORK
@@ -105,6 +132,12 @@ var _afforded_transport_today := true
 var _worked_today := false
 var _workplace: Polygon2D
 var _last_job_review_day := 0
+var _work_route_warmup_day := -1
+var _work_route_warmup_revision := -1
+var _work_route_warmup_network := -1
+var _work_commute: Routes.Visit
+var _commute_revision := -1
+var _commute_network_revision := -1
 var _visited_neighbor_today := false
 var _neighbor_visit_decision := NeighborVisitDecision.PENDING
 var _movement := Movement.EXITING:
@@ -117,7 +150,8 @@ var _movement := Movement.EXITING:
 				show()
 		_movement = next_movement
 		if _movement == Movement.WAITING_FOR_TRAM:
-			_visit.tram.add_waiting_passenger(_visit.boarding_stop, _visit.alighting_stop, get_instance_id())
+			_visit.tram.add_waiting_passenger(_visit.boarding_stop, _visit.alighting_stop,
+					get_instance_id(), visual_appearance())
 			hide()
 var _door_building: Polygon2D
 var _service: ServiceQueue
@@ -126,10 +160,20 @@ var _last_boarded_line := 0
 var _prepaid_line := 0
 var _alighting_stop := 0
 var _walk_segment_start := Vector2.INF
+var _blocked_target := Vector2.INF
+var _blocked_distance := INF
+var _blocked_time := 0.0
+var _blocked_this_step := false
+var _overlap_remaining := 0.0
+var _departure_progress_position := Vector2.INF
+var _departure_blocked_time := 0.0
+var _detour_side := 0.0
+var _detour_point := Vector2.INF
 var _waypoint := 0:  # Índice del siguiente punto del camino.
 	set(value):
 		_waypoint = value
 		_walk_segment_start = Vector2.INF
+		_reset_pedestrian_detour()
 var _route_revision := -1  # Versión del mapa con la que se calculó la ruta.
 var _wait_remaining := 0.0
 var _service_retry_remaining := 0.0
@@ -137,25 +181,138 @@ var _sleep_day := 0
 var _sleep_remaining := 0.0
 var _pending_sleep := 0.0  # Sueño interrumpido en partidas antiguas.
 var _bedtime := randf_range(EARLIEST_BEDTIME, LATEST_BEDTIME)
-var _departure_revision := -1
-var _departure_path := PackedVector2Array()
-var _departure_waypoint := 1
+var _inbound := false
+var _visual_previous := Vector2.ZERO
+var _visual_current := Vector2.ZERO
+var _visual_tick := -1
 
 
 func _ready() -> void:
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON
 	add_to_group(MAP_GROUP)
+	set_notify_local_transform(true)
 	if home_building != null:
 		settle_at_home()
+
+	_snap_visual_position()
+	_sync_pedestrian()
+
+
+func _notification(what: int) -> void:
+	if not is_node_ready() or not is_inside_tree():
+		return
+	if what == NOTIFICATION_RESET_PHYSICS_INTERPOLATION:
+		_snap_visual_position()
+	elif what == NOTIFICATION_LOCAL_TRANSFORM_CHANGED:
+		_track_visual_position()
+		_sync_pedestrian()
+	elif what == NOTIFICATION_VISIBILITY_CHANGED:
+		_sync_pedestrian()
+
+
+func _snap_visual_position() -> void:
+	_visual_current = global_position
+	_visual_previous = _visual_current
+	_visual_tick = -1
+
+
+# Los índices del lote cambian al entrar o salir de pantalla. Se interpola la posición de cada habitante.
+func _track_visual_position() -> void:
+	if not Engine.is_in_physics_frame():
+		_snap_visual_position()
+		return
+	var tick := Engine.get_physics_frames()
+	if tick != _visual_tick:
+		_visual_previous = _visual_current
+		_visual_tick = tick
+	_visual_current = global_position
+
+
+func visual_position(tick: int, fraction: float) -> Vector2:
+	if _visual_tick == tick:
+		return _visual_previous.lerp(_visual_current, fraction)
+	return global_position
+
+
+func _sync_pedestrian() -> void:
+	if routes != null:
+		var occupies_space := is_visible_in_tree() and _tram == null
+		routes.update_pedestrian(get_instance_id(), global_position if occupies_space else Vector2.INF)
 
 
 func settle_at_home() -> void:
 	_door_building = home_building
 	global_position = home_building.global_position
+	reset_physics_interpolation()
 	hide()
 
 
-func walk_inbound(target: Vector2, duration: float) -> void:
-	_walk_to(target, duration)
+func resettle_at_home(new_module: Polygon2D = null) -> void:
+	var workplace := _workplace
+	_cancel_route_request()
+	_release_service()
+	_release_tram_seat()
+	_movement = Movement.EXITING
+	_visit = null
+	_route_revision = -1
+	_clear_service_wait()
+	if new_module != null:
+		reparent(new_module)
+		_set_workplace(workplace)
+	settle_at_home()
+	_schedule_timed_wait()
+
+
+func leave_displaced_home() -> void:
+	_leave_city()
+
+
+func join_family(new_family: Family) -> void:
+	family = new_family
+	family.balance += _balance_before_joining_family
+	_balance_before_joining_family = 0
+
+
+func start_inbound(city_routes: Routes, entrance: Polygon2D, trip: Routes.Visit = null) -> void:
+	routes = city_routes
+	_inbound = true
+	_door_building = entrance
+	_arrival_activity = Activity.RETURN_HOME
+	_movement = Movement.TRAVELING
+	if trip != null:
+		_visit = trip
+		_route_revision = routes.revision
+
+
+func migration_prepaid_line() -> int:
+	return _prepaid_line
+
+
+func restore_migration_prepaid_line(line: int) -> void:
+	_prepaid_line = line
+
+
+func update_inbound_entrance(entrance: Polygon2D) -> void:
+	if _door_building != entrance:
+		_cancel_route_request()
+		_door_building = entrance
+		_route_revision = -1
+		if _visit != null:
+			_visit.building = entrance
+
+
+func advance_inbound(delta: float) -> bool:
+	var overlapping := _overlap_remaining > 0.0
+	var arrived := _advance_migration(Routes.access_point(_door_building), _door_building, delta)
+	_finish_pedestrian_step(delta, overlapping)
+	if not arrived:
+		return false
+	_inbound = false
+	_visit = null
+	_route_revision = -1
+	_prepaid_line = 0
+	_movement = Movement.EXITING
+	return true
 
 
 func has_completed_full_day() -> bool:
@@ -172,21 +329,55 @@ func record_rent_payment(affordable: bool) -> void:
 
 
 func can_work() -> bool:
-	return age >= minimum_working_age
+	return age >= minimum_working_age and not is_retired()
 
 
-func update_working_age(value: int) -> void:
+func is_retired() -> bool:
+	return retirement_age != CityLaws.NO_RETIREMENT_AGE and age >= retirement_age
+
+
+func has_job() -> bool:
+	return is_instance_valid(_workplace)
+
+
+func has_eaten_today() -> bool:
+	return _ate_today
+
+
+func work_start_minute() -> int:
+	return int(_workplace.opening_minute) if has_job() else -1
+
+
+func update_working_ages(minimum_age: int, maximum_age: int) -> void:
 	var could_work := can_work()
-	minimum_working_age = value
-	if could_work == can_work() or is_leaving_city():
+	minimum_working_age = minimum_age
+	retirement_age = maximum_age
+	_refresh_work_eligibility(could_work)
+
+
+func grow_older() -> void:
+	var could_work := can_work()
+	age += 1
+	_refresh_work_eligibility(could_work)
+
+
+func _refresh_work_eligibility(could_work: bool) -> void:
+	if is_leaving_city():
 		return
 	if can_work():
+		if could_work:
+			return
 		if not _worked_today and _activity in [Activity.FREE_TIME, Activity.REST_HOME]:
+			if _activity == Activity.REST_HOME and _wait_remaining <= 0.0:
+				_clear_service_wait()
 			_activity = Activity.WORK
 			if _visit == null and _service == null:
 				_cancel_route_request()
 				_route_revision = -1
 	else:
+		if age >= minimum_working_age and is_retired() and _arrival_activity == Activity.WORK \
+				and _service != null and _wait_remaining > 0.0:
+			return
 		_set_workplace(null)
 		if _activity == Activity.WORK:
 			_activity = Activity.FREE_TIME
@@ -209,6 +400,8 @@ func begin_day(day: int) -> void:
 	_prepaid_line = 0
 	_cancel_route_request()
 	_release_service()
+	if is_retired():
+		_set_workplace(null)
 	if _movement == Movement.WAITING_FOR_TRAM:
 		_movement = Movement.TRAVELING
 	if _day == 0:
@@ -221,6 +414,7 @@ func begin_day(day: int) -> void:
 
 	_day = day
 	_ate_today = false
+	_eat_from_family_stock()
 	_afforded_rent_today = null
 	_afforded_transport_today = true
 	_worked_today = false
@@ -229,8 +423,8 @@ func begin_day(day: int) -> void:
 	if _pending_sleep > 0.0:
 		return
 	if not _is_returning_home():
+		_clear_service_wait()
 		_activity = _daytime_activity()
-	_wait_remaining = 0.0
 	_visit = null
 	_route_revision = -1
 
@@ -243,8 +437,12 @@ func on_building_demolished(building: Polygon2D) -> void:
 
 
 func on_building_entrance_closed(building: Polygon2D, exit_building: Polygon2D) -> void:
+	if is_queued_for_deletion():
+		return
 	if _workplace == building:
-		_set_workplace(exit_building if exit_building != building else null)
+		var employment: ServiceQueue = exit_building.employment_service()
+		_set_workplace(exit_building if exit_building != building and employment != null
+			and employment.has_job_opening() else null)
 	if _visit != null and _visit.building == building:
 		_release_service()
 		if _movement == Movement.WAITING_FOR_TRAM:
@@ -257,8 +455,9 @@ func on_building_entrance_closed(building: Polygon2D, exit_building: Polygon2D) 
 		return
 	_door_building = home_building
 	global_position = Routes.access_point(exit_building)
+	reset_physics_interpolation()
 	_release_service()
-	_wait_remaining = 0.0
+	_clear_service_wait()
 	_movement = Movement.TRAVELING
 	_route_revision = -1
 	show()
@@ -278,6 +477,7 @@ func on_tram_demolished(line: Routes.TramLine, replacement_number := 0) -> void:
 	if _tram == line:
 		_prepaid_line = replacement_number
 		global_position = line.car_position(get_instance_id())
+		reset_physics_interpolation()
 		_release_tram_seat()
 		_movement = Movement.TRAVELING
 		show()
@@ -289,6 +489,7 @@ func on_tram_demolished(line: Routes.TramLine, replacement_number := 0) -> void:
 	_release_service()
 	_visit = null
 	_route_revision = -1
+	_sync_pedestrian()
 
 
 func is_leaving_city() -> bool:
@@ -307,52 +508,89 @@ func _start_departure() -> void:
 	_release_service()
 	_wait_remaining = 0.0
 	_sleep_remaining = 0.0
+	if cancel_wait.is_valid() and cancel_wait.call(self):
+		set_physics_process(true)
 	_pending_sleep = 0.0
 	if _movement == Movement.ENTERING:
 		_movement = Movement.EXITING
 	elif _movement != Movement.EXITING and _movement != Movement.RIDING_TRAM:
 		_movement = Movement.TRAVELING
 	_visit = null
+	_route_revision = -1
+	_arrival_activity = Activity.RETURN_HOME
 	if _movement == Movement.TRAVELING:
 		show()
-	represented_by_group = false
-	queue_redraw()
 
 
 func _walk_to_city_exit(delta: float) -> void:
-	if _movement == Movement.RIDING_TRAM:
-		_ride_tram()
-		return
 	if _movement == Movement.EXITING:
-		if _move_to_access(Routes.access_point(_door_building), delta):
+		var access := Routes.access_point(_door_building)
+		# Prepara el trayecto antes de ocupar el acceso.
+		if _route_revision != routes.revision:
+			routes.queue_route_request(get_instance_id(), _plan_migration.bind(city_exit, home_building, access))
+			return
+		if _visit != null and _move_to_access(access, delta):
 			_movement = Movement.TRAVELING
 		return
-	if _departure_revision != routes.revision:
-		routes.queue_route_request(get_instance_id(), _plan_departure)
+	if _movement == Movement.TRAVELING and _visit != null and _route_revision == routes.revision \
+			and is_instance_valid(_door_building) \
+			and global_position.distance_squared_to(Routes.access_point(_door_building)) <= DOOR_YIELD_DISTANCE * DOOR_YIELD_DISTANCE:
+		routes.mark_door_exit(_door_building)
+	if _advance_migration(city_exit, home_building, delta):
+		_leave_city()
+
+
+func _check_departure_progress(delta: float) -> void:
+	if _movement in [Movement.WAITING_FOR_TRAM, Movement.RIDING_TRAM] \
+			or global_position.distance_squared_to(_departure_progress_position) >= RADIUS * RADIUS:
+		_departure_progress_position = global_position
+		_departure_blocked_time = 0.0
 		return
-	if _departure_path.is_empty():
-		return
+	_departure_blocked_time += delta
+	if is_equal_approx(_departure_blocked_time, DEPARTURE_BLOCK_LIMIT):
+		_departure_blocked_time = DEPARTURE_BLOCK_LIMIT
+	elif _departure_blocked_time > DEPARTURE_BLOCK_LIMIT:
+		_leave_city()
+
+
+func _advance_migration(destination: Vector2, anchor: Polygon2D, delta: float) -> bool:
+	if _movement == Movement.RIDING_TRAM:
+		_ride_tram()
+		return false
+	if _movement == Movement.WAITING_FOR_TRAM:
+		_wait_for_tram(true)
+		return false
+	if _route_revision != routes.revision:
+		routes.queue_route_request(get_instance_id(), _plan_migration.bind(destination, anchor))
+		return false
+	if _visit == null:
+		return false
 	var remaining := delta
-	while _departure_waypoint < _departure_path.size():
-		var target := _departure_path[_departure_waypoint]
+	while _waypoint < _visit.points.size():
+		var target := _travel_target()
 		var speed := routes.walking_speed(global_position)
 		var duration := minf(remaining, global_position.distance_to(target) / speed)
-		_walk_to(global_position.move_toward(target, speed * duration), duration)
-		if not global_position.is_equal_approx(target):
-			return
-		global_position = target
+		if not _step_to_travel_target(target, speed * remaining, duration):
+			return false
 		remaining -= duration
-		_departure_waypoint += 1
-	_leave_city()
+		_waypoint += 1
+	if _visit.tram != null:
+		_movement = Movement.WAITING_FOR_TRAM
+		return false
+	return true
 
 
-func _plan_departure(request: Routes.RouteRequest) -> void:
-	var path := await routes.find_requested_path(global_position, city_exit, request)
+func _plan_migration(request: Routes.RouteRequest, destination: Vector2, anchor: Polygon2D, start := Vector2.INF) -> void:
+	var origin := start if start.is_finite() else global_position
+	var trip := await routes.find_migration_trip(origin, destination, transport_preferences, request)
 	if not routes.request_is_current(request):
 		return
-	_departure_path = path
-	_departure_waypoint = 1
-	_departure_revision = request.revision
+	_visit = trip
+	if _visit != null:
+		# La vivienda identifica el viaje en la partida, también cuando el destino es la salida.
+		_visit.building = anchor
+	_waypoint = 0
+	_route_revision = request.revision
 
 
 func _leave_city() -> void:
@@ -363,6 +601,8 @@ func _leave_city() -> void:
 	_release_service()
 	_release_tram_wait()
 	_release_tram_seat()
+	if cancel_wait.is_valid():
+		cancel_wait.call(self)
 	set_physics_process(false)
 	hide()
 	queue_free()
@@ -378,13 +618,26 @@ func _physics_process(delta: float) -> void:
 
 
 func _advance_movement(delta: float) -> void:
+	if _inbound:
+		return
+	var overlapping := _overlap_remaining > 0.0
+	_move_for_activity(delta)
+	_finish_pedestrian_step(delta, overlapping)
+
+
+func _move_for_activity(delta: float) -> void:
 	if is_leaving_city():
+		if not _departure_progress_position.is_finite():
+			_departure_progress_position = global_position
 		_walk_to_city_exit(delta)
+		if not is_queued_for_deletion():
+			_check_departure_progress(delta)
 		return
 	# Godot llama a esta función en cada actualización de física.
 	# Si el habitante está de visita, espera antes de buscar otro destino.
 	if _door_building == null:
 		return
+	_queue_night_work_route()
 	if _sleep_remaining > 0.0:
 		_sleep_remaining = maxf(0.0, _sleep_remaining - delta)
 		return
@@ -394,13 +647,23 @@ func _advance_movement(delta: float) -> void:
 			_complete_service()
 		return
 
+	if _is_inside_home():
+		_eat_from_family_stock()
+
 	if _movement in [Movement.EXITING, Movement.TRAVELING, Movement.PARKING]:
 		_check_bedtime()
 		if _sleep_remaining > 0.0:
 			return
 		if _activity == Activity.REST_HOME and _is_inside_home():
+			_schedule_home_rest()
 			return
 		if _activity == Activity.FREE_TIME and _finished_daily_activities():
+			if _is_inside_home():
+				if not can_work():
+					_pay_rent_if_due()
+				_activity = Activity.REST_HOME
+				_schedule_home_rest()
+				return
 			_activity = Activity.RETURN_HOME
 			_cancel_route_request()
 			_route_revision = -1
@@ -409,7 +672,28 @@ func _advance_movement(delta: float) -> void:
 	if _activity == Activity.WORK and (_visit == null or _arrival_activity == Activity.WORK) \
 			and (leaving_home or _movement == Movement.TRAVELING) \
 			and current_hour.is_valid() and float(current_hour.call()) < _work_departure_hour():
+		if _visit == null and not _is_inside_home():
+			_cancel_route_request()
+			_activity = Activity.REST_HOME
+			_route_revision = -1
+			_movement = Movement.TRAVELING
 		return
+	if leaving_home and (_activity == Activity.WORK or _is_inside_home()) and not _is_returning_home():
+		if _route_revision != routes.revision:
+			if _activity == Activity.WORK and routes.provisional_routes and _route_revision >= 0 and _visit != null \
+					and routes.commute_leg_is_passable(_visit):
+				_route_revision = routes.revision
+			else:
+				routes.queue_route_request(get_instance_id(), _resolve_route_request.bind(true))
+				return
+		if _visit == null:
+			if _is_inside_home() and _can_retry_daytime_trip():
+				_retry_service_trip(delta)
+			elif not _is_inside_home():
+				_activity = Activity.REST_HOME
+				_route_revision = -1
+				_movement = Movement.TRAVELING
+			return
 
 	# Dentro del cuadrado, cruza únicamente el acceso asignado.
 	match _movement:
@@ -421,11 +705,6 @@ func _advance_movement(delta: float) -> void:
 			if _move_to_access(_door_building.global_position, delta):
 				_complete_arrival()
 				_movement = Movement.EXITING
-			return
-		Movement.PARKING:
-			var offset := Routes.PARKING_OFFSET + Vector2(0, parking_offset_y)
-			if _move_to_access(Routes.access_point(home_building, offset), delta):
-				_movement = Movement.TRAVELING
 			return
 		Movement.WAITING_FOR_TRAM:
 			_wait_for_tram()
@@ -444,32 +723,30 @@ func _advance_movement(delta: float) -> void:
 			routes.queue_route_request(get_instance_id(), _resolve_route_request)
 			return
 	if _visit == null:
-		if _activity == Activity.WORK or _is_returning_home() \
-				or (_activity == Activity.FREE_TIME and not _ate_today and money >= _food_price()):
-			_service_retry_remaining -= delta
-			if _service_retry_remaining <= 0.0:
-				_route_revision = -1
+		if _activity in [Activity.WORK, Activity.FREE_TIME]:
+			_activity = Activity.REST_HOME
+			_route_revision = -1
+		elif _is_returning_home():
+			_retry_service_trip(delta)
 		return
 
-	if defer_walking.is_valid() and _waypoint < _visit.points.size() \
-			and _visit.tram == null and defer_walking.call(self, _visit.points[_waypoint], delta, _bedtime):
+	if _overlap_remaining <= 0.0 and defer_walking.is_valid() and _waypoint < _visit.points.size() \
+			and _visit.tram == null and not _near_arrival_door(_visit.points.point_at(_waypoint)) \
+			and defer_walking.call(self, _visit.points.point_at(_waypoint), delta, _bedtime):
 		_deferred_visit = _visit
 		set_physics_process(false)
 		return
 
 	var remaining := delta
 	while _waypoint < _visit.points.size():
-		var target := _visit.points[_waypoint]
+		var target := _travel_target()
 		if not _walk_segment_start.is_finite():
 			_walk_segment_start = global_position
 		var distance := global_position.distance_to(target)
 		var speed := routes.walking_speed(global_position)
-		var step := speed * remaining
-		if distance > step:
-			_walk_to(global_position.move_toward(target, step), remaining)
+		if not _step_to_travel_target(target, speed * remaining, minf(remaining, distance / speed)):
 			return
-		_walk_to(target, distance / speed)
-		routes.remember_walked_segment(_walk_segment_start, target)
+		routes.remember_walked_segment(_walk_segment_start, global_position)
 		remaining -= distance / speed
 		_waypoint += 1
 
@@ -478,12 +755,28 @@ func _advance_movement(delta: float) -> void:
 		return
 
 	# La ruta exterior termina en la entrada del cuadrado.
+	if _arrival_activity == Activity.WORK and _service != null and _workplace != null:
+		if _workplace != _visit.building or not _service.admit_employee(get_instance_id()):
+			_cancel_work_trip()
+			return
+	elif _service != null:
+		_service.admit(get_instance_id())
 	_door_building = _visit.building
 	_movement = Movement.ENTERING
 	_visit = null
 	_route_revision = -1
-	if _service != null:
-		_service.admit(get_instance_id())
+
+
+func _can_retry_daytime_trip() -> bool:
+	return _activity == Activity.WORK or (_activity == Activity.FREE_TIME and (
+		_can_shop_for_family() or _wants_to_visit_neighbor()
+	))
+
+
+func _retry_service_trip(delta: float) -> void:
+	_service_retry_remaining -= delta
+	if _service_retry_remaining <= 0.0:
+		_route_revision = -1
 
 
 func resume_walking(steps: int, step_delta: float, advance_current_tick: bool) -> void:
@@ -504,32 +797,42 @@ func _apply_deferred_walk(visit: Routes.Visit, steps: int, step_delta: float) ->
 			or _route_revision != routes.revision:
 		return
 	var start := global_position
-	var target := visit.points[_waypoint]
+	var target := visit.points.point_at(_waypoint)
 	var stride := Routes.WALK_SPEED * step_delta
+	var end := start.move_toward(target, stride * steps)
+	if routes.pedestrian_detail_applies(start, end):
+		for step in steps:
+			var overlapping := _overlap_remaining > 0.0
+			var arrived := _step_to_travel_target(target, stride, step_delta)
+			_finish_pedestrian_step(step_delta, overlapping)
+			if arrived:
+				break
+		return
 	if not _walk_segment_start.is_finite():
 		_walk_segment_start = start
-	# Conserva las muestras del sendero aunque la posición se actualice una sola vez.
-	for step in steps:
-		walked.emit(start.move_toward(target, stride * (step + 0.5)), step_delta)
-	global_position = start.move_toward(target, stride * steps)
+	walked_batch.emit(start, start.direction_to(target) * stride, steps, step_delta)
+	global_position = end
+	reset_physics_interpolation()
 
 
-func _wait_for_tram() -> void:
+func _wait_for_tram(allow_debt := false) -> void:
 	if _route_revision != routes.revision:
 		_movement = Movement.TRAVELING
 		return
 	var prepaid := _prepaid_line == _visit.tram.line_number
 	var fare := 0 if prepaid else _visit.tram.fare
-	if fare > maxi(0, money):
+	if not allow_debt and fare > maxi(0, money):
 		_afforded_transport_today = false
 		_walk_instead_of_tram()
-	elif _visit.tram.try_board(_visit.boarding_stop, _visit.alighting_stop, get_instance_id(), money, prepaid):
+	elif _visit.tram.try_board(_visit.boarding_stop, _visit.alighting_stop, get_instance_id(),
+			visual_appearance(), money, prepaid, allow_debt):
 		_tram = _visit.tram
 		_last_boarded_line = _tram.line_number
 		_prepaid_line = 0
 		_alighting_stop = _visit.alighting_stop
 		money -= fare
 		_movement = Movement.RIDING_TRAM
+		_sync_pedestrian()
 
 
 func _walk_instead_of_tram() -> void:
@@ -545,24 +848,44 @@ func _ride_tram() -> void:
 	global_position = _tram.car_position(get_instance_id())
 	if not _tram.is_boarding(_alighting_stop, get_instance_id()):
 		return
-	global_position = _tram.stop_position(_alighting_stop)
+	var stop := _tram.stop_position(_alighting_stop)
+	var exit := routes.pedestrian_alighting_point(get_instance_id(), stop)
 	_release_tram_seat()
+	global_position = exit
+	reset_physics_interpolation()
 	show()
+	_sync_pedestrian()
 	_movement = Movement.TRAVELING
 	if _visit != null:
 		_visit.tram = null
 		_visit.points = _visit.after_tram
+		if exit != stop:
+			_visit.points = _visit.points.with_first(stop)
 		_waypoint = 0
 
 
 func _move_to_access(target: Vector2, delta: float) -> bool:
-	var distance := routes.walking_speed(global_position) * delta
-	var reached := global_position.distance_to(target) <= distance
-	global_position = global_position.move_toward(target, distance)
-	# El habitante solo se dibuja cuando ha salido por completo del cuadrado.
+	var position_before_step := global_position
+	var distance := routes.walking_speed(position_before_step) * delta
+	var candidate := position_before_step.move_toward(target, distance)
+	# Dentro del edificio se comparte el acceso sin dibujar a los habitantes.
 	var right_edge := _door_building.polygon[2].x
 	var entrance := _door_building.get_node("Entrance") as Polygon2D
-	visible = entrance.to_local(global_position).x >= right_edge + RADIUS
+	var outside := entrance.to_local(candidate).x >= right_edge + RADIUS
+	if outside and candidate != position_before_step:
+		if _movement == Movement.EXITING:
+			routes.mark_door_exit(_door_building)
+		var start := position_before_step if visible else candidate
+		if _overlap_remaining <= 0.0 and not routes.pedestrian_step_is_clear(get_instance_id(), start, candidate) \
+				and not _record_pedestrian_block(target, delta) \
+				and not _relaxed_pedestrian_step_is_clear(start, candidate, ACCESS_SPACING_DELAY):
+			return false
+	global_position = candidate
+	visible = outside
+	# La conversión a coordenadas del módulo puede redondear la posición asignada.
+	var reached := candidate == target
+	if reached:
+		_reset_pedestrian_detour()
 	return reached
 
 
@@ -572,12 +895,14 @@ func _is_returning_home() -> bool:
 
 
 func _is_inside_home() -> bool:
-	return _door_building == home_building and global_position.is_equal_approx(home_building.global_position)
+	return home_building != null and _door_building == home_building \
+		and global_position.is_equal_approx(home_building.global_position)
 
 
 func _finished_daily_activities() -> bool:
 	var finished_visiting := _visited_neighbor_today or _neighbor_visit_decision == NeighborVisitDecision.SKIP
-	return _ate_today and (not can_work() or (_worked_today and finished_visiting))
+	return _ate_today and not _can_shop_for_family() \
+		and (not can_work() or (_worked_today and finished_visiting))
 
 
 func _wants_to_visit_neighbor() -> bool:
@@ -613,13 +938,182 @@ func _start_sleep() -> void:
 		_sleep_remaining = HOME_DURATION
 	_activity = _daytime_activity()
 	hide()
+	_schedule_timed_wait()
 
 
-func _plan_route(request: Routes.RouteRequest) -> void:
+func _schedule_timed_wait() -> void:
+	if not schedule_wait.is_valid() or is_leaving_city() or _inbound or _overlap_remaining > 0.0:
+		return
+	var sleeping := _sleep_remaining > 0.0
+	if sleeping or (_wait_remaining > 0.0 and _arrival_activity in [
+		Activity.WORK, Activity.BUY_FOOD, Activity.VISIT_NEIGHBOR,
+	]):
+		var duration := _sleep_remaining if sleeping else _wait_remaining
+		if schedule_wait.call(self, duration, sleeping):
+			set_physics_process(false)
+
+
+func _schedule_home_rest() -> void:
+	if not schedule_wait.is_valid() or _overlap_remaining > 0.0:
+		return
+	var wake_hour := _bedtime if _sleep_day < _day else 24.0
+	if schedule_wait.call(self, 0.0, true, wake_hour):
+		set_physics_process(false)
+
+
+func finish_timed_wait() -> void:
+	set_physics_process(true)
+	if _sleep_remaining <= 0.0 and _wait_remaining <= 0.0:
+		return
+	# El mapa vence la espera antes de que los habitantes procesen este paso.
+	_resumed_physics_frame = Engine.get_physics_frames()
+	if _sleep_remaining > 0.0:
+		_sleep_remaining = 0.0
+		_schedule_timed_wait()
+	else:
+		_wait_remaining = 0.0
+		if _service != null:
+			_complete_service()
+
+
+func _clear_service_wait() -> void:
+	if (_wait_remaining > 0.0 or _activity == Activity.REST_HOME) \
+			and _sleep_remaining <= 0.0 and cancel_wait.is_valid():
+		if cancel_wait.call(self):
+			set_physics_process(true)
+	_wait_remaining = 0.0
+
+
+func _saved_wait_remaining(duration: float) -> float:
+	if duration > 0.0 and remaining_wait.is_valid():
+		return remaining_wait.call(self, duration)
+	return maxf(0.0, duration)
+
+
+func _queue_night_work_route() -> void:
+	if not current_hour.is_valid() or routes == null \
+			or not is_instance_valid(_workplace) or not _is_inside_home():
+		return
+	if _work_route_warmup_day == _day and _work_route_warmup_revision == routes.revision \
+			and _work_route_warmup_network == routes.commute_network_revision:
+		return
+	var minute := float(current_hour.call()) * 60.0
+	if minute < get_instance_id() % WORK_ROUTE_NIGHT_MINUTES or minute >= WORK_ROUTE_NIGHT_MINUTES:
+		return
+	if _has_current_commute() and _can_pay_commute() and not _job_review_due() \
+			and _work_commute.preferred_fare >= 0 and _work_commute.return_visit.preferred_fare >= 0:
+		return
+	routes.queue_route_request(get_instance_id(), _warm_work_route)
+
+
+func queue_loading_trip(hour: float, upcoming_hour: float) -> void:
+	if _inbound or _door_building == null or _sleep_remaining > 0.0 or _wait_remaining > 0.0:
+		return
+	if _movement == Movement.TRAVELING and _route_revision != routes.revision:
+		if is_leaving_city():
+			routes.queue_route_request(get_instance_id(), _plan_migration.bind(city_exit, home_building))
+		elif _route_revision >= 0 and _visit != null and routes.can_keep_walking_visit(_visit, global_position, _waypoint):
+			_route_revision = routes.revision
+		elif _activity != Activity.WORK or hour >= _work_departure_hour():
+			routes.queue_route_request(get_instance_id(), _resolve_route_request)
+	elif _movement == Movement.EXITING and _door_building == home_building and _activity == Activity.WORK \
+			and _visit == null and is_instance_valid(_workplace) and _work_departure_hour() <= upcoming_hour \
+			and (not _has_current_commute() or not _can_pay_commute()):
+		routes.queue_route_request(get_instance_id(), _prepare_commute)
+
+
+func queue_loading_arrival(entrance: Polygon2D) -> void:
+	if _movement == Movement.TRAVELING and _route_revision != routes.revision:
+		routes.queue_route_request(get_instance_id(), _plan_migration.bind(Routes.access_point(entrance), entrance))
+
+
+func _prepare_commute(request: Routes.RouteRequest) -> void:
+	if not is_instance_valid(_workplace):
+		return
+	var commute := await routes.plan_workplace_visit(Routes.access_point(home_building), _workplace,
+			home_building, transport_preferences, maxi(0, money), request)
+	if routes.request_is_current(request):
+		_store_commute(commute)
+
+
+func _warm_work_route(request: Routes.RouteRequest) -> void:
+	if not is_instance_valid(_workplace) or not _is_inside_home():
+		return
+	_work_route_warmup_day = _day
+	_work_route_warmup_revision = request.revision
+	_work_route_warmup_network = routes.commute_network_revision
+	var start := Routes.access_point(home_building)
+	var budget := maxi(0, money)
+	if not _has_current_commute() or not _can_pay_commute():
+		await _prepare_commute(request)
+		if not routes.request_is_current(request):
+			return
+	if _job_review_due():
+		await _review_job(request, start, budget)
+	if _work_commute != null and routes.request_is_current(request):
+		for leg in [_work_commute, _work_commute.return_visit]:
+			if leg.preferred_fare >= 0:
+				continue
+			var fare := await routes.preferred_commute_fare(leg, transport_preferences, request)
+			if not routes.request_is_current(request):
+				return
+			leg.preferred_fare = fare
+
+
+func _job_review_due() -> bool:
+	return _day - _last_job_review_day >= JOB_REVIEW_INTERVAL_DAYS
+
+
+func _review_job(request: Routes.RouteRequest, start: Vector2, budget: int) -> void:
+	var current_time := INF
+	if _work_commute != null:
+		current_time = _work_commute.travel_time + _work_commute.return_visit.travel_time
+	var alternative := await routes.find_job_visit(start, home_building,
+			transport_preferences, budget, request, _workplace, current_time)
+	if not routes.request_is_current(request):
+		return
+	_last_job_review_day = _day
+	if alternative != null:
+		_set_workplace(alternative.building)
+		_store_commute(alternative)
+
+
+func _store_commute(commute: Routes.Visit) -> void:
+	_work_commute = commute
+	_commute_revision = routes.revision
+	_commute_network_revision = routes.commute_network_revision
+
+
+func _has_current_commute() -> bool:
+	if _work_commute == null or _work_commute.building != _workplace \
+			or _commute_network_revision != routes.commute_network_revision:
+		return false
+	var inbound := _work_commute.return_visit
+	if inbound.building != home_building or _work_commute.origin != Routes.access_point(home_building) \
+			or inbound.origin != Routes.access_point(_workplace):
+		return false
+	if _commute_revision == routes.revision:
+		return true
+	if not routes.commute_leg_is_current(_work_commute, _commute_revision, transport_preferences) \
+			or not routes.commute_leg_is_current(inbound, _commute_revision, transport_preferences):
+		return false
+	_commute_revision = routes.revision
+	return true
+
+
+func _commute_fare(leg: Routes.Visit) -> int:
+	return leg.tram.fare if leg.tram != null else 0
+
+
+func _can_pay_commute() -> bool:
+	return _commute_fare(_work_commute) + _commute_fare(_work_commute.return_visit) <= maxi(0, money)
+
+
+func _plan_route(request: Routes.RouteRequest, start: Vector2) -> void:
 	var budget := -1 if _pending_sleep > 0.0 else maxi(0, money)
 	if _visit != null:
 		# Si cambia el mapa, intenta conservar el destino del trayecto actual.
-		var updated_visit := await routes.find_requested_visit(global_position, _visit.building, transport_preferences, budget, request)
+		var updated_visit := await routes.find_requested_visit(start, _visit.building, transport_preferences, budget, request)
 		if not routes.request_is_current(request):
 			return
 		_visit = updated_visit
@@ -631,100 +1125,159 @@ func _plan_route(request: Routes.RouteRequest) -> void:
 	_arrival_activity = _activity
 	match _activity:
 		Activity.WORK:
-			await _plan_service_trip(Routes.ServicePurpose.WORK, request)
+			await _plan_work_trip(request, start)
 			if _visit == null and routes.request_is_current(request):
-				await _plan_food_trip(request)
+				await _plan_food_trip(request, start)
 		Activity.RENT_HOME, Activity.RETURN_HOME, Activity.SLEEP_HOME, Activity.REST_HOME:
-			var visit := await routes.find_requested_visit(global_position, home_building, transport_preferences, budget, request)
+			if _activity == Activity.RENT_HOME and _work_commute != null \
+					and start == _work_commute.return_visit.origin \
+					and _work_commute.return_visit.building == home_building \
+					and (_has_current_commute() or routes.commute_leg_is_passable(_work_commute.return_visit)) \
+					and _commute_fare(_work_commute.return_visit) <= budget:
+				_visit = _work_commute.return_visit.for_commute()
+				return
+			var visit := await routes.find_requested_visit(start, home_building, transport_preferences, budget, request)
 			if routes.request_is_current(request):
 				_visit = visit
 		Activity.FREE_TIME:
-			await _plan_food_trip(request)
+			await _plan_food_trip(request, start)
 			if _visit == null and routes.request_is_current(request) and _wants_to_visit_neighbor():
 				_arrival_activity = Activity.VISIT_NEIGHBOR
-				var visit := await routes.find_random_visit(global_position, color, home_building, transport_preferences, maxi(0, money), request)
+				var visit := await routes.find_random_visit(start, color, home_building, transport_preferences, maxi(0, money), request)
 				if routes.request_is_current(request):
 					_visit = visit
 
 
-func _resolve_route_request(request: Routes.RouteRequest) -> void:
-	if _movement != Movement.TRAVELING or _route_revision == routes.revision:
+func _resolve_route_request(request: Routes.RouteRequest, from_home := false) -> void:
+	var movement := Movement.EXITING if from_home else Movement.TRAVELING
+	if _movement != movement or _route_revision == routes.revision:
 		return
-	await _plan_route(request)
-	if not routes.request_is_current(request) or _movement != Movement.TRAVELING:
+	var start := Routes.access_point(home_building) if from_home else global_position
+	await _plan_route(request, start)
+	if not routes.request_is_current(request) or _movement != movement:
 		return
-	_check_transport_affordability()
 	_waypoint = 0
+	if _visit != null:
+		if _visit.commute_leg and _visit.preferred_fare >= 0:
+			if _visit.preferred_fare > maxi(0, money) and _prepaid_line == 0:
+				_afforded_transport_today = false
+		else:
+			await _check_transport_affordability(start, request)
+	if not routes.request_is_current(request) or _movement != movement:
+		return
 	_route_revision = routes.revision
 	_service_retry_remaining = SERVICE_RETRY_DELAY
-	if _visit == null and global_position.is_equal_approx(Routes.access_point(home_building)):
-		# Si aún no hay visitas, deja libre la salida.
-		_movement = Movement.PARKING
+	if _visit != null:
+		routes.record_shared_visit(_visit, _arrival_activity in [Activity.BUY_FOOD, Activity.VISIT_NEIGHBOR, Activity.RETURN_HOME])
 
 
 func _food_price() -> int:
 	return indexed_price.call(FOOD_PRICE) if indexed_price.is_valid() else FOOD_PRICE
 
 
-func _plan_food_trip(request: Routes.RouteRequest) -> void:
-	if _ate_today or money < _food_price():
+func _eat_from_family_stock() -> void:
+	if not _ate_today and family != null and family.food_stock > 0:
+		_ate_today = true
+		_days_without_food = 0
+		family.food_stock -= 1
+
+
+func _can_shop_for_family() -> bool:
+	return family != null and family.food_stock < FOOD_RESTOCK_THRESHOLD \
+		and family.shopper_id in [0, get_instance_id()]
+
+
+func _plan_food_trip(request: Routes.RouteRequest, start: Vector2) -> void:
+	if not _can_shop_for_family():
 		return
-	await _plan_service_trip(Routes.ServicePurpose.SHOPPING, request)
-	if routes.request_is_current(request) and _visit != null:
-		_arrival_activity = Activity.BUY_FOOD
-
-
-func _work_departure_hour() -> float:
-	if is_instance_valid(_workplace):
-		return float(_workplace.opening_minute) / 60.0
-	return JOB_SEARCH_START_HOUR
-
-
-func _plan_service_trip(purpose: Routes.ServicePurpose, request: Routes.RouteRequest) -> void:
-	var visit: Routes.Visit
-	var review_job := false
-	if purpose == Routes.ServicePurpose.WORK and _workplace != null:
-		review_job = _day - _last_job_review_day >= JOB_REVIEW_INTERVAL_DAYS
-		visit = await routes.reserve_workplace_visit(global_position, _workplace, home_building, transport_preferences, maxi(0, money), request, review_job)
-	else:
-		var fare_budget := money - _food_price() if purpose == Routes.ServicePurpose.SHOPPING else money
-		visit = await routes.reserve_service_visit(global_position, purpose, home_building, transport_preferences, maxi(0, fare_budget), request)
+	family.shopper_id = get_instance_id()
+	var visit := await routes.reserve_shopping_visit(start, home_building, transport_preferences,
+		maxi(0, money), request, FOOD_PURCHASE_UNITS)
 	if not routes.request_is_current(request):
 		return
-	if review_job:
-		_last_job_review_day = _day
 	_visit = visit
 	if _visit != null:
 		_service = _visit.service
-		if purpose == Routes.ServicePurpose.WORK and _workplace != _visit.building:
+		_arrival_activity = Activity.BUY_FOOD
+	else:
+		_release_family_shopping()
+
+
+func _work_departure_hour() -> float:
+	var start_minute := work_start_minute()
+	if start_minute >= 0:
+		return float(start_minute) / 60.0
+	return JOB_SEARCH_START_HOUR
+
+
+func _plan_work_trip(request: Routes.RouteRequest, start: Vector2) -> void:
+	var visit: Routes.Visit
+	if _workplace != null:
+		if _work_commute != null and start == _work_commute.origin \
+				and _work_commute.return_visit.building == home_building \
+				and (_has_current_commute() or (routes.commute_leg_is_passable(_work_commute) \
+				and routes.commute_leg_is_passable(_work_commute.return_visit))) and _can_pay_commute():
+			visit = _work_commute.for_commute(_workplace.employment_service())
+		else:
+			visit = await routes.plan_workplace_visit(start, _workplace, home_building,
+					transport_preferences, maxi(0, money), request)
+			if visit != null and routes.request_is_current(request) and start == Routes.access_point(home_building):
+				_store_commute(visit)
+	else:
+		visit = await routes.find_job_visit(start, home_building, transport_preferences,
+			maxi(0, money), request)
+	if not routes.request_is_current(request):
+		return
+	_visit = visit
+	if _visit != null:
+		_service = _visit.service
+		if _workplace != _visit.building:
 			_set_workplace(_visit.building)
 			_last_job_review_day = _day
+			if start == Routes.access_point(home_building):
+				_store_commute(_visit)
+				_visit = _work_commute.for_commute(_service)
 
 
-func _set_workplace(building: Polygon2D) -> void:
-	if _workplace == building or (building != null and not can_work()):
+func _set_workplace(building: Polygon2D, finishing_shift := false) -> void:
+	if _workplace == building or (building != null and not can_work() and not finishing_shift):
 		return
 	if building != null:
 		building.employment_service().assign_job(get_instance_id())
 	if is_instance_valid(_workplace):
 		_workplace.employment_service().release_job(get_instance_id())
 	_workplace = building
+	_work_commute = null
 
 
-func restore_workplace(building: Polygon2D) -> void:
-	_set_workplace(building)
+func restore_workplace(building: Polygon2D, motion: Variant) -> void:
+	_set_workplace(building, age >= minimum_working_age and is_retired() and saved_shift_in_progress(motion))
 
 
-func _check_transport_affordability() -> void:
+static func saved_shift_in_progress(motion: Variant) -> bool:
+	if not motion is Dictionary or motion.get("service") != true or motion.has("visit") \
+			or motion.get("arrival_activity") != Activity.WORK:
+		return false
+	var waiting: Variant = motion.get("wait")
+	return (waiting is float or waiting is int) and waiting > 0
+
+
+func release_excess_job(building: Polygon2D) -> void:
+	if _workplace == building and building.employment_service().assigned_jobs() > building.group_job_capacity():
+		_set_workplace(null)
+		_cancel_work_trip()
+
+
+func _check_transport_affordability(start: Vector2, request: Routes.RouteRequest) -> void:
 	if not _afforded_transport_today or _visit == null or _pending_sleep > 0.0:
 		return
 	var budget := maxi(0, money)
 	if budget >= Routes.TramLine.MAX_FARE:
 		return
-	var unrestricted := routes.find_visit(
-		global_position, _visit.building, transport_preferences, Routes.TramLine.MAX_FARE
+	var unrestricted := await routes.find_requested_visit(
+		start, _visit.building, transport_preferences, Routes.TramLine.MAX_FARE, request
 	)
-	if unrestricted != null and unrestricted.tram != null and unrestricted.tram.fare > budget \
+	if routes.request_is_current(request) and unrestricted != null and unrestricted.tram != null and unrestricted.tram.fare > budget \
 			and unrestricted.tram.line_number != _prepaid_line:
 		_afforded_transport_today = false
 
@@ -743,7 +1296,7 @@ func _complete_arrival() -> void:
 			_activity = Activity.REST_HOME
 		return
 	if _arrival_activity == Activity.REST_HOME:
-		_activity = Activity.REST_HOME if _trip_day == _day else _daytime_activity()
+		_activity = Activity.REST_HOME if _finished_daily_activities() else _daytime_activity()
 		return
 	if _trip_day != _day:
 		return
@@ -751,15 +1304,18 @@ func _complete_arrival() -> void:
 	match _arrival_activity:
 		Activity.WORK:
 			_wait_remaining = WORK_DURATION
+			_schedule_timed_wait()
 		Activity.RENT_HOME:
 			_pay_rent_if_due()
 			_activity = Activity.FREE_TIME
 		Activity.BUY_FOOD:
 			_wait_remaining = PURCHASE_DURATION
+			_schedule_timed_wait()
 		Activity.VISIT_NEIGHBOR:
 			_visited_neighbor_today = true
 			_wait_remaining = VISIT_DURATION
 			_activity = Activity.RETURN_HOME
+			_schedule_timed_wait()
 
 
 func _complete_service() -> void:
@@ -768,22 +1324,33 @@ func _complete_service() -> void:
 			shift_completed.emit(_door_building)
 			_worked_today = true
 			_activity = Activity.RENT_HOME
+			if is_retired():
+				_set_workplace(null)
 		Activity.BUY_FOOD:
-			var price := _food_price()
-			if _door_building.try_sell_food(money, price):
-				money -= price
-				_ate_today = true
-				_days_without_food = 0
-				_activity = Activity.RETURN_HOME
-			elif money < _food_price():
-				_activity = Activity.RETURN_HOME
+			var unit_price := _food_price()
+			var price := unit_price * FOOD_PURCHASE_UNITS
+			if _can_shop_for_family() and _door_building.try_sell_food(FOOD_PURCHASE_UNITS, price):
+				var subsidy := 0
+				if food_subsidy_per_unit.is_valid():
+					subsidy = int(food_subsidy_per_unit.call(unit_price)) * FOOD_PURCHASE_UNITS
+				money -= price - subsidy
+				family.food_stock += FOOD_PURCHASE_UNITS
+				if subsidy > 0:
+					food_subsidy_paid.emit(subsidy)
+			_activity = Activity.RETURN_HOME
 	_release_service()
 
 
 func _release_service() -> void:
+	_release_family_shopping()
 	if _service != null:
 		_service.release(get_instance_id())
 		_service = null
+
+
+func _release_family_shopping() -> void:
+	if family != null and family.shopper_id == get_instance_id():
+		family.shopper_id = 0
 
 
 func _release_tram_wait() -> void:
@@ -798,16 +1365,185 @@ func _release_tram_seat() -> void:
 
 
 func _exit_tree() -> void:
+	if cancel_wait.is_valid():
+		if _sleep_remaining > 0.0:
+			_sleep_remaining = _saved_wait_remaining(_sleep_remaining)
+		if cancel_wait.call(self):
+			set_physics_process(true)
 	_cancel_route_request()
 	_set_workplace(null)
 	_release_service()
 	_release_tram_wait()
 	_release_tram_seat()
+	if routes != null:
+		routes.update_pedestrian(get_instance_id(), Vector2.INF)
 
 
 func _cancel_route_request() -> void:
+	if _service == null:
+		_release_family_shopping()
 	if routes != null:
 		routes.cancel_route_request(get_instance_id())
+
+
+func _travel_target() -> Vector2:
+	var target := _visit.points.point_at(_waypoint)
+	if _visit.tram == null or _waypoint != _visit.points.size() - 1 \
+			or global_position.distance_squared_to(target) > TRAM_APPROACH_DISTANCE * TRAM_APPROACH_DISTANCE:
+		return target
+	for access in _visit.tram.boarding_access_points(_visit.boarding_stop, _visit.alighting_stop):
+		if routes.pedestrian_detour_is_clear(global_position, access, access):
+			return access
+	return target
+
+
+func _near_arrival_door(target: Vector2) -> bool:
+	return _visit.tram == null and _waypoint == _visit.points.size() - 1 \
+			and global_position.distance_squared_to(target) <= DOOR_YIELD_DISTANCE * DOOR_YIELD_DISTANCE \
+			and is_instance_valid(_visit.building) and target == Routes.access_point(_visit.building)
+
+
+func _step_to_travel_target(target: Vector2, distance: float, duration: float) -> bool:
+	var near_door := _near_arrival_door(target)
+	if near_door and _overlap_remaining <= 0.0 and routes.door_exit_has_priority(_visit.building) \
+			and not _record_pedestrian_block(target, distance / routes.walking_speed(global_position)):
+		_yield_at_door(target, distance, duration)
+		return false
+	if near_door and global_position.distance_squared_to(target) <= DOOR_ARRIVAL_RADIUS * DOOR_ARRIVAL_RADIUS \
+			and routes.pedestrian_detour_is_clear(global_position, target, target):
+		# Desde el umbral, enlaza con el cruce de la puerta sin esperar a que se despeje el punto.
+		global_position = target
+		_reset_pedestrian_detour()
+		return true
+	var near_tram := _visit.tram != null and _waypoint == _visit.points.size() - 1 \
+			and global_position.distance_squared_to(target) <= TRAM_APPROACH_DISTANCE * TRAM_APPROACH_DISTANCE
+	var platform_access := near_tram and target != _visit.points.last()
+	if near_tram and global_position.distance_squared_to(target) <= TRAM_ARRIVAL_RADIUS * TRAM_ARRIVAL_RADIUS \
+			and routes.pedestrian_detour_is_clear(global_position, target, target):
+		return true
+	if _can_bypass_crowded_waypoint(target, distance):
+		return true
+	var spacing_delay := ACCESS_SPACING_DELAY if near_door or near_tram else PEDESTRIAN_SPACING_DELAY
+	if not _step_toward(target, distance, duration, spacing_delay):
+		return false
+	# Si hizo falta seguir hasta el punto de la ruta, vuelve a comprobar el acceso lateral.
+	return not near_tram or platform_access or _travel_target() == target
+
+
+func _can_bypass_crowded_waypoint(target: Vector2, distance: float) -> bool:
+	var start := global_position
+	var corner_distance := RADIUS * 2.0 + distance
+	if _waypoint + 1 >= _visit.points.size() or start.distance_squared_to(target) > corner_distance * corner_distance \
+			or routes.pedestrian_step_is_clear(get_instance_id(), start, start.move_toward(target, distance)):
+		return false
+	var next := _visit.points.point_at(_waypoint + 1)
+	return routes.pedestrian_detour_is_clear(start, next, next) \
+		and routes.pedestrian_step_is_clear(get_instance_id(), start, start.move_toward(next, distance))
+
+
+func _yield_at_door(target: Vector2, distance: float, duration: float) -> void:
+	var entrance := _visit.building.get_node("Entrance") as Polygon2D
+	var local_access := entrance.to_local(target)
+	var side := -1.0 if entrance.to_local(global_position).y < local_access.y else 1.0
+	for direction in [side, -side]:
+		var offset := Vector2(RADIUS, DOOR_YIELD_DISTANCE * float(direction))
+		var waiting_point := entrance.to_global(local_access + offset)
+		var next := global_position.move_toward(waiting_point, distance)
+		if routes.pedestrian_detour_is_clear(global_position, waiting_point, target) \
+				and (routes.pedestrian_step_is_clear(get_instance_id(), global_position, next) \
+				or _relaxed_pedestrian_step_is_clear(global_position, next, ACCESS_SPACING_DELAY)):
+			_walk_to(next, duration)
+			return
+
+
+func _reset_pedestrian_detour() -> void:
+	_blocked_target = Vector2.INF
+	_blocked_distance = INF
+	_blocked_time = 0.0
+	_detour_side = 0.0
+	_detour_point = Vector2.INF
+
+
+func _step_toward(target: Vector2, distance: float, duration: float, spacing_delay := PEDESTRIAN_SPACING_DELAY) -> bool:
+	var start := global_position
+	var direct := start.move_toward(target, distance)
+	if direct == start:
+		if start == target:
+			_reset_pedestrian_detour()
+		return start == target
+	var step_time := distance / routes.walking_speed(start)
+	var direct_clear := routes.pedestrian_step_is_clear(get_instance_id(), start, direct)
+	if not direct_clear:
+		if _overlap_remaining > 0.0 or _record_pedestrian_block(target, step_time) \
+				or _relaxed_pedestrian_step_is_clear(start, direct, spacing_delay):
+			direct_clear = routes.pedestrian_detour_is_clear(start, direct, target)
+			_detour_point = Vector2.INF
+	if _blocked_target == target and _detour_point.is_finite():
+		var next := start.move_toward(_detour_point, distance)
+		if routes.pedestrian_detour_is_clear(start, _detour_point, target) \
+				and routes.pedestrian_step_is_clear(get_instance_id(), start, next):
+			_walk_to(next, step_time)
+			if next == _detour_point:
+				_detour_point = Vector2.INF
+			return false
+		_detour_point = Vector2.INF
+	if direct_clear:
+		_walk_to(direct, duration)
+		if direct == target:
+			_reset_pedestrian_detour()
+		return direct == target
+
+	var heading := start.direction_to(target)
+	var preferred_side := _detour_side if _detour_side != 0.0 else 1.0
+	for side: float in [preferred_side, -preferred_side]:
+		for angle: float in [PI / 4.0, PI / 2.0]:
+			var heading_to_side := heading.rotated(angle * side)
+			var alternate := start + heading_to_side * distance
+			if not routes.pedestrian_detour_is_clear(start, alternate, target) \
+					or not routes.pedestrian_step_is_clear(get_instance_id(), start, alternate):
+				continue
+			_detour_side = side
+			if _blocked_time >= PEDESTRIAN_DETOUR_DELAY:
+				var recovery := start + heading_to_side * maxf(RADIUS * 2.0, distance)
+				if routes.pedestrian_detour_is_clear(start, recovery, target) \
+						and routes.pedestrian_step_is_clear(get_instance_id(), start, recovery):
+					_detour_point = recovery
+			_walk_to(alternate, step_time)
+			return false
+	return false
+
+
+func _relaxed_pedestrian_step_is_clear(start: Vector2, end: Vector2, delay: float) -> bool:
+	return _blocked_time >= delay \
+		and routes.pedestrian_step_is_clear(get_instance_id(), start, end, RELAXED_SPACING_FACTOR)
+
+
+func _record_pedestrian_block(target: Vector2, delta: float) -> bool:
+	_blocked_this_step = true
+	var distance := global_position.distance_to(target)
+	# Un rodeo que vuelve al mismo punto no cuenta como avance.
+	if target != _blocked_target:
+		_reset_pedestrian_detour()
+		_blocked_target = target
+	if distance <= _blocked_distance - RADIUS:
+		_blocked_distance = distance
+		_blocked_time = 0.0
+	_blocked_time += delta
+	if _blocked_time <= PEDESTRIAN_BLOCK_LIMIT:
+		return false
+	_overlap_remaining = PEDESTRIAN_OVERLAP_DURATION
+	_reset_pedestrian_detour()
+	return true
+
+
+func _finish_pedestrian_step(delta: float, overlapping: bool) -> void:
+	if not _blocked_this_step and _blocked_target.is_finite():
+		_reset_pedestrian_detour()
+	_blocked_this_step = false
+	if overlapping:
+		_overlap_remaining = maxf(0.0, _overlap_remaining - delta)
+		if _overlap_remaining == 0.0:
+			_schedule_timed_wait()
 
 
 func _walk_to(target: Vector2, duration: float) -> void:
@@ -816,57 +1552,87 @@ func _walk_to(target: Vector2, duration: float) -> void:
 	global_position = target
 
 
-func _draw() -> void:
-	if represented_by_group:
-		return
+func visual_appearance() -> Color:
 	var coat := DEPARTURE_COLOR if is_leaving_city() else color
-	var outline := Color("#293746")
-	draw_line(Vector2(-1.7, 3), Vector2(1.7, 3), Color(0.1, 0.16, 0.22, 0.25), 1.5, true)
-	draw_line(Vector2(-0.9, 0.8), Vector2(-0.9, 2.8), outline, 1.25, true)
-	draw_line(Vector2(0.9, 0.8), Vector2(0.9, 2.8), outline, 1.25, true)
-	draw_circle(Vector2(0, 0.2), 2.6, outline, true, -1.0, true)
-	draw_circle(Vector2(0, 0.25), 2.0, coat, true, -1.0, true)
-	draw_circle(Vector2(0, -2.65), 1.85, outline, true, -1.0, true)
-	draw_circle(Vector2(0, -2.8), 1.25, Color("#f0d9bf"), true, -1.0, true)
+	var identity := full_name.hash()
+	# El shader comparte tres accesorios y tres colores. La altura deja de variar a los 85.
+	var appearance := clampi(age, 0, 85) * 9 + posmod(identity, 3) * 3 + posmod(identity >> 4, 3)
+	return Color(coat.r, coat.g, coat.b, float(appearance))
 
-func save_progress(indices: Dictionary) -> Dictionary:
-	return {
+
+func save_progress(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
+	var state := {
 		"slot": roundi(parking_offset_y / 6.0) + 1,
 		"age": age,
 		"full_name": full_name,
 		"walking": transport_preferences.walking, "tram": transport_preferences.tram,
 		"activity": _activity, "birth": _birth_day, "ate": _ate_today,
-		"motion": _save_motion(indices), "days_without_food": _days_without_food,
+		"motion": save_motion(indices, route_ids), "days_without_food": _days_without_food,
+		"balance_before_joining_family": _balance_before_joining_family,
 		"workplace": indices.get(_workplace, -1),
 		"last_job_review_day": _last_job_review_day,
 		"afforded_rent": _afforded_rent_today, "afforded_transport": _afforded_transport_today,
 		"worked": _worked_today, "visited": _visited_neighbor_today,
 		"neighbor_visit_decision": _neighbor_visit_decision,
-		"sleep_day": _sleep_day, "sleep_remaining": _sleep_remaining, "bedtime": _bedtime,
+		"sleep_day": _sleep_day, "sleep_remaining": _saved_wait_remaining(_sleep_remaining), "bedtime": _bedtime,
 		"sleep_after_stroll": _pending_sleep,
 		"prepaid_line": _prepaid_line,
 	}
+	if _has_current_commute():
+		var saves := get_node("/root/SaveGames")
+		state["commute"] = {
+			"outbound": _work_commute.save_route(saves, route_ids),
+			"inbound": _work_commute.return_visit.save_route(saves, route_ids),
+		}
+	return state
 
 
-func _save_motion(indices: Dictionary) -> Dictionary:
+func restore_commute(state: Dictionary, trams: Dictionary, restored_paths: Dictionary) -> void:
+	if not is_instance_valid(_workplace):
+		return
+	var saves := get_node("/root/SaveGames")
+	var outbound := Routes.Visit.restore_route(saves, state.outbound, Routes.access_point(home_building), _workplace, trams, restored_paths)
+	var inbound := Routes.Visit.restore_route(saves, state.inbound, Routes.access_point(_workplace), home_building, trams, restored_paths)
+	if routes.commute_leg_is_current(outbound, routes.revision, transport_preferences) \
+			and routes.commute_leg_is_current(inbound, routes.revision, transport_preferences):
+		outbound.return_visit = inbound
+		_store_commute(outbound)
+
+
+func save_motion(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 	var save_games := get_node("/root/SaveGames")
+	var waiting := _saved_wait_remaining(_wait_remaining) if _sleep_remaining <= 0.0 else maxf(0.0, _wait_remaining)
 	var motion := {
 		"position": save_games.vector_data(global_position), "visible": visible,
 		"movement": _movement, "door": indices[_door_building],
 		"arrival_activity": _arrival_activity, "trip_day": _trip_day,
-		"wait": maxf(0.0, _wait_remaining), "retry": maxf(0.0, _service_retry_remaining),
+		"wait": waiting,
+		"retry": maxf(0.0, _service_retry_remaining),
 		"service": _service != null, "route_current": _route_revision == routes.revision,
 	}
+	if _overlap_remaining > 0.0:
+		motion["overlap_remaining"] = _overlap_remaining
+	elif _blocked_time > 0.0:
+		motion["pedestrian_block"] = {
+			"target": save_games.vector_data(_blocked_target),
+			"distance": _blocked_distance, "time": _blocked_time,
+		}
+	if _departure_blocked_time > 0.0:
+		motion["departure_block"] = {
+			"position": save_games.vector_data(_departure_progress_position),
+			"time": _departure_blocked_time,
+		}
 	if _visit != null:
 		var trip := {
 			"destination": indices[_visit.building],
-			"points": save_games.points_data(_visit.points.slice(_waypoint)),
+			"points": save_games.route_points_ref(_visit.points, route_ids),
+			"waypoint": mini(_waypoint, _visit.points.size()),
 		}
 		if _visit.tram != null:
 			trip["line"] = _visit.tram.line_number
 			trip["boarding"] = _visit.boarding_stop
 			trip["alighting"] = _visit.alighting_stop
-			trip["after_tram"] = save_games.points_data(_visit.after_tram)
+			trip["after_tram"] = save_games.route_points_ref(_visit.after_tram, route_ids)
 		motion["visit"] = trip
 	if _movement == Movement.RIDING_TRAM:
 		motion["ride"] = {
@@ -876,9 +1642,10 @@ func _save_motion(indices: Dictionary) -> Dictionary:
 	return motion
 
 
-func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary) -> void:
+func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, restored_paths: Dictionary) -> void:
 	var save_games := get_node("/root/SaveGames")
 	global_position = save_games.read_vector(motion.position)
+	reset_physics_interpolation()
 	_door_building = buildings[int(motion.door)]
 	_arrival_activity = int(motion.arrival_activity) as Activity
 	_trip_day = int(motion.trip_day)
@@ -888,49 +1655,72 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary) -> 
 		var trip: Dictionary = motion.visit
 		_visit = Routes.Visit.new()
 		_visit.building = buildings[int(trip.destination)]
-		_visit.points = save_games.read_points(trip.points)
+		_visit.points = save_games.read_route_points(trip.points, restored_paths)
+		_waypoint = int(trip.get("waypoint", 0))
 		if trip.has("line"):
 			_visit.tram = trams[int(trip.line)]
 			_visit.boarding_stop = int(trip.boarding)
 			_visit.alighting_stop = int(trip.alighting)
-			_visit.after_tram = save_games.read_points(trip.after_tram)
-	if motion.service and (_arrival_activity != Activity.WORK or can_work()):
+			_visit.after_tram = save_games.read_route_points(trip.after_tram, restored_paths)
+	var finishing_shift := is_retired() and age >= minimum_working_age and saved_shift_in_progress(motion)
+	if motion.service and (_arrival_activity != Activity.WORK or can_work() or finishing_shift):
 		var destination := _visit.building if _visit != null else _door_building
 		_service = destination.employment_service() if _arrival_activity == Activity.WORK else destination.get("service")
-		_service.restore_place(get_instance_id(), _visit == null)
+		if _arrival_activity != Activity.WORK or _workplace == null or _visit == null:
+			_service.restore_place(get_instance_id(), _visit == null)
 		if _visit != null:
 			_visit.service = _service
+		if _arrival_activity == Activity.BUY_FOOD and _can_shop_for_family():
+			family.shopper_id = get_instance_id()
 	if motion.route_current:
 		_route_revision = routes.revision
+	if is_leaving_city() and _visit == null:
+		_route_revision = -1
 	_movement = int(motion.movement) as Movement
 	visible = motion.visible
-	if _activity == Activity.LEGACY_STROLL or _pending_sleep > 0.0:
+	if not is_leaving_city() and (_activity == Activity.LEGACY_STROLL or _pending_sleep > 0.0):
 		_activity = Activity.SLEEP_HOME if _pending_sleep > 0.0 else Activity.REST_HOME
 		# Descarta el destino intermedio y recalcula el regreso a casa.
 		if _visit != null and _movement == Movement.TRAVELING:
 			_visit = null
 			_route_revision = -1
 	_restore_entrance_alignment()
+	if _movement == Movement.PARKING:
+		_movement = Movement.TRAVELING
+	_overlap_remaining = float(motion.get("overlap_remaining", 0.0))
+	if motion.has("departure_block"):
+		var departure: Dictionary = motion.departure_block
+		_departure_progress_position = save_games.read_vector(departure.position)
+		_departure_blocked_time = float(departure.time)
+	if motion.has("pedestrian_block"):
+		var block: Dictionary = motion.pedestrian_block
+		_blocked_target = save_games.read_vector(block.target)
+		_blocked_distance = float(block.distance)
+		_blocked_time = float(block.time)
 	if _movement == Movement.RIDING_TRAM:
 		_tram = trams[int(motion.ride.line)]
 		_alighting_stop = int(motion.ride.alighting)
 		_last_boarded_line = _tram.line_number
 		_prepaid_line = 0
-		_tram.restore_passenger(get_instance_id(), int(motion.ride.get("train", 0)))
-	if not can_work():
+		_tram.restore_passenger(get_instance_id(), int(motion.ride.get("train", 0)), visual_appearance())
+	_sync_pedestrian()
+	if not can_work() and not finishing_shift:
 		_cancel_work_trip()
+	if _sleep_remaining <= 0.0:
+		_schedule_timed_wait()
 
 
 func _cancel_work_trip() -> void:
 	if _arrival_activity == Activity.WORK:
 		_cancel_route_request()
+		_release_tram_wait()
 		_release_service()
 		if _movement == Movement.ENTERING:
 			_movement = Movement.EXITING
 		elif _movement == Movement.WAITING_FOR_TRAM:
 			_movement = Movement.TRAVELING
 		_visit = null
-		_wait_remaining = 0.0
+		_clear_service_wait()
 		_route_revision = -1
 		_arrival_activity = _activity
 
@@ -941,7 +1731,7 @@ func _restore_entrance_alignment() -> void:
 		var destination := _visit.building
 		var old_access := destination.to_global(Routes.ACCESS_OFFSET)
 		var points := _visit.after_tram if _visit.tram != null else _visit.points
-		if (not points.is_empty() and points[-1].is_equal_approx(old_access)
+		if (not points.is_empty() and points.last().is_equal_approx(old_access)
 				and not old_access.is_equal_approx(Routes.access_point(destination))):
 			_route_revision = -1
 
@@ -956,10 +1746,12 @@ func _restore_entrance_alignment() -> void:
 		and absf(offset.y) <= absf(parking_offset_y))
 	if crossing or parking:
 		global_position = Routes.access_point(door, offset)
+		reset_physics_interpolation()
 		_move_to_access(global_position, 0.0)
 
 
 func restore_progress(state: Dictionary, day: int) -> void:
+	_balance_before_joining_family = int(state.get("balance_before_joining_family", 0))
 	transport_preferences = Routes.TransportPreferences.new(int(state.walking), int(state.tram))
 	_day = day
 	_birth_day = int(state.birth)

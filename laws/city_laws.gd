@@ -8,15 +8,78 @@ const INDUSTRIAL_RENT := "industrial_rent"
 const COMMERCIAL_RENT := "commercial_rent"
 const MINIMUM_WAGE := "minimum_wage"
 const WORKING_AGE := "working_age"
+const RETIREMENT_AGE := "retirement_age"
+const PUBLIC_PENSION := "public_pension"
+const SUSPEND_ARRIVALS := "suspend_arrivals"
+const GOVERNMENT_TYPE := "government_type"
+const MINOR_RENT_EXEMPTION := "minor_rent_exemption"
+const FOOD_IMPORT_DUTY := "food_import_duty"
+const WAGE_TAX := "wage_tax"
+const FOOD_SUBSIDY := "food_subsidy"
+const DICTATORSHIP := 1
 const DEFAULT_WORKING_AGE := 6
+const NO_RETIREMENT_AGE := -1
 const DEFAULT_RENT := Currency.UNIT
 const MAX_RENT := 5 * Currency.UNIT
 const MAX_MINIMUM_WAGE := 20 * Currency.UNIT
+const MAX_PUBLIC_PENSION := 20 * Currency.UNIT
+const RENT_LAWS := [HOUSING_RENT, INDUSTRIAL_RENT, COMMERCIAL_RENT]
+const BALANCE_LABELS := {
+	HOUSING_RENT: "Alquiler de vivienda",
+	INDUSTRIAL_RENT: "Alquiler de industria",
+	COMMERCIAL_RENT: "Alquiler de comercio",
+	MINOR_RENT_EXEMPTION: "Alquiler no cobrado (menores)",
+	FOOD_IMPORT_DUTY: "Arancel a la comida importada",
+	WAGE_TAX: "Impuesto sobre salarios",
+	FOOD_SUBSIDY: "Bonificación de comida",
+	PUBLIC_PENSION: "Pensiones públicas",
+}
 const CATALOG := {
+	MINOR_RENT_EXEMPTION: {
+		"scope": "rent",
+		"title": "Exención de alquiler para menores", "description": "Los menores de 18 años quedan exentos del alquiler de vivienda.",
+		"min": 1, "max": 1, "step": 1, "format": "Menores exentos", "initial": null,
+	},
+	FOOD_IMPORT_DUTY: {
+		"scope": "commerce",
+		"title": "Arancel a la comida importada", "description": "El comercio paga al ayuntamiento un porcentaje sobre el coste de los alimentos que importa.",
+		"min": 0, "max": 100, "step": 1, "format": "%d %%", "initial": null, "proposal": 10,
+	},
+	WAGE_TAX: {
+		"scope": "tax",
+		"title": "Impuesto sobre salarios", "description": "El ayuntamiento retiene un porcentaje del sueldo bruto de cada turno completado.",
+		"min": 0, "max": 100, "step": 1, "format": "%d %%", "initial": null, "proposal": 10,
+	},
+	FOOD_SUBSIDY: {
+		"scope": "food",
+		"title": "Bonificación en la compra de comida", "description": "El ayuntamiento paga un porcentaje del precio de la comida que compra la familia.",
+		"min": 0, "max": 100, "step": 1, "format": "%d %%", "initial": null, "proposal": 25,
+	},
+	GOVERNMENT_TYPE: {
+		"scope": "government",
+		"title": "Tipo de gobierno", "description": "Forma de gobierno vigente en la ciudad.",
+		"min": DICTATORSHIP, "max": DICTATORSHIP, "step": 1,
+		"format": "Dictadura", "initial": DICTATORSHIP,
+	},
 	WORKING_AGE: {
 		"scope": "work",
 		"title": "Edad legal para trabajar", "description": "Edad mínima para trabajar. Si se deroga, se puede trabajar a cualquier edad.",
 		"min": 0, "max": 100, "step": 1, "format": "%d años", "initial": DEFAULT_WORKING_AGE,
+	},
+	RETIREMENT_AGE: {
+		"scope": "work",
+		"title": "Edad de jubilación", "description": "A partir de esta edad se libera el puesto de trabajo al terminar el turno en curso.",
+		"min": 0, "max": 100, "step": 1, "format": "%d años", "initial": null, "proposal": 65,
+	},
+	PUBLIC_PENSION: {
+		"scope": "work",
+		"title": "Pensión pública de jubilación", "description": "Importe diario por jubilado a cargo del ayuntamiento. Requiere una edad de jubilación vigente.",
+		"min": 0, "max": MAX_PUBLIC_PENSION, "step": 1, "format": "currency", "initial": null, "proposal": 2 * Currency.UNIT,
+	},
+	SUSPEND_ARRIVALS: {
+		"scope": "population",
+		"title": "Suspensión de nuevas llegadas", "description": "Pausa las nuevas entradas. Quienes ya van de camino pueden ocupar su plaza reservada.",
+		"min": 1, "max": 1, "step": 1, "format": "Llegadas suspendidas", "initial": null,
 	},
 	HOUSING_RENT: {
 		"scope": "rent",
@@ -60,12 +123,20 @@ func apply(id: String, value: int) -> void:
 
 
 func repeal(id: String) -> void:
-	if _active.erase(id):
+	if id != GOVERNMENT_TYPE and _active.erase(id):
 		changed.emit(id)
 
 
 func working_age() -> int:
 	return int(_active.get(WORKING_AGE, 0))
+
+
+func retirement_age() -> int:
+	return saved_retirement_age(_active)
+
+
+static func saved_retirement_age(state: Dictionary) -> int:
+	return int(state.get(RETIREMENT_AGE, NO_RETIREMENT_AGE))
 
 
 static func saved_working_age(state: Dictionary) -> int:
@@ -84,6 +155,7 @@ func save_state() -> Dictionary:
 func restore_city(city: Dictionary) -> void:
 	_active.clear()
 	_active[WORKING_AGE] = DEFAULT_WORKING_AGE
+	_active[GOVERNMENT_TYPE] = DICTATORSHIP
 	if city.has("laws"):
 		for id in city.laws:
 			if id == WORKING_AGE and city.laws[id] == null:

@@ -3,15 +3,15 @@ extends Polygon2D
 signal inhabitant_spawned(inhabitant: Inhabitant)
 
 const Inhabitant := preload("res://inhabitants/inhabitant.gd")
-const Routes := preload("res://inhabitants/resident_routes.gd")
+const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const ServiceQueue := preload("res://buildings/service_queue.gd")
 const Currency := preload("res://world/economy/currency.gd")
 const CONSTRUCTION_COST := 10 * Currency.UNIT
 
 # Los valores coinciden con los identificadores de las partidas guardadas.
-enum Kind { RESIDENTIAL = 0, INDUSTRIAL = 1, COMMERCIAL = 2 }
+enum Kind { RESIDENTIAL = 0, INDUSTRIAL = 1, COMMERCIAL = 2, CENTRAL_BANK = 3 }
 
-const COLORS := [Color.RED, Routes.WORK_COLOR, Routes.FOOD_COLOR]
+const COLORS := [Color.RED, Routes.WORK_COLOR, Routes.FOOD_COLOR, Color("#b99b62")]
 const OPENING_RANGES := [Vector2i.ZERO, Vector2i(420, 540), Vector2i(540, 660)]
 
 var entrance_turns := 0
@@ -25,6 +25,14 @@ var _group_occupancy := 0
 
 func kind() -> Kind:
 	return Kind.RESIDENTIAL
+
+
+static func construction_cost(building_kind: Kind) -> int:
+	return 200 * Currency.UNIT if building_kind == Kind.CENTRAL_BANK else CONSTRUCTION_COST
+
+
+static func is_business(building_kind: Kind) -> bool:
+	return building_kind == Kind.INDUSTRIAL or building_kind == Kind.COMMERCIAL
 
 
 func _enable_service(capacity: int) -> void:
@@ -106,11 +114,11 @@ func _update_occupancy(used: int) -> void:
 	_group_occupancy = used
 
 
-func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dictionary) -> Dictionary:
+func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dictionary, route_ids: Dictionary) -> Dictionary:
 	var residents: Array = []
 	for child in get_children():
 		if child is Inhabitant and not child.is_queued_for_deletion():
-			var state: Dictionary = child.save_progress(indices)
+			var state: Dictionary = child.save_progress(indices, route_ids)
 			if child.family != null and not family_ids.has(child.family):
 				family_ids[child.family] = family_ids.size()
 			state["family"] = family_ids.get(child.family, -1)
@@ -120,12 +128,14 @@ func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dict
 		"position": [position.x, position.y], "kind": kind(),
 		"entrance": indices[_entrance], "entrance_turns": entrance_turns, "residents": residents,
 	}
-	if _entrance == self and kind() != Kind.RESIDENTIAL:
+	if _entrance == self and is_business(kind()):
 		state["opening_minute"] = opening_minute
 	return state
 
 
 func restore_opening_minute(state: Dictionary) -> void:
+	if not is_business(kind()):
+		return
 	if state.has("opening_minute"):
 		opening_minute = int(state.opening_minute)
 	else:
@@ -145,5 +155,5 @@ func _read_business_stats(defaults: Dictionary, saved: Dictionary) -> Dictionary
 	return result
 
 
-func restore_resident(_state: Dictionary, _day: int, _working_age: int) -> Inhabitant:
+func restore_resident(_state: Dictionary, _day: int, _working_age: int, _retirement_age := -1) -> Inhabitant:
 	return null

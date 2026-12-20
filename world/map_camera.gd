@@ -1,11 +1,22 @@
 extends Camera2D
 
+const Inhabitant := preload("res://inhabitants/inhabitant.gd")
 const PAN_SPEED := 600.0
 const ZOOM_STEP := 1.15
 const MIN_ZOOM := 0.25
 const MAX_ZOOM := 4.0
+const OVERVIEW_ZOOM := 0.5
 
 var _dragging := false
+var _followed_citizen: Inhabitant
+
+
+func is_overview() -> bool:
+	return zoom.x <= OVERVIEW_ZOOM
+
+
+func follow_citizen(citizen: Inhabitant) -> void:
+	_followed_citizen = citizen
 
 
 func _process(delta: float) -> void:
@@ -13,7 +24,12 @@ func _process(delta: float) -> void:
 		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
 	)
-	position += direction.normalized() * PAN_SPEED * delta / (zoom.x * Engine.time_scale)
+	if direction != Vector2.ZERO:
+		_followed_citizen = null
+		position += direction.normalized() * PAN_SPEED * delta / (zoom.x * Engine.time_scale)
+	elif is_instance_valid(_followed_citizen) and not _followed_citizen.is_queued_for_deletion():
+		var fraction := Engine.get_physics_interpolation_fraction() if not get_tree().paused else 1.0
+		global_position = _followed_citizen.visual_position(Engine.get_physics_frames(), fraction)
 	_keep_inside_map()
 
 
@@ -24,6 +40,7 @@ func _input(event: InputEvent) -> void:
 		if not (event.button_mask & MOUSE_BUTTON_MASK_RIGHT):
 			_dragging = false
 			return
+		_followed_citizen = null
 		position -= event.relative / zoom
 		_keep_inside_map()
 		get_viewport().set_input_as_handled()

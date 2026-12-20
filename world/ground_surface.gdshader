@@ -1,5 +1,6 @@
 shader_type canvas_item;
 
+uniform bool map_overview = false;
 instance uniform bool gravel = false;
 instance uniform bool courtyard = false;
 
@@ -25,31 +26,54 @@ float terrain_noise(vec2 point) {
 	);
 }
 
-void fragment() {
-	vec2 point = map_position;
-	float pixel = max(length(dFdx(point)), length(dFdy(point)));
-	float detail = 1.0 - smoothstep(1.0, 2.8, pixel);
-	float patches = 0.72 * terrain_noise(point / 210.0) + 0.28 * terrain_noise(point / 70.0);
-	vec3 soil = mix(vec3(0.57, 0.68, 0.43), vec3(0.78, 0.82, 0.57), patches);
-	float grain = terrain_noise(point / 2.0) - 0.5;
-	soil += vec3(grain * 0.040 * detail);
-
-	float grass_density = terrain_noise(point / 105.0 + vec2(23.0, 71.0));
-	grass_density += 0.19 * terrain_noise(point / 30.0);
-	float grass = smoothstep(0.76, 0.95, grass_density);
-	soil = mix(soil, vec3(0.48, 0.62, 0.36), grass * 0.42);
+float scattered_tuft(vec2 point) {
 	vec2 tuft_cell = floor(point / 5.0);
 	vec2 tuft_point = fract(point / 5.0);
 	float tuft = 1.0 - smoothstep(0.12, 0.30, length((tuft_point - vec2(0.5)) * vec2(1.7, 0.75)));
-	float scattered_tuft = step(0.74, grain_hash(tuft_cell)) * tuft;
-	soil = mix(soil, vec3(0.40, 0.55, 0.31), grass * scattered_tuft * detail * 0.32);
+	return step(0.74, grain_hash(tuft_cell)) * tuft;
+}
+
+vec3 detailed_ground(vec3 base_color) {
+	vec2 point = map_position;
+	float pixel = max(length(dFdx(point)), length(dFdy(point)));
+	float detail = 1.0 - smoothstep(1.0, 2.8, pixel);
+	float grain = 0.0;
+	if (detail > 0.0) {
+		grain = terrain_noise(point / 2.0) - 0.5;
+	}
+
 	if (courtyard) {
 		float lawn = terrain_noise(point / 22.0);
-		COLOR.rgb = mix(vec3(0.32, 0.52, 0.26), vec3(0.50, 0.67, 0.33), lawn);
-		COLOR.rgb += vec3((grain * 0.06 - scattered_tuft * 0.08) * detail);
-	} else if (gravel) {
-		COLOR.rgb *= 1.0 + grain * 0.34 * detail;
+		vec3 lawn_color = mix(vec3(0.35, 0.47, 0.28), vec3(0.49, 0.58, 0.36), lawn);
+		if (detail > 0.0) {
+			lawn_color += vec3((grain * 0.06 - scattered_tuft(point) * 0.08) * detail);
+		}
+		return lawn_color;
+	}
+	if (gravel) {
+		return base_color * (1.0 + grain * 0.34 * detail);
+	}
+
+	float meadow = 0.72 * terrain_noise(point / 210.0) + 0.28 * terrain_noise(point / 54.0);
+	vec3 grass_color = mix(vec3(0.36, 0.46, 0.29), vec3(0.54, 0.61, 0.40), meadow);
+
+	float bare_ground = 0.70 * terrain_noise(point / 82.0 + vec2(23.0, 71.0));
+	bare_ground += 0.30 * terrain_noise(point / 15.0);
+	float earth = smoothstep(0.69, 0.88, bare_ground) * 0.88;
+	vec3 earth_color = mix(vec3(0.51, 0.43, 0.32), vec3(0.61, 0.53, 0.40), meadow);
+
+	if (detail > 0.0) {
+		float tufts = scattered_tuft(point) + 0.55 * scattered_tuft(point * 1.35 + vec2(17.2, 9.6));
+		grass_color += detail * (vec3(grain * 0.048) + tufts * vec3(0.051, 0.062, 0.028));
+		earth_color += vec3(grain * 0.070 * detail);
+	}
+	return mix(grass_color, earth_color, earth);
+}
+
+void fragment() {
+	if (map_overview) {
+		COLOR.rgb = courtyard ? vec3(0.42, 0.52, 0.32) : vec3(0.45, 0.54, 0.35);
 	} else {
-		COLOR.rgb = soil;
+		COLOR.rgb = detailed_ground(COLOR.rgb);
 	}
 }

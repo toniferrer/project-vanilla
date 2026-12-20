@@ -1,12 +1,26 @@
 extends Line2D
 
 const STREET_WIDTH := 24.0
-const STREET_COLOR := Color("#b2ada5")
-const SHOULDER_COLOR := Color("#928c82")
-const SHOULDER_WIDTH := 2.5
+const STREET_COLOR := Color("#a7977b")
 const SPEED_MULTIPLIER := 1.2
+const StreetShader := preload("res://world/transport/pedestrian_street.gdshader")
 
-var _asphalt: Line2D
+var _street_material: ShaderMaterial
+var _overview := false
+
+
+func _ready() -> void:
+	_street_material = ShaderMaterial.new()
+	_street_material.shader = StreetShader
+	material = null if _overview else _street_material
+
+
+func set_overview(value: bool) -> void:
+	if _overview == value:
+		return
+	_overview = value
+	# En la vista cartográfica la calle se dibuja como una línea marrón plana.
+	material = null if value else _street_material
 
 
 func configure(world_points: PackedVector2Array) -> void:
@@ -14,22 +28,12 @@ func configure(world_points: PackedVector2Array) -> void:
 	for point in world_points:
 		local_points.append(to_local(point))
 	points = local_points
-	_style_surface(self, STREET_WIDTH, SHOULDER_COLOR)
-
-	if _asphalt == null:
-		_asphalt = Line2D.new()
-		add_child(_asphalt)
-	_asphalt.points = local_points
-	_style_surface(_asphalt, STREET_WIDTH - 2.0 * SHOULDER_WIDTH, STREET_COLOR)
-
-
-func _style_surface(line: Line2D, surface_width: float, surface_color: Color) -> void:
-	line.width = surface_width
-	line.default_color = surface_color
-	line.joint_mode = Line2D.LINE_JOINT_ROUND
-	line.begin_cap_mode = Line2D.LINE_CAP_ROUND
-	line.end_cap_mode = Line2D.LINE_CAP_ROUND
-	line.antialiased = true
+	width = STREET_WIDTH
+	default_color = STREET_COLOR
+	joint_mode = Line2D.LINE_JOINT_ROUND
+	begin_cap_mode = Line2D.LINE_CAP_ROUND
+	end_cap_mode = Line2D.LINE_CAP_ROUND
+	antialiased = true
 
 
 func segments() -> PackedVector2Array:

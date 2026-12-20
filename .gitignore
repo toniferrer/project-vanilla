@@ -1,3 +1,10 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
+
+# Local Godot data and exports
+/Godot/
+/builds/
+/ProjectVanilla.exe
+/ProjectVanilla.pck
+/Archivo.zip

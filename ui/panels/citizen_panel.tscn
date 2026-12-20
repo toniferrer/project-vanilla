@@ -1,0 +1,77 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/panels/citizen_panel.gd" id="1_panel"]
+[ext_resource type="Texture2D" path="res://ui/panels/building_inspector_icons.svg" id="2_inspector"]
+
+[sub_resource type="AtlasTexture" id="InspectorClose"]
+atlas = ExtResource("2_inspector")
+region = Rect2(144, 0, 24, 24)
+
+[node name="CitizenPanel" type="PanelContainer"]
+visible = false
+mouse_force_pass_scroll_events = false
+script = ExtResource("1_panel")
+
+[node name="Details" type="VBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Header" type="HBoxContainer" parent="Details"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="CitizenName" type="Label" parent="Details/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 22
+autowrap_mode = 3
+
+[node name="CitizenClose" type="Button" parent="Details/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(36, 36)
+layout_mode = 2
+size_flags_vertical = 0
+tooltip_text = "Cerrar"
+mouse_default_cursor_shape = 2
+accessibility_name = "Cerrar detalles del ciudadano"
+theme_type_variation = &"HUDButton"
+icon = SubResource("InspectorClose")
+icon_alignment = 1
+
+[node name="CitizenDetails" type="RichTextLabel" parent="Details"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+
+[node name="Food" type="VBoxContainer" parent="Details"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="Caption" type="HBoxContainer" parent="Details/Food"]
+layout_mode = 2
+
+[node name="FoodLabel" type="Label" parent="Details/Food/Caption"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Alimentación de hoy"
+
+[node name="FoodStatus" type="Label" parent="Details/Food/Caption"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StatLabel"
+
+[node name="FoodMeter" type="ProgressBar" parent="Details/Food"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 8)
+mouse_filter = 2
+theme_type_variation = &"HudWellbeingMeter"
+max_value = 1.0
+step = 1.0
+show_percentage = false
+accessibility_name = "Alimentación de hoy"

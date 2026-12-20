@@ -1,5 +1,7 @@
 extends "res://buildings/building.gd"
 
+signal roof_activity_changed
+
 const JOB_CAPACITY := 6
 const PRODUCTS_PER_SHIFT := 20
 const PRODUCT_PRICE := 60
@@ -26,6 +28,13 @@ func module_job_capacity() -> int:
 
 func employment_service() -> ServiceQueue:
 	return service
+
+
+func _update_occupancy(used: int) -> void:
+	var was_active := group_occupancy() > 0
+	super._update_occupancy(used)
+	if was_active != (used > 0):
+		roof_activity_changed.emit()
 
 
 func complete_shift(wage: int) -> void:
@@ -64,8 +73,8 @@ func absorb_business(other: Node) -> void:
 	other.inventory = 0
 
 
-func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dictionary) -> Dictionary:
-	var state := super.save_state(indices, resident_keys, family_ids)
+func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dictionary, route_ids: Dictionary) -> Dictionary:
+	var state := super.save_state(indices, resident_keys, family_ids, route_ids)
 	if _entrance == self:
 		state["business"] = {"balance": balance, "inventory": inventory, "today": today.duplicate(), "yesterday": yesterday.duplicate()}
 	return state

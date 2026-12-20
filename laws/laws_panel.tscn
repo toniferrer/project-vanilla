@@ -1,64 +1,84 @@
 [gd_scene format=3 uid="uid://cd2e470k1od3b"]
 
-[ext_resource type="Script" uid="uid://y56ejcpm3iaq" path="res://laws/laws_panel.gd" id="1"]
+[ext_resource type="Script" path="res://laws/laws_panel.gd" id="1"]
 
-[node name="LawsPanel" type="PanelContainer" unique_id=1630769320]
+[node name="LawsPanel" type="PanelContainer"]
+script = ExtResource("1")
 visible = false
 mouse_force_pass_scroll_events = false
-script = ExtResource("1")
 
-[node name="Content" type="VBoxContainer" parent="." unique_id=1339488101]
+[node name="Content" type="VBoxContainer" parent="."]
 layout_mode = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 8
 
-[node name="Header" type="HBoxContainer" parent="Content" unique_id=1529896221]
+[node name="Header" type="HBoxContainer" parent="Content"]
 layout_mode = 2
+theme_override_constants/separation = 18
 
-[node name="Title" type="Label" parent="Content/Header" unique_id=1525918586]
-layout_mode = 2
-size_flags_horizontal = 3
-text = "Leyes"
-
-[node name="CloseLaws" type="Button" parent="Content/Header" unique_id=1679564174]
+[node name="Scales" type="TextureRect" parent="Content/Header"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "Cerrar"
+stretch_mode = 5
 
-[node name="LawScroll" type="ScrollContainer" parent="Content" unique_id=1423127890]
+[node name="Title" type="Label" parent="Content/Header"]
+layout_mode = 2
+theme_type_variation = &"CompactPanelTitle"
+text = "Leyes"
+size_flags_horizontal = 3
+
+[node name="PendingCount" type="Label" parent="Content/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 23
+theme_type_variation = &"EconomyImpact"
+visible = false
+
+[node name="CloseLaws" type="Button" parent="Content/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "×"
+tooltip_text = "Cerrar Leyes"
+custom_minimum_size = Vector2(44, 38)
+theme_type_variation = &"CompactPanelClose"
+
+[node name="Warning" type="HBoxContainer" parent="Content"]
+unique_name_in_owner = true
+layout_mode = 2
+visible = false
+theme_override_constants/separation = 12
+
+[node name="Message" type="Label" parent="Content/Warning"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Al cerrar se perderán los cambios pendientes."
+theme_type_variation = &"EconomyImpact"
+size_flags_horizontal = 3
+
+[node name="Continue" type="Button" parent="Content/Warning"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Seguir editando"
+theme_override_font_sizes/font_size = 21
+custom_minimum_size = Vector2(130, 46)
+
+[node name="DiscardAll" type="Button" parent="Content/Warning"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Descartar y cerrar"
+theme_override_font_sizes/font_size = 21
+custom_minimum_size = Vector2(130, 46)
+theme_type_variation = &"DemolishButton"
+
+[node name="LawScroll" type="ScrollContainer" parent="Content"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
 follow_focus = true
 horizontal_scroll_mode = 0
+mouse_force_pass_scroll_events = false
 
-[node name="LawList" type="VBoxContainer" parent="Content/LawScroll" unique_id=82921419]
+[node name="LawList" type="VBoxContainer" parent="Content/LawScroll"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_constants/separation = 5
-
-[node name="RentToggle" type="Button" parent="Content/LawScroll/LawList" unique_id=1713180789]
-unique_name_in_owner = true
-layout_mode = 2
-toggle_mode = true
-text = "▸ Precios del alquiler"
-alignment = 0
-
-[node name="RentLaws" type="VBoxContainer" parent="Content/LawScroll/LawList" unique_id=1730770751]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-theme_override_constants/separation = 5
-
-[node name="WorkToggle" type="Button" parent="Content/LawScroll/LawList" unique_id=1349565668]
-unique_name_in_owner = true
-layout_mode = 2
-toggle_mode = true
-text = "▸ Trabajo"
-alignment = 0
-
-[node name="WorkLaws" type="VBoxContainer" parent="Content/LawScroll/LawList" unique_id=185556752]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-theme_override_constants/separation = 5
+theme_override_constants/separation = 6

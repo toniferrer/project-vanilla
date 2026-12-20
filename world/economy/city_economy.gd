@@ -35,6 +35,8 @@ var annual_gdp := 0.0
 var rent_income_today := 0
 var ticket_income_today := 0
 var rent_income_yesterday := 0
+var law_balance_today := {}
+var law_balance_yesterday := {}
 var transport_balance_yesterday := 0
 var average_wealth := 0.0:
 	set(value):
@@ -63,11 +65,32 @@ func indexed_price(base_price: int) -> int:
 	return maxi(1, roundi(base_price * price_index)) if base_price > 0 else 0
 
 
+func food_import_duty(indexed_import_price: int) -> int:
+	return _law_share(CityLaws.FOOD_IMPORT_DUTY, indexed_import_price)
+
+
+func wage_tax(gross_wage: int) -> int:
+	return _law_share(CityLaws.WAGE_TAX, gross_wage)
+
+
+func food_subsidy_per_unit(indexed_food_price: int) -> int:
+	return _law_share(CityLaws.FOOD_SUBSIDY, indexed_food_price)
+
+
+func _law_share(id: String, amount: int) -> int:
+	var rate: Variant = _laws.active_value(id)
+	return 0 if rate == null else roundi(amount * (float(rate) / 100.0))
+
+
 func _update_gdp() -> void:
 	var total := 0.0
 	for output in gdp_history:
 		total += output
 	annual_gdp = total * DAYS_PER_YEAR / gdp_history.size() if not gdp_history.is_empty() else 0.0
+
+
+func annual_gdp_per_capita() -> float:
+	return annual_gdp / _population if _population > 0 else NAN
 
 
 func forecast_inflation(additional_issue := 0) -> float:
@@ -182,6 +205,8 @@ func collect_ticket(amount: int) -> void:
 
 func close_day(tram_maintenance: int) -> void:
 	rent_income_yesterday = rent_income_today
+	law_balance_yesterday = law_balance_today
+	law_balance_today = {}
 	transport_balance_yesterday = ticket_income_today - tram_maintenance
 	if tram_maintenance > 0:
 		change_money(-tram_maintenance)
@@ -222,16 +247,43 @@ func remove_resident(resident: Building.Inhabitant) -> void:
 
 
 func _collect_rent(resident: Building.Inhabitant) -> void:
-	var rent := housing_rent()
+	var rent := housing_rent_for(resident)
+	var exempt := housing_rent() - rent
+	if exempt > 0:
+		_record_law_balance(CityLaws.MINOR_RENT_EXEMPTION, -exempt)
 	resident.record_rent_payment(resident.money >= rent or rent == 0)
 	resident.money -= rent
-	collect_rent(rent)
+	collect_rent(rent, CityLaws.HOUSING_RENT)
 
 
-func collect_rent(amount: int) -> void:
+func collect_rent(amount: int, law_id := "") -> void:
 	rent_income_today += amount
+	if not law_id.is_empty() and amount != 0:
+		_record_law_balance(law_id, amount)
 	change_money(amount)
 	daily_income_changed.emit()
+
+
+func apply_law_balance(id: String, amount: int) -> void:
+	_record_law_balance(id, amount)
+	change_money(amount)
+	daily_income_changed.emit()
+
+
+func _record_law_balance(id: String, amount: int) -> void:
+	law_balance_today[id] = int(law_balance_today.get(id, 0)) + amount
+
+
+func restore_law_balances(today: Dictionary, yesterday: Dictionary) -> void:
+	law_balance_today = _read_law_balances(today)
+	law_balance_yesterday = _read_law_balances(yesterday)
+
+
+func _read_law_balances(saved: Dictionary) -> Dictionary:
+	var balances := {}
+	for id in saved:
+		balances[id] = int(saved[id])
+	return balances
 
 
 func sample_average_wealth(resident_wealth: int) -> void:
@@ -241,3 +293,9 @@ func sample_average_wealth(resident_wealth: int) -> void:
 func housing_rent() -> int:
 	var amount: Variant = _laws.active_value(CityLaws.HOUSING_RENT)
 	return 0 if amount == null else int(amount)
+
+
+func housing_rent_for(resident: Building.Inhabitant) -> int:
+	if resident.age < Building.Inhabitant.ADULT_AGE and _laws.active_value(CityLaws.MINOR_RENT_EXEMPTION) != null:
+		return 0
+	return housing_rent()

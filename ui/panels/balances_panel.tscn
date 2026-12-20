@@ -1,0 +1,121 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/panels/balances_panel.gd" id="1_panel"]
+[ext_resource type="Theme" uid="uid://bclxm4b5hufbs" path="res://ui/glass_theme.tres" id="2_theme"]
+
+[node name="BalancesPanel" type="PanelContainer" unique_id=640879143]
+visible = false
+offset_left = 16.0
+offset_top = 120.0
+mouse_force_pass_scroll_events = false
+theme = ExtResource("2_theme")
+script = ExtResource("1_panel")
+
+[node name="Details" type="VBoxContainer" parent="." unique_id=967024199]
+custom_minimum_size = Vector2(376, 0)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 9
+
+[node name="Title" type="Label" parent="Details" unique_id=1701246468]
+layout_mode = 2
+theme_override_font_sizes/font_size = 25
+text = "Balances"
+
+[node name="DailyBalances" type="PanelContainer" parent="Details" unique_id=33403560]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"EconomyInset"
+
+[node name="Table" type="GridContainer" parent="Details/DailyBalances" unique_id=442965829]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/h_separation = 16
+theme_override_constants/v_separation = 10
+columns = 3
+
+[node name="Blank" type="Label" parent="Details/DailyBalances/Table" unique_id=8396584]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 16
+
+[node name="Hoy" type="Label" parent="Details/DailyBalances/Table" unique_id=1349520414]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"StatLabel"
+theme_override_font_sizes/font_size = 16
+text = "Hoy"
+horizontal_alignment = 2
+
+[node name="Ayer" type="Label" parent="Details/DailyBalances/Table" unique_id=1379423843]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"StatLabel"
+theme_override_font_sizes/font_size = 16
+text = "Ayer"
+horizontal_alignment = 2
+
+[node name="Transport" type="Label" parent="Details/DailyBalances/Table" unique_id=1797077631]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 17
+text = "Transporte"
+
+[node name="TransportToday" type="RichTextLabel" parent="Details/DailyBalances/Table" unique_id=1169608466]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(96, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 17
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+horizontal_alignment = 2
+
+[node name="TransportYesterday" type="RichTextLabel" parent="Details/DailyBalances/Table" unique_id=1582090629]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(96, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 17
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+horizontal_alignment = 2
+
+[node name="RentLabel" type="Label" parent="Details/DailyBalances/Table" unique_id=1663735381]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 17
+text = "Otros alquileres"
+
+[node name="RentToday" type="RichTextLabel" parent="Details/DailyBalances/Table" unique_id=1610368698]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(96, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 17
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+horizontal_alignment = 2
+
+[node name="RentYesterday" type="RichTextLabel" parent="Details/DailyBalances/Table" unique_id=1795953975]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(96, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 17
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+horizontal_alignment = 2

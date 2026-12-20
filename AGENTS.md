@@ -1,17 +1,21 @@
 # Instrucciones para ProjectVanilla
 
-##Importante antes de modificar nada
+- Consulta [AGENTS.md](AGENTS.md) al inicio de cada petición, aunque no se solicite ningún cambio.
+
+## Importante antes de modificar nada
+
+- Antes de hacer cualquier cambio en el proyecto, lee [README.md](README.md) para tener en cuenta todos los sistemas del juego.
 - Todas las cosas que no tengas claras como tienen que ser o que hace preguntame, nunca des por supuesto algo.
 
 ## Estructura del proyecto
 
-- Consulta [README.md](README.md) antes de crear o mover archivos. Actualiza su inventario en el mismo cambio si creas, mueves, renombras o eliminas un archivo, o si cambia su responsabilidad principal.
+- Actualiza el inventario de [README.md](README.md) en el mismo cambio si creas, mueves, renombras o eliminas un archivo, o si cambia su responsabilidad principal.
 
 ## Interfaz del juego
 
 - Mantén el estilo Liquid Glass en los cambios de interfaz. Usa paneles translúcidos de tono azul pizarra, bordes redondeados, reflejos suaves y texto claro que pueda leerse sobre el mapa y la cuadrícula.
 - Usa `ui/glass_theme.tres` como tema compartido para paneles, botones, pestañas, deslizadores y ayudas emergentes. Reutiliza los estilos y las variantes existentes. Si un nuevo estilo es reutilizable, defínelo en ese tema.
-- En `ui/game_ui.tscn`, reutiliza `GlassMaterial` para los paneles con efecto de cristal. El shader `ui/glass_surface.gdshader` aplica desenfoque y refracción al mapa. Conserva el nodo `Backdrop` antes de los paneles en el orden de dibujo para que compartan la captura del mapa.
+- Reutiliza `GlassMaterial` para los paneles con efecto de cristal. El shader `ui/glass_surface.gdshader` dibuja el fondo translúcido y los reflejos fijos sin capturar, desenfocar ni refractar el mapa.
 - Mantén visibles los estados de los controles, incluidos la selección, el foco de teclado y los botones deshabilitados. Conserva el tono rojizo de **Demoler** y los colores que identifican cada tipo de edificio.
 - Mantén los textos de interfaz en español. Al añadir o mover un panel interactivo, revisa `covers_pointer()` en `ui/game_ui.gd` y comprueba que los clics sobre el panel no activen herramientas en el mapa.
 - Verifica los cambios visuales en Godot con el mapa y la cuadrícula de construcción de fondo. Revisa la legibilidad, los desplegables abiertos y los controles tanto en una ventana amplia como en una más pequeña.

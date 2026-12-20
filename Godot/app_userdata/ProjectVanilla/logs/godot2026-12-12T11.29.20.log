@@ -1,8 +1,0 @@
-Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
-
-ERROR: Couldn't open directory at path "user://saves".
-   at: get_files_at (core/io/dir_access.cpp:578)
-   GDScript backtrace (most recent call first):
-       [0] list_slots (res://saves/save_games.gd:66)
-       [1] _show_view (res://ui/main_menu.gd:31)
-       [2] _ready (res://ui/main_menu.gd:17)

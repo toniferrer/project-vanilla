@@ -1,0 +1,179 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/panels/building_panel.gd" id="1_panel"]
+[ext_resource type="Theme" uid="uid://bclxm4b5hufbs" path="res://ui/glass_theme.tres" id="2_theme"]
+[ext_resource type="Texture2D" uid="uid://c4j58qsjx0yc3" path="res://ui/panels/building_inspector_icons.svg" id="4_inspector"]
+
+[sub_resource type="AtlasTexture" id="InspectorPeople"]
+atlas = ExtResource("4_inspector")
+region = Rect2(72, 0, 24, 24)
+
+[sub_resource type="AtlasTexture" id="InspectorHome"]
+atlas = ExtResource("4_inspector")
+region = Rect2(0, 0, 24, 24)
+
+[sub_resource type="AtlasTexture" id="InspectorClose"]
+atlas = ExtResource("4_inspector")
+region = Rect2(144, 0, 24, 24)
+
+[sub_resource type="AtlasTexture" id="InspectorJobs"]
+atlas = ExtResource("4_inspector")
+region = Rect2(96, 0, 24, 24)
+
+[node name="BuildingPanel" type="PanelContainer" unique_id=417072185]
+visible = false
+custom_minimum_size = Vector2(344, 0)
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -360.0
+offset_top = 78.0
+offset_right = -16.0
+grow_horizontal = 0
+mouse_force_pass_scroll_events = false
+theme = ExtResource("2_theme")
+script = ExtResource("1_panel")
+
+[node name="Details" type="VBoxContainer" parent="." unique_id=1645034886]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Header" type="HBoxContainer" parent="Details" unique_id=1714436062]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="BuildingIcon" type="TextureRect" parent="Details/Header" unique_id=1304210916]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+texture = SubResource("InspectorHome")
+stretch_mode = 5
+
+[node name="BuildingTitle" type="Label" parent="Details/Header" unique_id=1580187482]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 22
+text = "Vivienda"
+
+[node name="Close" type="Button" parent="Details/Header" unique_id=695658265]
+custom_minimum_size = Vector2(36, 36)
+layout_mode = 2
+tooltip_text = "Cerrar"
+mouse_default_cursor_shape = 2
+accessibility_name = "Cerrar detalles del edificio"
+theme_type_variation = &"HUDButton"
+icon = SubResource("InspectorClose")
+icon_alignment = 1
+
+[node name="Scroll" type="ScrollContainer" parent="Details" unique_id=256568175]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_force_pass_scroll_events = false
+horizontal_scroll_mode = 0
+
+[node name="Body" type="VBoxContainer" parent="Details/Scroll" unique_id=1057839174]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 12
+
+[node name="Metrics" type="HBoxContainer" parent="Details/Scroll/Body" unique_id=1203420517]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="BuildingCapacityCard" type="PanelContainer" parent="Details/Scroll/Body/Metrics" unique_id=1109756687]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"InspectorCard"
+
+[node name="Values" type="VBoxContainer" parent="Details/Scroll/Body/Metrics/BuildingCapacityCard" unique_id=1469066960]
+layout_mode = 2
+
+[node name="Icon" type="TextureRect" parent="Details/Scroll/Body/Metrics/BuildingCapacityCard/Values" unique_id=857233973]
+layout_mode = 2
+size_flags_horizontal = 0
+mouse_filter = 2
+texture = SubResource("InspectorPeople")
+
+[node name="BuildingCapacity" type="Label" parent="Details/Scroll/Body/Metrics/BuildingCapacityCard/Values" unique_id=839403854]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+
+[node name="BuildingCapacityCaption" type="Label" parent="Details/Scroll/Body/Metrics/BuildingCapacityCard/Values" unique_id=143852758]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StatLabel"
+text = "Capacidad"
+
+[node name="BuildingJobsCard" type="PanelContainer" parent="Details/Scroll/Body/Metrics" unique_id=228151649]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"InspectorCard"
+
+[node name="Values" type="VBoxContainer" parent="Details/Scroll/Body/Metrics/BuildingJobsCard" unique_id=1413165247]
+layout_mode = 2
+
+[node name="Icon" type="TextureRect" parent="Details/Scroll/Body/Metrics/BuildingJobsCard/Values" unique_id=848695626]
+layout_mode = 2
+size_flags_horizontal = 0
+mouse_filter = 2
+texture = SubResource("InspectorJobs")
+
+[node name="BuildingJobs" type="Label" parent="Details/Scroll/Body/Metrics/BuildingJobsCard/Values" unique_id=404649287]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+
+[node name="Caption" type="Label" parent="Details/Scroll/Body/Metrics/BuildingJobsCard/Values" unique_id=380750921]
+layout_mode = 2
+theme_type_variation = &"StatLabel"
+text = "Empleos"
+
+[node name="ResidentsToggle" type="Button" parent="Details/Scroll/Body" unique_id=1313524691]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+toggle_mode = true
+text = "▸ Habitantes"
+
+[node name="ResidentList" type="RichTextLabel" parent="Details/Scroll/Body" unique_id=1809927670]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_filter = 1
+theme_type_variation = &"BalanceText"
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+
+[node name="BusinessToday" type="RichTextLabel" parent="Details/Scroll/Body" unique_id=1809794852]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+
+[node name="BusinessYesterday" type="RichTextLabel" parent="Details/Scroll/Body" unique_id=443307819]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+
+[node name="BusinessOpening" type="Label" parent="Details/Scroll/Body" unique_id=2113872529]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[connection signal="pressed" from="Details/Header/Close" to="." method="close"]

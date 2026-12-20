@@ -1,0 +1,118 @@
+[gd_scene format=3]
+
+[ext_resource type="Theme" path="res://ui/glass_theme.tres" id="1_theme"]
+
+[node name="DevelopmentMode" type="PanelContainer"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -180.0
+offset_top = -105.0
+offset_right = 180.0
+offset_bottom = 105.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("1_theme")
+
+[node name="Content" type="VBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Modo desarrollo"
+horizontal_alignment = 1
+
+[node name="RoutesTitle" type="Label" parent="Content"]
+layout_mode = 2
+theme_type_variation = &"StatLabel"
+text = "Rutas de habitantes"
+
+[node name="RouteStates" type="VBoxContainer" parent="Content"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="Calculating" type="HBoxContainer" parent="Content/RouteStates"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Caption" type="Label" parent="Content/RouteStates/Calculating"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Calculando ruta"
+
+[node name="Meter" type="ProgressBar" parent="Content/RouteStates/Calculating"]
+custom_minimum_size = Vector2(100, 8)
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"HudWellbeingMeter"
+mouse_filter = 2
+show_percentage = false
+
+[node name="Count" type="Label" parent="Content/RouteStates/Calculating"]
+custom_minimum_size = Vector2(48, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.53, 0.83, 0.74, 1)
+theme_override_font_sizes/font_size = 22
+text = "0"
+horizontal_alignment = 2
+
+[node name="Planning" type="HBoxContainer" parent="Content/RouteStates"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Caption" type="Label" parent="Content/RouteStates/Planning"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Planificando ruta"
+
+[node name="Meter" type="ProgressBar" parent="Content/RouteStates/Planning"]
+custom_minimum_size = Vector2(100, 8)
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"HudWellbeingMeter"
+mouse_filter = 2
+show_percentage = false
+
+[node name="Count" type="Label" parent="Content/RouteStates/Planning"]
+custom_minimum_size = Vector2(48, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.65, 0.81, 1, 1)
+theme_override_font_sizes/font_size = 22
+text = "0"
+horizontal_alignment = 2
+
+[node name="Queued" type="HBoxContainer" parent="Content/RouteStates"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Caption" type="Label" parent="Content/RouteStates/Queued"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "En cola"
+
+[node name="Meter" type="ProgressBar" parent="Content/RouteStates/Queued"]
+custom_minimum_size = Vector2(100, 8)
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"HudWellbeingMeter"
+mouse_filter = 2
+show_percentage = false
+
+[node name="Count" type="Label" parent="Content/RouteStates/Queued"]
+custom_minimum_size = Vector2(48, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.82, 0.57, 1)
+theme_override_font_sizes/font_size = 22
+text = "0"
+horizontal_alignment = 2
+
+[node name="Close" type="Button" parent="Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Cerrar"
+
+[connection signal="pressed" from="Content/Close" to="." method="hide"]

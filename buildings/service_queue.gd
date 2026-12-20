@@ -1,6 +1,7 @@
 extends RefCounted
 
 signal occupancy_changed(used: int)
+signal job_opening_changed
 
 var _capacity: int
 var _reserved: Dictionary[int, bool] = {}
@@ -13,7 +14,10 @@ func _init(capacity: int) -> void:
 
 
 func set_capacity(capacity: int) -> void:
+	var had_opening := has_job_opening()
 	_capacity = capacity
+	if had_opening != has_job_opening():
+		job_opening_changed.emit()
 	occupancy_changed.emit(_serving.size())
 
 
@@ -30,11 +34,17 @@ func assigned_jobs() -> int:
 
 
 func assign_job(resident_id: int) -> void:
+	var had_opening := has_job_opening()
 	_employees[resident_id] = true
+	if had_opening != has_job_opening():
+		job_opening_changed.emit()
 
 
 func release_job(resident_id: int) -> void:
+	var had_opening := has_job_opening()
 	_employees.erase(resident_id)
+	if had_opening != has_job_opening():
+		job_opening_changed.emit()
 
 
 func try_reserve(resident_id: int) -> bool:
@@ -50,6 +60,15 @@ func admit(resident_id: int) -> void:
 	if _reserved.erase(resident_id):
 		_serving[resident_id] = true
 		occupancy_changed.emit(_serving.size())
+
+
+func admit_employee(resident_id: int) -> bool:
+	if not _employees.has(resident_id):
+		return false
+	_reserved.erase(resident_id)
+	_serving[resident_id] = true
+	occupancy_changed.emit(_serving.size())
+	return true
 
 
 func restore_place(id: int, admitted: bool) -> void:
