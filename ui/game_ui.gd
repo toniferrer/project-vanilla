@@ -34,10 +34,21 @@ const Industry := preload("res://buildings/industrial.gd")
 const Commerce := preload("res://buildings/commercial.gd")
 const Residential := preload("res://buildings/residential.gd")
 const PedestrianStreet := preload("res://world/transport/pedestrian_street.gd")
+const SecurityPanel := preload("res://ui/panels/security_panel.tscn")
+const CrimeSystem := preload("res://crime/crime_system.gd")
+const SecurityOverlay := preload("res://ui/security_overlay.gd")
 var _build_button_titles: Array[String] = []
 var _economy: CityEconomy
 var _displayed_minute := -1
 var _has_central_bank := false
+var _security_build_buttons: Dictionary[Building.Kind, Button] = {}
+var _security_build_titles: Dictionary[Building.Kind, String] = {}
+var _security_panel: PanelContainer
+var _security_legend: PanelContainer
+var _security_button: Button
+var _overlay_button: Button
+var _overlay_status: Label
+var _security_city: Node2D
 
 @onready var _hud: HBoxContainer = $HUD
 @onready var _wealth_stat: RichTextLabel = %WealthStat
@@ -76,6 +87,12 @@ func _ready() -> void:
 	%StreetTool.icon = _make_swatch(PedestrianStreet.STREET_COLOR)
 	%ParkTool.icon = _make_swatch(Park.COLOR)
 	%CentralBankTool.icon = _make_swatch(Building.COLORS[Building.Kind.CENTRAL_BANK])
+	var build_tabs := $BuildControls/Content/Tools/BuildTabs
+	_add_security_build_button(build_tabs.get_node("Servicios"), Building.Kind.SECURITY_CAMERA, "Cámara de vigilancia")
+	_add_security_build_button(build_tabs.get_node("Servicios"), Building.Kind.SECURITY_FENCE, "Valla de seguridad")
+	_add_security_build_button(build_tabs.get_node("Servicios"), Building.Kind.SECURITY_LIGHT, "Foco de seguridad")
+	_add_security_build_button(build_tabs.get_node("Gobierno"), Building.Kind.POLICE_STATION, "Comisaría")
+	_add_security_build_button(build_tabs.get_node("Gobierno"), Building.Kind.PRISON, "Cárcel")
 	%LawsButton.pressed.connect(_toggle_laws)
 	%WikiButton.pressed.connect(_toggle_wiki)
 	_wiki_panel.close_requested.connect(_close_wiki)
@@ -119,6 +136,124 @@ func _make_swatch(color: Color) -> ImageTexture:
 
 func update_city_notifications(housing_shortage: bool, stock_warnings: PackedStringArray) -> void:
 	$Notifications.update_city_warnings(housing_shortage, stock_warnings)
+
+
+func show_crime_alert(entry: Dictionary) -> void:
+	var title: String = CrimeSystem.CRIME_NAMES[int(entry.type)]
+	if not entry.success:
+		title = "Intento frustrado · %s" % title
+	var point := SaveGames.read_vector(entry.location)
+	$Notifications.show_crime_alert(title, "%02d:%02d · Casilla %d, %d" % [
+		int(entry.minute) / 60, int(entry.minute) % 60, floori(point.x / 48.0), floori(point.y / 48.0)])
+	if pauses_on_crime_alert():
+		%PauseSimulation.button_pressed = true
+
+
+func bind_security(city: Node2D, overlay: SecurityOverlay) -> void:
+	_security_city = city
+	_building_panel.bind_security(city)
+	var glass: Material = $PolicyButtons/LawsButtonPanel.material
+	_security_panel = SecurityPanel.instantiate()
+	_security_panel.material = glass
+	add_child(_security_panel)
+	_security_button = _make_security_hud_button("Seguridad", "Abrir estadísticas de seguridad", glass)
+	_security_panel.close_requested.connect(func() -> void: _security_button.button_pressed = false)
+	_security_button.toggled.connect(func(enabled: bool) -> void:
+		_security_panel.visible = enabled
+		refresh_security())
+	_overlay_button = _make_security_hud_button("⛨", "Mostrar vista de seguridad", glass)
+	_security_legend = PanelContainer.new()
+	_security_legend.theme = $PolicyButtons.theme
+	_security_legend.material = glass
+	add_child(_security_legend)
+	var content := VBoxContainer.new()
+	_security_legend.add_child(content)
+	var header := HBoxContainer.new()
+	content.add_child(header)
+	var title := Label.new()
+	title.text = "Vista de seguridad"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	var close := Button.new()
+	close.text = "Cerrar"
+	close.pressed.connect(func() -> void: _overlay_button.button_pressed = false)
+	header.add_child(close)
+	var legend := RichTextLabel.new()
+	legend.bbcode_enabled = true
+	legend.fit_content = true
+	legend.scroll_active = false
+	legend.custom_minimum_size.x = 275.0
+	legend.text = "[color=#65dc77]● Seguro[/color]   [color=#e9df64]● Medio[/color]\n" \
+		+ "[color=#ffa450]● Vulnerable[/color]   [color=#ff6868]● En riesgo[/color]\n[color=#81a9ff]● Cobertura policial[/color]"
+	content.add_child(legend)
+	for item in [["Radios de cámaras y focos", "show_modules"], ["Cobertura de comisarías", "show_police"],
+			["Delincuentes activos", "show_criminals"]]:
+		var check := CheckBox.new()
+		check.text = item[0]
+		check.button_pressed = true
+		var property: String = item[1]
+		check.toggled.connect(func(enabled: bool) -> void:
+			overlay.set(property, enabled)
+			overlay.queue_redraw())
+		content.add_child(check)
+	_overlay_status = Label.new()
+	content.add_child(_overlay_status)
+	_security_legend.hide()
+	_overlay_button.toggled.connect(func(enabled: bool) -> void:
+		if enabled:
+			city.prepare_security_overlay()
+		overlay.set_active(enabled)
+		_security_legend.visible = enabled
+		refresh_security()
+		_fit_security_panels.call_deferred())
+	get_viewport().size_changed.connect(_fit_security_panels)
+	_fit_security_panels()
+
+
+func _make_security_hud_button(title: String, hint: String, glass: Material) -> Button:
+	var surface := PanelContainer.new()
+	surface.material = glass
+	$PolicyButtons.add_child(surface)
+	var button := Button.new()
+	button.text = title
+	button.tooltip_text = hint
+	button.theme_type_variation = &"HUDButton"
+	button.toggle_mode = true
+	button.custom_minimum_size = Vector2(32.0, 31.0)
+	surface.add_child(button)
+	return button
+
+
+func _fit_security_panels() -> void:
+	if not is_inside_tree():
+		return
+	var screen := get_viewport().get_visible_rect().size
+	_security_panel.get_node("Content/Scroll").custom_minimum_size.y = clampf(screen.y - 235.0, 120.0, 420.0)
+	_security_panel.reset_size()
+	_security_legend.reset_size()
+	_security_legend.position = Vector2(maxf(16.0, screen.x - _security_legend.size.x - 16.0),
+		maxf(110.0, screen.y - _security_legend.size.y - 75.0))
+
+
+func refresh_security() -> void:
+	if _security_panel.visible:
+		_security_panel.refresh(_security_city)
+	if _security_legend.visible:
+		var active: Dictionary = _security_city._crime.active
+		var fleeing := 0
+		for citizen: Building.Inhabitant in active:
+			if is_instance_valid(citizen) and citizen.criminal_profile.state == CriminalProfile.State.FLEEING:
+				fleeing += 1
+		_overlay_status.text = "Delincuentes activos · %d\n%d hacia el objetivo · %d en fuga" % [
+			active.size(), active.size() - fleeing, fleeing]
+
+
+func pauses_on_crime_alert() -> bool:
+	return _security_panel != null and _security_panel.get_node("%PauseAlerts").button_pressed
+
+
+func restore_crime_alert_setting(enabled: bool) -> void:
+	_security_panel.get_node("%PauseAlerts").set_pressed_no_signal(enabled)
 
 
 func update_population(total: int) -> void:
@@ -165,6 +300,13 @@ func update_money(amount: int) -> void:
 	for button in _build_buttons:
 		button.disabled = amount < _economy.indexed_price(Building.CONSTRUCTION_COST)
 	%ParkTool.disabled = amount < _economy.indexed_price(Park.CONSTRUCTION_COST)
+	for kind in _security_build_buttons:
+		var button := _security_build_buttons[kind]
+		var cost := _economy.indexed_price(Building.construction_cost(kind))
+		var title := _security_build_titles[kind]
+		button.disabled = amount < cost
+		button.text = "%s  %s" % [title, Currency.format_amount(cost)]
+		button.tooltip_text = "Saldo insuficiente para construir." if button.disabled else "Pulsa R para girar el módulo."
 	%CentralBankTool.disabled = _has_central_bank or amount < _central_bank_cost()
 	if _has_central_bank:
 		%CentralBankTool.tooltip_text = "Ya hay un Banco Central en la ciudad."
@@ -176,6 +318,17 @@ func update_money(amount: int) -> void:
 
 func _central_bank_cost() -> int:
 	return _economy.indexed_price(Building.construction_cost(Building.Kind.CENTRAL_BANK))
+
+
+func _add_security_build_button(tab: Control, kind: Building.Kind, title: String) -> void:
+	var button := Button.new()
+	button.text = title
+	button.custom_minimum_size.y = 44
+	button.icon = _make_swatch(Building.COLORS[kind])
+	button.pressed.connect(build_requested.emit.bind(kind))
+	tab.add_child(button)
+	_security_build_buttons[kind] = button
+	_security_build_titles[kind] = title
 
 
 func update_day(day: int, month: int, year: int) -> void:
@@ -411,6 +564,7 @@ func covers_pointer(viewport_position: Vector2) -> bool:
 		or development_panel_covers_pointer(viewport_position)
 		or $Notifications.covers_pointer(viewport_position)
 		or _game_speed.get_popup().visible
+		or $RightHUD/WikiButtonPanel.get_global_rect().has_point(viewport_position)
 		or $RightHUD/SessionPanel.get_global_rect().has_point(viewport_position)
 		or $PolicyButtons.get_global_rect().has_point(viewport_position)
 		or (_economy_panel.visible and _economy_panel.get_global_rect().has_point(viewport_position))
@@ -419,6 +573,8 @@ func covers_pointer(viewport_position: Vector2) -> bool:
 		or (_tram_panel.visible and _tram_panel.get_global_rect().has_point(viewport_position))
 		or (_building_panel.visible and _building_panel.get_global_rect().has_point(viewport_position))
 		or (_citizen_panel.visible and _citizen_panel.get_global_rect().has_point(viewport_position))
+		or (_security_panel != null and _security_panel.visible and _security_panel.get_global_rect().has_point(viewport_position))
+		or (_security_legend != null and _security_legend.visible and _security_legend.get_global_rect().has_point(viewport_position))
 		or $RightHUD/DayPanel.get_global_rect().has_point(viewport_position)
 		or $BuildControls.get_global_rect().has_point(viewport_position)
 	)
@@ -570,6 +726,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _close_wiki():
 			get_viewport().set_input_as_handled()
 			return
+		for button in [_security_button, _overlay_button]:
+			if button != null and button.button_pressed:
+				button.button_pressed = false
+				button.grab_focus()
+				get_viewport().set_input_as_handled()
+				return
 		for index in _hud_popovers.size():
 			if _hud_popovers[index].visible:
 				_set_hud_popover(index, false)

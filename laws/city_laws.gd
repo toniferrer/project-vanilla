@@ -16,6 +16,11 @@ const MINOR_RENT_EXEMPTION := "minor_rent_exemption"
 const FOOD_IMPORT_DUTY := "food_import_duty"
 const WAGE_TAX := "wage_tax"
 const FOOD_SUBSIDY := "food_subsidy"
+const THEFT_PENALTY := "theft_penalty"
+const ASSAULT_PENALTY := "assault_penalty"
+const DEATH_PENALTY := "death_penalty"
+const POLICE_FUNDING := "police_funding"
+const DEFAULT_POLICE_FUNDING := 50
 const DICTATORSHIP := 1
 const DEFAULT_WORKING_AGE := 6
 const NO_RETIREMENT_AGE := -1
@@ -35,6 +40,26 @@ const BALANCE_LABELS := {
 	PUBLIC_PENSION: "Pensiones públicas",
 }
 const CATALOG := {
+	THEFT_PENALTY: {
+		"scope": "security",
+		"title": "Pena por robo", "description": "Días de cárcel por robo o atraco. Si se deroga, se cierra el incidente sin sanción.",
+		"min": 0, "max": 30, "step": 1, "format": "%d días", "initial": null,
+	},
+	ASSAULT_PENALTY: {
+		"scope": "security",
+		"title": "Pena por agresión", "description": "Días de cárcel por agresión o asesinato.",
+		"min": 0, "max": 100, "step": 1, "format": "%d días", "initial": null,
+	},
+	DEATH_PENALTY: {
+		"scope": "security",
+		"title": "Pena de muerte", "description": "Se aplica al autor detenido por un asesinato consumado.",
+		"min": 1, "max": 1, "step": 1, "format": "Pena de muerte activa", "initial": null,
+	},
+	POLICE_FUNDING: {
+		"scope": "security",
+		"title": "Financiación policial", "description": "Porcentaje que determina el cupo de patrullas simultáneas de cada comisaría.",
+		"min": 0, "max": 100, "step": 5, "format": "%d %%", "initial": DEFAULT_POLICE_FUNDING,
+	},
 	MINOR_RENT_EXEMPTION: {
 		"scope": "rent",
 		"title": "Exención de alquiler para menores", "description": "Los menores de 18 años quedan exentos del alquiler de vivienda.",
@@ -116,6 +141,10 @@ func active_value(id: String) -> Variant:
 	return _active.get(id)
 
 
+func police_funding() -> int:
+	return int(_active.get(POLICE_FUNDING, 0))
+
+
 func apply(id: String, value: int) -> void:
 	if _valid_value(id, value) and _active.get(id) != value:
 		_active[id] = value
@@ -147,8 +176,9 @@ static func saved_working_age(state: Dictionary) -> int:
 func save_state() -> Dictionary:
 	var state := _active.duplicate()
 	# El valor nulo distingue una derogación de una partida anterior a la ley.
-	if not state.has(WORKING_AGE):
-		state[WORKING_AGE] = null
+	for id in [WORKING_AGE, POLICE_FUNDING]:
+		if not state.has(id):
+			state[id] = null
 	return state
 
 
@@ -156,9 +186,10 @@ func restore_city(city: Dictionary) -> void:
 	_active.clear()
 	_active[WORKING_AGE] = DEFAULT_WORKING_AGE
 	_active[GOVERNMENT_TYPE] = DICTATORSHIP
+	_active[POLICE_FUNDING] = DEFAULT_POLICE_FUNDING
 	if city.has("laws"):
 		for id in city.laws:
-			if id == WORKING_AGE and city.laws[id] == null:
+			if id in [WORKING_AGE, POLICE_FUNDING] and city.laws[id] == null:
 				_active.erase(id)
 			else:
 				_active[id] = int(city.laws[id])
@@ -171,7 +202,7 @@ static func valid_state(state: Variant) -> bool:
 	if not state is Dictionary:
 		return false
 	for id in state:
-		if id == WORKING_AGE and state[id] == null:
+		if id in [WORKING_AGE, POLICE_FUNDING] and state[id] == null:
 			continue
 		if not id is String or not _valid_value(id, state[id]):
 			return false

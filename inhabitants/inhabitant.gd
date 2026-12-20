@@ -11,6 +11,7 @@ signal departed
 const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const Currency := preload("res://world/economy/currency.gd")
 const ServiceQueue := preload("res://buildings/service_queue.gd")
+const CriminalProfile := preload("res://crime/criminal_profile.gd")
 const MAP_GROUP := &"map_inhabitants"
 const MAX_INITIAL_AGE := 67
 const GIVEN_NAMES := [
@@ -64,6 +65,15 @@ enum NeighborVisitDecision { PENDING, SKIP, VISIT }
 static var _identity_rng := RandomNumberGenerator.new()
 
 var age := _identity_rng.randi_range(0, MAX_INITIAL_AGE)
+var criminal_profile: CriminalProfile
+var crime_wellbeing_loss := 0.0
+var last_crime_impact_day := 0
+var _security_destination := Vector2.INF
+var _security_path := PackedVector2Array()
+var _security_waypoint := 0
+var _security_revision := -1
+var _security_routes: Routes
+var _prison_confined := false
 var full_name := "%s %s" % [
 	GIVEN_NAMES[_identity_rng.randi_range(0, GIVEN_NAMES.size() - 1)],
 	SURNAMES[_identity_rng.randi_range(0, SURNAMES.size() - 1)],
@@ -344,6 +354,107 @@ func has_eaten_today() -> bool:
 	return _ate_today
 
 
+func duty_workplace() -> Polygon2D:
+	if _arrival_activity == Activity.WORK and _service != null and _saved_wait_remaining(_wait_remaining) > 0.0:
+		return _workplace
+	return null
+
+
+func is_inside_building(building: Polygon2D) -> bool:
+	return not _prison_confined and _door_building == building and not visible and _movement != Movement.RIDING_TRAM
+
+
+func is_in_prison() -> bool:
+	return _prison_confined
+
+
+func is_available_for_security_trip() -> bool:
+	return not _inbound and not _prison_confined and not is_leaving_city() \
+		and not is_queued_for_deletion() and _movement != Movement.RIDING_TRAM
+
+
+func security_trip_origin() -> Vector2:
+	if not visible or _movement in [Movement.EXITING, Movement.ENTERING]:
+		return Routes.access_point(_door_building)
+	return global_position
+
+
+func start_security_trip(destination: Vector2, path: PackedVector2Array, keep_shift := false,
+		planner: Routes = null) -> void:
+	if cancel_wait.is_valid():
+		_wait_remaining = _saved_wait_remaining(_wait_remaining)
+		cancel_wait.call(self)
+	_cancel_route_request()
+	_release_tram_wait()
+	if not keep_shift:
+		_release_service()
+		_wait_remaining = 0.0
+	_sleep_remaining = 0.0
+	_pending_sleep = 0.0
+	_visit = null
+	_route_revision = -1
+	_movement = Movement.EXITING if security_trip_origin() != global_position else Movement.TRAVELING
+	_security_destination = destination
+	_security_path = path
+	_security_waypoint = 0
+	_security_routes = routes if planner == null else planner
+	_security_revision = _security_routes.revision
+	set_physics_process(true)
+
+
+func security_destination() -> Vector2:
+	return _security_destination
+
+
+func security_trip_arrived() -> bool:
+	return _security_destination.is_finite() and global_position.distance_squared_to(_security_destination) <= 1.0
+
+
+func security_trip_blocked() -> bool:
+	return _security_destination.is_finite() and _security_path.is_empty() and not security_trip_arrived()
+
+
+func end_security_trip() -> void:
+	_security_destination = Vector2.INF
+	_security_path.clear()
+	_security_waypoint = 0
+	_security_routes = null
+	if visible and _service == null:
+		_activity = Activity.RETURN_HOME
+		_movement = Movement.TRAVELING
+	_route_revision = -1
+
+
+func confine_for_crime() -> void:
+	end_security_trip()
+	_cancel_route_request()
+	if cancel_wait.is_valid():
+		cancel_wait.call(self)
+	_release_service()
+	_set_workplace(null)
+	_prison_confined = true
+	_afforded_rent_today = null
+	_movement = Movement.EXITING
+	_wait_remaining = 0.0
+	_sleep_remaining = 0.0
+	settle_at_home()
+	_sync_pedestrian()
+	set_physics_process(false)
+
+
+func release_from_prison() -> void:
+	_prison_confined = false
+	_activity = _daytime_activity()
+	_arrival_activity = _activity
+	_route_revision = -1
+	settle_at_home()
+	set_physics_process(true)
+
+
+func remove_for_crime() -> void:
+	_leave_city()
+
+
 func work_start_minute() -> int:
 	return int(_workplace.opening_minute) if has_job() else -1
 
@@ -394,6 +505,10 @@ func _pay_rent_if_due() -> void:
 
 
 func begin_day(day: int) -> void:
+	if _prison_confined:
+		_day = day
+		_ate_today = true
+		return
 	if is_leaving_city():
 		return
 	_last_boarded_line = 0
@@ -626,6 +741,11 @@ func _advance_movement(delta: float) -> void:
 
 
 func _move_for_activity(delta: float) -> void:
+	if _prison_confined:
+		return
+	if _security_destination.is_finite():
+		_advance_security_trip(delta)
+		return
 	if is_leaving_city():
 		if not _departure_progress_position.is_finite():
 			_departure_progress_position = global_position
@@ -633,6 +753,8 @@ func _move_for_activity(delta: float) -> void:
 		if not is_queued_for_deletion():
 			_check_departure_progress(delta)
 		return
+
+
 	# Godot llama a esta función en cada actualización de física.
 	# Si el habitante está de visita, espera antes de buscar otro destino.
 	if _door_building == null:
@@ -765,6 +887,33 @@ func _move_for_activity(delta: float) -> void:
 	_movement = Movement.ENTERING
 	_visit = null
 	_route_revision = -1
+
+
+func _advance_security_trip(delta: float) -> void:
+	if _service != null and _wait_remaining > 0.0:
+		_wait_remaining -= delta
+		if _wait_remaining <= 0.0:
+			_complete_service()
+			end_security_trip()
+			return
+	if _movement == Movement.EXITING:
+		if _move_to_access(Routes.access_point(_door_building), delta):
+			_movement = Movement.TRAVELING
+			show()
+		return
+	if _security_revision != _security_routes.revision:
+		_security_path = _security_routes.find_path(global_position, _security_destination)
+		_security_waypoint = 0
+		_security_revision = _security_routes.revision
+	var remaining := delta
+	while _security_waypoint < _security_path.size() and remaining > 0.0:
+		var target := _security_path[_security_waypoint]
+		var speed := routes.walking_speed(global_position)
+		var duration := minf(remaining, global_position.distance_to(target) / speed)
+		if not _step_toward(target, speed * remaining, duration):
+			return
+		remaining -= duration
+		_security_waypoint += 1
 
 
 func _can_retry_daytime_trip() -> bool:
@@ -1466,6 +1615,7 @@ func _reset_pedestrian_detour() -> void:
 
 func _step_toward(target: Vector2, distance: float, duration: float, spacing_delay := PEDESTRIAN_SPACING_DELAY) -> bool:
 	var start := global_position
+	var geometry := routes if _security_routes == null else _security_routes
 	var direct := start.move_toward(target, distance)
 	if direct == start:
 		if start == target:
@@ -1476,11 +1626,11 @@ func _step_toward(target: Vector2, distance: float, duration: float, spacing_del
 	if not direct_clear:
 		if _overlap_remaining > 0.0 or _record_pedestrian_block(target, step_time) \
 				or _relaxed_pedestrian_step_is_clear(start, direct, spacing_delay):
-			direct_clear = routes.pedestrian_detour_is_clear(start, direct, target)
+			direct_clear = geometry.pedestrian_detour_is_clear(start, direct, target)
 			_detour_point = Vector2.INF
 	if _blocked_target == target and _detour_point.is_finite():
 		var next := start.move_toward(_detour_point, distance)
-		if routes.pedestrian_detour_is_clear(start, _detour_point, target) \
+		if geometry.pedestrian_detour_is_clear(start, _detour_point, target) \
 				and routes.pedestrian_step_is_clear(get_instance_id(), start, next):
 			_walk_to(next, step_time)
 			if next == _detour_point:
@@ -1499,13 +1649,13 @@ func _step_toward(target: Vector2, distance: float, duration: float, spacing_del
 		for angle: float in [PI / 4.0, PI / 2.0]:
 			var heading_to_side := heading.rotated(angle * side)
 			var alternate := start + heading_to_side * distance
-			if not routes.pedestrian_detour_is_clear(start, alternate, target) \
+			if not geometry.pedestrian_detour_is_clear(start, alternate, target) \
 					or not routes.pedestrian_step_is_clear(get_instance_id(), start, alternate):
 				continue
 			_detour_side = side
 			if _blocked_time >= PEDESTRIAN_DETOUR_DELAY:
 				var recovery := start + heading_to_side * maxf(RADIUS * 2.0, distance)
-				if routes.pedestrian_detour_is_clear(start, recovery, target) \
+				if geometry.pedestrian_detour_is_clear(start, recovery, target) \
 						and routes.pedestrian_step_is_clear(get_instance_id(), start, recovery):
 					_detour_point = recovery
 			_walk_to(alternate, step_time)
@@ -1578,6 +1728,11 @@ func save_progress(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 		"sleep_after_stroll": _pending_sleep,
 		"prepaid_line": _prepaid_line,
 	}
+	if criminal_profile != null:
+		state["criminal_profile"] = criminal_profile.save_state()
+	if crime_wellbeing_loss > 0.0:
+		state["crime_wellbeing_loss"] = crime_wellbeing_loss
+		state["last_crime_impact_day"] = last_crime_impact_day
 	if _has_current_commute():
 		var saves := get_node("/root/SaveGames")
 		state["commute"] = {
@@ -1751,6 +1906,11 @@ func _restore_entrance_alignment() -> void:
 
 
 func restore_progress(state: Dictionary, day: int) -> void:
+	if state.has("criminal_profile"):
+		criminal_profile = CriminalProfile.new()
+		criminal_profile.restore_state(state.criminal_profile)
+	crime_wellbeing_loss = float(state.get("crime_wellbeing_loss", 0.0))
+	last_crime_impact_day = int(state.get("last_crime_impact_day", 0))
 	_balance_before_joining_family = int(state.get("balance_before_joining_family", 0))
 	transport_preferences = Routes.TransportPreferences.new(int(state.walking), int(state.tram))
 	_day = day

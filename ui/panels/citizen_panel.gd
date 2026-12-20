@@ -52,6 +52,14 @@ func refresh() -> void:
 	if start_minute >= 0:
 		@warning_ignore("integer_division")
 		details += "\nInicio previsto del trabajo  %02d:%02d" % [start_minute / 60, start_minute % 60]
+	var profile := _citizen.criminal_profile
+	%Record.visible = profile != null
+	if profile != null:
+		var states := ["Sin actividad delictiva", "Delincuente potencial", "Activo", "En fuga",
+			"Detenido", "En prisión", "Rehabilitado"]
+		%RecordDetails.text = "Estado  %s\nDelitos cometidos  %d\nDetenciones  %d\nÍndice criminal  %d / 100" % [
+			states[profile.state], profile.crimes_committed, profile.times_arrested, roundi(profile.criminal_index)]
+		%RecordMeter.value = profile.criminal_index
 	if %CitizenDetails.text != details:
 		%CitizenDetails.text = details
 	var has_eaten := _citizen.has_eaten_today()

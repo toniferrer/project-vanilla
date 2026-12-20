@@ -23,6 +23,10 @@ func _init() -> void:
 	hide()
 
 
+func set_vandalized(damaged: bool) -> void:
+	modulate = Color("#b17a69") if damaged else Color.WHITE
+
+
 static func footprint(center: Vector2) -> Rect2:
 	return Rect2(center - HALF_SIZE, SIZE)
 

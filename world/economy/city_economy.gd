@@ -134,6 +134,17 @@ func reserve_amount(asset: Reserve) -> int:
 	return euro_cents if asset == Reserve.EURO else gold_grams
 
 
+func remove_stolen_reserves(protected: bool) -> int:
+	var percent := 14 if protected else 20
+	var stolen_euros := euro_cents * percent / 100
+	var stolen_gold := gold_grams * percent / 100
+	var loot := reserve_quote(Reserve.EURO, stolen_euros, false) + reserve_quote(Reserve.GOLD, stolen_gold, false)
+	euro_cents -= stolen_euros
+	gold_grams -= stolen_gold
+	monetary_state_changed.emit()
+	return loot
+
+
 # The input is in euro cents or grams. The quote is in city cents.
 func reserve_quote(asset: Reserve, amount: int, buying: bool) -> int:
 	if amount <= 0 or amount > MAX_AMOUNT:
@@ -247,6 +258,8 @@ func remove_resident(resident: Building.Inhabitant) -> void:
 
 
 func _collect_rent(resident: Building.Inhabitant) -> void:
+	if resident.is_in_prison():
+		return
 	var rent := housing_rent_for(resident)
 	var exempt := housing_rent() - rent
 	if exempt > 0:

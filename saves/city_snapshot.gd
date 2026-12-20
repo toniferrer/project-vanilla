@@ -10,7 +10,7 @@ const Park := preload("res://buildings/park.gd")
 
 static func capture_entities(
 	buildings_root: Node, streets_root: Node, parks_root: Node, trams_root: Node,
-	arrivals_in_progress: Array, building_entrances: Dictionary[Building, Building], routes: Routes
+	arrivals_in_progress: Array, building_entrances: Dictionary[Building, Building], routes: Routes, crime: RefCounted
 ) -> Dictionary:
 	var tiles: Array[Building] = []
 	var indices := {}
@@ -38,7 +38,9 @@ static func capture_entities(
 		if not street.is_queued_for_deletion():
 			streets.append(SaveGames.points_data(street.segments()))
 	var parks: Array = []
+	var park_indices := {}
 	for park: Park in parks_root.get_children():
+		park_indices[park] = parks.size()
 		parks.append(SaveGames.vector_data(park.position))
 	var trams: Array = []
 	for tram: TramLine in trams_root.get_children():
@@ -68,6 +70,7 @@ static func capture_entities(
 		"walked_trails": walked_trails,
 		"frequent_visits": frequent_visits, "route_points": SaveGames.route_points_data(route_ids),
 		"buildings": buildings, "streets": streets, "trams": trams, "parks": parks,
+		"crime": crime.save_state(indices, park_indices, resident_keys),
 	}
 
 

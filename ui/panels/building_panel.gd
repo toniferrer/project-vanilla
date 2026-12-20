@@ -10,13 +10,24 @@ const Building := preload("res://buildings/building.gd")
 const CityEconomy := preload("res://world/economy/city_economy.gd")
 const Industry := preload("res://buildings/industrial.gd")
 const Commerce := preload("res://buildings/commercial.gd")
-const BUILDING_TITLES := ["Vivienda", "Industria", "Comercio"]
-const BUILDING_CAPTIONS := ["Ocupación", "Capacidad", "En atención"]
+const SecurityManager := preload("res://crime/security_manager.gd")
+const PrisonPanel := preload("res://ui/panels/prison_panel.tscn")
+const BUILDING_TITLES := ["Vivienda", "Industria", "Comercio", "Banco Central", "Comisaría",
+	"Cárcel", "Cámara de vigilancia", "Valla de seguridad", "Foco de seguridad"]
+const BUILDING_CAPTIONS := ["Ocupación", "Capacidad", "En atención", "", "En turno", "", "", "", ""]
 
 var _building_icons: Array[Texture2D] = []
 var _building_residents_loaded := false
 var _economy: CityEconomy
 var _build_controls: Control
+var _city: Node2D
+var _security_building: Building
+var _security_toggle: Button
+var _security_content: VBoxContainer
+var _security_meter: ProgressBar
+var _security_level: Label
+var _upgrade_rows: Dictionary[String, Button] = {}
+var _prison_panel: VBoxContainer
 
 
 func configure(economy: CityEconomy, build_controls: Control) -> void:
@@ -24,9 +35,13 @@ func configure(economy: CityEconomy, build_controls: Control) -> void:
 	_build_controls = build_controls
 
 
+func bind_security(city: Node2D) -> void:
+	_city = city
+
+
 func _ready() -> void:
 	var icon_sheet := preload("res://ui/panels/building_inspector_icons.svg")
-	for index in BUILDING_TITLES.size():
+	for index in 3:
 		var icon := AtlasTexture.new()
 		icon.atlas = icon_sheet
 		icon.region = Rect2(index * 24, 0, 24, 24)
@@ -34,9 +49,37 @@ func _ready() -> void:
 	%ResidentsToggle.toggled.connect(_on_residents_toggled)
 	%ResidentList.meta_clicked.connect(_on_resident_clicked)
 	get_viewport().size_changed.connect(_fit_building_panel)
+	var body: VBoxContainer = %Body
+	_prison_panel = PrisonPanel.instantiate()
+	body.add_child(_prison_panel)
+	_security_toggle = Button.new()
+	_security_toggle.toggle_mode = true
+	_security_toggle.text = "▸ Seguridad"
+	body.add_child(_security_toggle)
+	_security_content = VBoxContainer.new()
+	_security_content.hide()
+	body.add_child(_security_content)
+	_security_level = Label.new()
+	_security_content.add_child(_security_level)
+	_security_meter = ProgressBar.new()
+	_security_meter.max_value = 300.0
+	_security_meter.custom_minimum_size.y = 12.0
+	_security_meter.show_percentage = false
+	_security_content.add_child(_security_meter)
+	for id in SecurityManager.UPGRADE_COSTS:
+		var row := Button.new()
+		row.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		row.pressed.connect(_buy_security_upgrade.bind(id))
+		_security_content.add_child(row)
+		_upgrade_rows[id] = row
+	_security_toggle.toggled.connect(func(expanded: bool) -> void:
+		_security_content.visible = expanded
+		_security_toggle.text = "▾ Seguridad" if expanded else "▸ Seguridad"
+		_fit_building_panel.call_deferred())
 
 
 func open() -> void:
+	_security_toggle.button_pressed = false
 	_building_residents_loaded = false
 	%ResidentList.text = ""
 	%ResidentsToggle.set_pressed_no_signal(false)
@@ -107,19 +150,19 @@ func update_details(building: Building, rent_rate: int, wage: int) -> void:
 	var capacity := building.group_capacity()
 	var used := building.group_occupancy()
 	%BuildingTitle.text = BUILDING_TITLES[kind]
-	%BuildingIcon.texture = _building_icons[kind]
+	%BuildingIcon.texture = _building_icons[kind] if kind < _building_icons.size() else null
 	%BuildingCapacityCaption.text = BUILDING_CAPTIONS[kind]
-	%BuildingCapacityCard.visible = kind != Building.Kind.INDUSTRIAL
+	%BuildingCapacityCard.visible = kind in [Building.Kind.RESIDENTIAL, Building.Kind.COMMERCIAL, Building.Kind.POLICE_STATION]
 	%BuildingCapacity.text = "%d / %d" % [used, capacity]
 	var is_residential := kind == Building.Kind.RESIDENTIAL
-	%BuildingJobsCard.visible = Building.is_business(kind)
+	%BuildingJobsCard.visible = building.employment_service() != null
 	%ResidentsToggle.visible = is_residential
 	%ResidentList.visible = is_residential and %ResidentsToggle.button_pressed
 	var employment := building.employment_service()
 	if employment != null:
 		%BuildingJobs.text = "%d / %d" % [employment.assigned_jobs(), building.group_job_capacity()]
-	%BusinessToday.visible = employment != null
-	%BusinessYesterday.visible = employment != null
+	%BusinessToday.visible = Building.is_business(kind)
+	%BusinessYesterday.visible = Building.is_business(kind)
 	%BusinessOpening.visible = employment != null
 	if employment != null:
 		var minute := building.opening_minute
@@ -128,7 +171,42 @@ func update_details(building: Building, rent_rate: int, wage: int) -> void:
 		_update_industry_details(building, rent_rate, wage)
 	elif building is Commerce:
 		_update_commerce_details(building, rent_rate, wage)
+	_prison_panel.visible = kind == Building.Kind.PRISON
+	if _prison_panel.visible and _city != null:
+		_prison_panel.refresh(building, _city._crime.imprisoned)
+	_update_security(building)
 	_fit_building_panel.call_deferred()
+
+
+func _update_security(building: Building) -> void:
+	_security_building = building
+	if _city == null or not _security_content.visible:
+		return
+	var allowed := SecurityManager.allowed_upgrades(building.kind())
+	var level: float = _city._crime.security.building_security(building, _city._modules_by_entrance.get(building, {}),
+		_city._police.covers(building.global_position))
+	_security_level.text = "Nivel de seguridad · %d / 300" % roundi(level)
+	_security_meter.value = level
+	var municipal := SecurityManager.municipal(building.kind())
+	for id in _upgrade_rows:
+		var row := _upgrade_rows[id]
+		row.visible = id in allowed
+		var installed := building.security_upgrades.has_upgrade(id)
+		var price := _economy.indexed_price(SecurityManager.UPGRADE_COSTS[id])
+		var title: String = SecurityManager.UPGRADE_TITLES[id]
+		if installed:
+			row.text = "✓ %s · Instalada" % title
+		elif municipal:
+			row.text = "%s · Comprar por %s" % [title, Currency.format_amount(price)]
+		else:
+			row.text = "%s · Pendiente" % title
+		row.disabled = installed or not municipal or not _economy.can_afford(price)
+
+
+func _buy_security_upgrade(id: String) -> void:
+	if _city != null and is_instance_valid(_security_building):
+		_city._crime.security.buy_municipal(_security_building, id, _economy)
+		_update_security(_security_building)
 
 
 func _update_industry_details(industry: Industry, rent_rate: int, wage: int) -> void:
@@ -180,7 +258,7 @@ func _update_commerce_details(shop: Commerce, rent_rate: int, wage: int) -> void
 
 
 func _fit_building_panel() -> void:
-	if _build_controls == null:
+	if _build_controls == null or not is_inside_tree():
 		return
 	var body: VBoxContainer = %Body
 	var scroll: ScrollContainer = %Scroll

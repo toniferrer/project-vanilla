@@ -8,6 +8,9 @@ signal tram_demolished(line: TramLine, replacement_number: int)
 const CitySnapshot := preload("res://saves/city_snapshot.gd")
 const BuildingConnectivity := preload("res://world/construction/building_connectivity.gd")
 const DailyAccounts := preload("res://world/economy/daily_accounts.gd")
+const CrimeSystem := preload("res://crime/crime_system.gd")
+const PoliceManager := preload("res://crime/police_manager.gd")
+const SecurityOverlay := preload("res://ui/security_overlay.gd")
 const BuildingScene := preload("res://buildings/building_module.tscn")
 const Building := preload("res://buildings/building.gd")
 const Residential := preload("res://buildings/residential.gd")
@@ -18,6 +21,11 @@ const BUILDING_SCRIPTS := [
 	Industry,
 	Commerce,
 	preload("res://buildings/central_bank.gd"),
+	preload("res://buildings/police_station.gd"),
+	preload("res://buildings/prison.gd"),
+	preload("res://buildings/security_camera.gd"),
+	preload("res://buildings/security_fence.gd"),
+	preload("res://buildings/security_light.gd"),
 ]
 const PedestrianShader := preload("res://inhabitants/pedestrian.gdshader")
 const PedestrianAtlas := preload("res://inhabitants/pedestrian_atlas.png")
@@ -145,6 +153,10 @@ var _notification_elapsed := 0.0
 var _game_speed := 1
 var _simulation_paused := false
 var _wellbeing := 100
+var _crime := CrimeSystem.new()
+var _police := PoliceManager.new()
+var _security_overlay := SecurityOverlay.new()
+var _security_overlay_revision := -1
 var _negative_balances_yesterday := 0
 var _age_counts_pending := false
 var _arrivals: Array[Arrival] = []
@@ -212,6 +224,7 @@ func _ready() -> void:
 	_city_shadows.draw.connect(_draw_city_shadows)
 	_line_snap_marker.draw.connect(_draw_line_snap_marker)
 	_routes.bounds = Rect2(_ground.to_global(ground_corners[0]), ground_corners[2] - ground_corners[0]).grow(-Building.Inhabitant.RADIUS)
+	_police.routes.bounds = _routes.bounds
 	_trails.bounds = Rect2(_trails.to_local(_ground.to_global(ground_corners[0])), ground_corners[2] - ground_corners[0])
 	_trails.lifetime = DAY_DURATION * Trails.LIFETIME_DAYS
 	_track_routes.bounds = Rect2(_ground.to_global(ground_corners[0]), ground_corners[2] - ground_corners[0]).grow(-TramLine.CLEARANCE)
@@ -223,6 +236,11 @@ func _ready() -> void:
 	_economy.available_jobs_changed.connect(_ui.update_unemployment)
 	_ui.bind_laws(_laws)
 	_ui.bind_economy(_economy)
+	_security_overlay.city = self
+	_security_overlay.z_index = 5
+	_security_overlay.process_priority = 2
+	add_child(_security_overlay)
+	_ui.bind_security(self, _security_overlay)
 	_laws.changed.connect(_on_law_changed)
 	_ui.session_menu_changed.connect(_set_session_menu_open)
 	_ui.game_speed_changed.connect(_set_game_speed)
@@ -328,6 +346,8 @@ func _physics_process(delta: float) -> void:
 		for line: TramLine in _tram_lines.get_children():
 			line.close_day()
 		_day += 1
+		_crime.begin_day(_day)
+		_courtyards.queue_redraw()
 		var starts_year := (_day - 1) % DAYS_PER_YEAR == 0
 		_economy.close_monetary_day(output, starts_year)
 		if starts_year:
@@ -342,6 +362,7 @@ func _physics_process(delta: float) -> void:
 	if previous_hour != floori(_current_hour()):
 		_try_spawn_arrival()
 	_update_clock()
+	_crime.tick(self)
 	_advance_resident_waits()
 	_resume_walking_batch(_walking_tick, _walking_tick, true)
 
@@ -570,15 +591,12 @@ func _join_family(resident: Building.Inhabitant, families: Dictionary) -> void:
 
 
 func _close_wellbeing() -> void:
-	var possible := 0
-	var covered := 0
-	for member in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
-		var resident := member as Building.Inhabitant
-		if resident.is_queued_for_deletion() or not resident.has_completed_full_day():
-			continue
-		possible += 3
-		covered += resident.needs_met(_economy.housing_rent_for(resident) == 0)
-	_wellbeing = floori(100.0 * covered / possible) if possible > 0 else 100
+	var residents := get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP)
+	if _police.update_staffing(_modules_by_entrance, _laws.police_funding()):
+		_crime.security.invalidate()
+	_wellbeing = _crime.close_day(residents, _day, 24.0, _economy, _laws, _police.covers, _crime.schedule)
+	if _day % 7 == 0:
+		_crime.security.evaluate_private(self, residents, _crime.recent_attempts)
 	_ui.update_wellbeing(_wellbeing)
 
 
@@ -700,6 +718,8 @@ func _process(delta: float) -> void:
 	_update_overview()
 	_update_pedestrian_batches()
 	_update_citizen_highlight()
+	if _security_overlay.visible and _security_overlay_revision != _crime.security.revision:
+		prepare_security_overlay()
 	if not get_tree().paused:
 		_routes.refresh_frequent_visits(_day, _current_hour())
 		_routes.process_route_requests()
@@ -709,6 +729,7 @@ func _process(delta: float) -> void:
 		_notification_elapsed = 0.0
 		_update_notifications()
 		_ui.refresh_citizen_panel()
+		_ui.refresh_security()
 	if _selected_building != null:
 		_refresh_building_details()
 	if _build_tool.active:
@@ -717,6 +738,13 @@ func _process(delta: float) -> void:
 		_update_line_preview(get_viewport().get_mouse_position())
 	if _demolition_tool.active and not _session_menu_open:
 		_demolition_tool.update_preview(get_viewport().get_mouse_position())
+
+
+func prepare_security_overlay() -> void:
+	_security_overlay_revision = _crime.security.revision
+	for entrance: Building in _modules_by_entrance:
+		_crime.security.building_security(entrance, _modules_by_entrance[entrance],
+			_police.covers(entrance.global_position))
 
 
 func _update_physics_budget() -> void:
@@ -798,7 +826,7 @@ func _draw_courtyards(bounds: Rect2) -> void:
 		_courtyard_geometry_dirty = false
 	_courtyard_trees.queue_redraw()
 	for park: Park in _parks.get_children():
-		_courtyards.draw_rect(Park.footprint(park.position), Color.WHITE)
+		_courtyards.draw_rect(Park.footprint(park.position), park.modulate)
 	for strip in _courtyard_lawn:
 		_courtyards.draw_rect(strip, Color.WHITE)
 
@@ -1433,16 +1461,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			var closed_citizen: bool = _ui.close_citizen_panel()
 			var building := _building_at(_buildings.to_global(_map_position(event.position)))
-			if building != null and building.kind() == Building.Kind.CENTRAL_BANK:
-				_ui.close_building_panel()
-				_ui.close_tram_panel()
-				_ui.open_economy()
-			elif building != null:
+			if building != null:
 				_clear_building_selection()
 				_selected_building = building
 				_set_building_highlight(_building_entrances[building], true)
 				_ui.open_building_panel()
 				_refresh_building_details()
+				if building.kind() == Building.Kind.CENTRAL_BANK:
+					_ui.close_tram_panel()
+					_ui.open_economy()
 			else:
 				var line := _tram_line_at(event.position)
 				if line == null:
@@ -1552,6 +1579,7 @@ func _demolish_at(pointer: Vector2) -> void:
 	if target is Building:
 		_demolish_module(target)
 	elif target is Park:
+		_crime.remove_target(target)
 		_track_routes.remove_building(target)
 		_street_routes.remove_building(target)
 		_parks.remove_child(target)
@@ -1566,10 +1594,14 @@ func _demolish_at(pointer: Vector2) -> void:
 
 func _demolish_module(module: Building) -> void:
 	var old_entrance: Building = _building_entrances[module]
+	if old_entrance.kind() == Building.Kind.PRISON \
+			and old_entrance.group_capacity() - module.module_capacity() < _crime.prison_occupancy(old_entrance):
+		return
 	var families := _family_members(old_entrance) if module is Residential else {}
 	_unlink_building_module(module, old_entrance)
 	_building_entrances.erase(module)
 	var components := _remaining_building_components(old_entrance)
+	var component_entrances: Array[Building] = []
 	var replacement: Building
 	var largest_size := 0
 	for modules: Array[Building] in components:
@@ -1584,6 +1616,7 @@ func _demolish_module(module: Building) -> void:
 						child.resettle_at_home()
 		_update_building_outline(entrance)
 		_update_building_capacity(entrance)
+		component_entrances.append(entrance)
 		if modules.size() > largest_size:
 			largest_size = modules.size()
 			replacement = entrance
@@ -1596,9 +1629,16 @@ func _demolish_module(module: Building) -> void:
 			_economy.demolished_output_today += int(module.today.produced) * _economy.indexed_price(Industry.PRODUCT_PRICE)
 		else:
 			_economy.demolished_output_today += int(module.today.revenue) - int(module.today.cost)
-	elif Building.is_business(old_entrance.kind()):
+	elif Building.OPENING_RANGES.has(old_entrance.kind()):
+		if module == old_entrance and replacement != null:
+			replacement.opening_minute = module.opening_minute
+			building_entrance_closed.emit(module, replacement)
 		for resident: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
 			resident.release_excess_job(old_entrance)
+	if old_entrance.kind() == Building.Kind.PRISON:
+		_crime.redistribute_inmates(old_entrance, component_entrances)
+	if module == old_entrance and replacement != null:
+		_crime.transfer_building_security(old_entrance, replacement)
 	_rehouse_displaced_families(families, module)
 	if module is Residential:
 		for child in module.get_children():
@@ -1713,6 +1753,9 @@ func _remove_tram(line: TramLine, replacement_number := 0) -> void:
 
 
 func _remove_building(building: Building) -> void:
+	_crime.remove_target(building)
+	_crime.security.unregister_module(building)
+	_police.remove_module(building)
 	if building is Residential:
 		building.resident_count_changed.disconnect(_on_resident_count_changed.bind(building))
 		building.vacancy_changed.disconnect(_update_vacant_home.bind(building))
@@ -1954,6 +1997,8 @@ func _register_building(building: Building, prefer_module_entrance := false) -> 
 
 
 func _register_building_module(building: Building, footprint: Rect2) -> void:
+	_crime.security.register_module(building, footprint)
+	_police.add_module(building, footprint)
 	if building.kind() == Building.Kind.CENTRAL_BANK:
 		_set_central_bank_built(true)
 	var jobs := building.module_job_capacity()
@@ -2018,7 +2063,7 @@ func _register_connected_building(building: Building, footprint: Rect2, prefer_m
 	)
 	if entrance == null:
 		entrance = building
-		if Building.is_business(building.kind()):
+		if Building.OPENING_RANGES.has(building.kind()):
 			building.restore_opening_minute({})
 	_routes.add_building(building, footprint, entrance == building)
 	for previous: Building in joining:
@@ -2030,6 +2075,9 @@ func _register_connected_building(building: Building, footprint: Rect2, prefer_m
 	_update_building_capacity(entrance)
 	for old_entrance: Building in joining:
 		if old_entrance != entrance:
+			if old_entrance.kind() == Building.Kind.PRISON:
+				_crime.redistribute_inmates(old_entrance, [entrance])
+			_crime.transfer_building_security(old_entrance, entrance)
 			if entrance is Industry or entrance is Commerce:
 				entrance.absorb_business(old_entrance)
 			_routes.close_building_entrance(old_entrance)
@@ -2118,6 +2166,9 @@ func _register_resident(inhabitant: Building.Inhabitant) -> void:
 func _on_law_changed(id: String) -> void:
 	if CityLaws.BALANCE_LABELS.has(id):
 		_update_daily_balances()
+	if id == CityLaws.POLICE_FUNDING:
+		_police.update_staffing(_modules_by_entrance, _laws.police_funding())
+		_crime.security.invalidate()
 	if id != CityLaws.WORKING_AGE and id != CityLaws.RETIREMENT_AGE:
 		return
 	_flush_walking_batches(_walking_tick + 1)
@@ -2142,6 +2193,8 @@ func _on_shift_completed(workplace: Polygon2D, inhabitant: Building.Inhabitant) 
 	var tax := _economy.wage_tax(wage)
 	if workplace is Industry or workplace is Commerce:
 		workplace.complete_shift(wage)
+	elif workplace is PoliceStation:
+		_economy.change_money(-wage)
 	inhabitant.money += wage - tax
 	if tax > 0:
 		_economy.apply_law_balance(CityLaws.WAGE_TAX, tax)
@@ -2152,6 +2205,7 @@ func _pay_food_subsidy(amount: int) -> void:
 
 
 func _on_inhabitant_departed(inhabitant: Building.Inhabitant) -> void:
+	_crime.remove_resident(inhabitant)
 	_economy.remove_resident(inhabitant)
 	_ui.refresh_building_residents()
 
@@ -2184,7 +2238,7 @@ func _leave_game(save_first: bool) -> void:
 func _capture_city() -> Dictionary:
 	_flush_walking_batches(_walking_tick + 1)
 	var city := CitySnapshot.capture_entities(
-		_buildings, _pedestrian_streets, _parks, _tram_lines, _arrivals, _building_entrances, _routes
+		_buildings, _pedestrian_streets, _parks, _tram_lines, _arrivals, _building_entrances, _routes, _crime
 	)
 	city.merge({
 		"day": _day, "elapsed": _day_elapsed, "balance": _economy.money, "laws": _laws.save_state(),
@@ -2198,6 +2252,7 @@ func _capture_city() -> Dictionary:
 		"monetary": _economy.save_monetary_state(),
 		"negative_balances_yesterday": _negative_balances_yesterday,
 		"wellbeing": _wellbeing,
+		"pause_on_crime_alert": _ui.pauses_on_crime_alert(),
 		"walking_marks": _trails.save_state(),
 		"walking_texel_size": Trails.TEXEL_SIZE,
 		"camera": SaveGames.vector_data($Camera2D.position), "zoom": $Camera2D.zoom.x,
@@ -2211,6 +2266,7 @@ func _restore_city(city: Dictionary) -> void:
 	_day_elapsed = float(city.elapsed)
 	_set_game_speed(1)
 	_wellbeing = int(city.get("wellbeing", 100))
+	_ui.restore_crime_alert_setting(city.get("pause_on_crime_alert", false))
 	_negative_balances_yesterday = int(city.get("negative_balances_yesterday", 0)) if city.has("families") else -1
 	_trails.restore_state(
 		city.get("walking_marks", []), float(city.get("walking_texel_size", Trails.LEGACY_TEXEL_SIZE))
@@ -2228,8 +2284,10 @@ func _restore_city(city: Dictionary) -> void:
 	for index in tiles.size():
 		var tile := tiles[index]
 		var entrance := tiles[int(city.buildings[index].entrance)]
-		if (tile is Industry or tile is Commerce) and tile == entrance:
+		tile.security_upgrades.restore_state(city.buildings[index].get("security_upgrades", {}))
+		if tile == entrance:
 			tile.restore_opening_minute(city.buildings[index])
+		if (tile is Industry or tile is Commerce) and tile == entrance:
 			tile.restore_business(city.buildings[index].get("business", {}))
 		var footprint := Rect2(tile.to_global(_square[0]), _square[2] - _square[0])
 		_routes.add_building(tile, footprint, tile == entrance)
@@ -2299,6 +2357,7 @@ func _restore_city(city: Dictionary) -> void:
 		if arrival.has("motion"):
 			residents_in_motion[restored.inhabitant] = arrival.motion
 	CitySnapshot.restore_routes(city, tiles, trams, _routes, residents, resident_commutes, residents_in_motion)
+	_crime.restore_state(city.get("crime", {}), tiles, _parks.get_children(), residents, self)
 	if not city.has("families"):
 		_restore_legacy_families(legacy_balances)
 	if city.has("families") and city.has("average_wealth"):

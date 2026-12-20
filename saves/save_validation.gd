@@ -4,6 +4,7 @@ const DAY_DURATION := 240.0
 const Tram := preload("res://world/transport/tram_line.gd")
 const Resident := preload("res://inhabitants/inhabitant.gd")
 const Building := preload("res://buildings/building.gd")
+const PoliceStation := preload("res://buildings/police_station.gd")
 const Park := preload("res://buildings/park.gd")
 const Industry := preload("res://buildings/industrial.gd")
 const Commerce := preload("res://buildings/commercial.gd")
@@ -148,7 +149,8 @@ static func valid_city(city: Variant) -> bool:
 	for index in city.buildings.size():
 		var building: Variant = city.buildings[index]
 		if not building is Dictionary or not _vector(building.get("position")) \
-				or not integer(building.get("kind"), 0, Building.Kind.CENTRAL_BANK) \
+				or not integer(building.get("kind"), 0, Building.Kind.SECURITY_LIGHT) \
+				or not Building.SecurityUpgrades.valid_state(building.get("security_upgrades", {})) \
 				or not integer(building.get("entrance_turns", 0), 0, 3) \
 				or not integer(building.get("entrance"), 0, city.buildings.size() - 1) \
 				or not building.get("residents") is Array:
@@ -166,15 +168,22 @@ static func valid_city(city: Variant) -> bool:
 					or not _valid_business(building.business, kind):
 				return false
 		if building.has("opening_minute"):
-			if not Building.is_business(kind) or building.entrance != index:
+			if not Building.OPENING_RANGES.has(kind) or building.entrance != index:
 				return false
 			var hours: Vector2i = Building.OPENING_RANGES[kind]
 			if not integer(building.opening_minute, hours.x, hours.y):
 				return false
 		positions[position] = true
-		if Building.is_business(kind):
+		var capacity := 0
+		match kind:
+			Building.Kind.INDUSTRIAL:
+				capacity = Industry.JOB_CAPACITY
+			Building.Kind.COMMERCIAL:
+				capacity = Commerce.JOB_CAPACITY
+			Building.Kind.POLICE_STATION:
+				capacity = PoliceStation.JOB_CAPACITY
+		if capacity > 0:
 			var entrance_index := int(building.entrance)
-			var capacity := Industry.JOB_CAPACITY if building.kind == Building.Kind.INDUSTRIAL else Commerce.JOB_CAPACITY
 			job_capacities[entrance_index] = int(job_capacities.get(entrance_index, 0)) + capacity
 		for resident in building.residents:
 			if not _valid_resident(resident, int(city.day)):
@@ -258,6 +267,101 @@ static func valid_city(city: Variant) -> bool:
 			if passengers > Tram.MAX_WAGONS * Tram.SEATS_PER_WAGON:
 				return false
 			passengers_by_train[train] = passengers
+	if not city.get("pause_on_crime_alert", false) is bool or (city.has("crime") and not _valid_crime_state(city)):
+		return false
+	return true
+
+
+static func _valid_crime_state(city: Dictionary) -> bool:
+	var state: Variant = city.crime
+	if not state is Dictionary or not _number(state.get("average_index")) \
+			or state.average_index < 0 or state.average_index > 100:
+		return false
+	for field in ["history", "today", "successful_today", "scheduled", "journeys", "sentences", "attempts", "damage"]:
+		if not state.get(field) is Array:
+			return false
+	for field in ["arrests", "rehabilitation"]:
+		if not state.get(field) is Dictionary:
+			return false
+	if state.history.size() > 50 or state.journeys.size() > 5 \
+			or state.today.size() != 7 or state.successful_today.size() != 7:
+		return false
+	for type in 7:
+		if not integer(state.today[type], 0) or not integer(state.successful_today[type], 0, int(state.today[type])):
+			return false
+	var day := int(city.day)
+	for entry in state.history:
+		if not entry is Dictionary or not integer(entry.get("type"), 0, 6) or not integer(entry.get("day"), 1, day) \
+				or not integer(entry.get("minute"), 0, 1439) or not integer(entry.get("loot"), 0) \
+				or not entry.get("success") is bool or not entry.get("witnessed") is bool \
+				or not entry.get("alerted") is bool or not _vector(entry.get("location")):
+			return false
+	var profiles := {}
+	var prison_capacity := {}
+	for index in city.buildings.size():
+		var building: Dictionary = city.buildings[index]
+		if building.kind == Building.Kind.PRISON:
+			var entrance := int(building.entrance)
+			prison_capacity[entrance] = int(prison_capacity.get(entrance, 0)) + 4
+		for resident: Dictionary in building.residents:
+			var profile: Dictionary = resident.get("criminal_profile", {})
+			profiles["%d/%d" % [index, int(resident.slot)]] = int(profile.get("state", -1))
+	var used := {}
+	for entry in state.journeys:
+		if not entry is Dictionary or not integer(entry.get("deadline"), -1, day * 1440 + 30):
+			return false
+		var expected := CriminalProfile.State.FLEEING if entry.deadline >= 0 else CriminalProfile.State.ACTIVE
+		var key: Variant = entry.get("resident")
+		if profiles.get(key) != expected or used.has(key) or not integer(entry.get("type"), 0, 6) \
+				or not integer(entry.get("building"), -1, city.buildings.size() - 1) \
+				or not integer(entry.get("park"), -1, city.get("parks", []).size() - 1) \
+				or not entry.get("victim") is String or (entry.victim != "" and not profiles.has(entry.victim)) \
+				or not _valid_crime_resident_keys(entry.get("responders"), profiles) \
+				or not integer(entry.get("loot"), 0) or not entry.get("success") is bool \
+				or not _vector(entry.get("destination")):
+			return false
+		used[key] = true
+	for entry in state.sentences:
+		if not entry is Dictionary or not integer(entry.get("prison"), 0, city.buildings.size() - 1) \
+				or not integer(entry.get("until"), 0, (day + 100) * 1440) \
+				or not integer(entry.get("last_meal"), 0, mini(int(entry.until), day * 1440)):
+			return false
+		var key: Variant = entry.get("resident")
+		var prison := int(entry.prison)
+		if profiles.get(key) != CriminalProfile.State.IN_PRISON or used.has(key) or int(prison_capacity.get(prison, 0)) <= 0:
+			return false
+		used[key] = true
+		prison_capacity[prison] -= 1
+	for key in state.rehabilitation:
+		if profiles.get(key) != CriminalProfile.State.REHABILITATED or used.has(key) \
+				or not integer(state.rehabilitation[key], 0, (day + 7) * 1440):
+			return false
+		used[key] = true
+	for key in profiles:
+		if profiles[key] in [CriminalProfile.State.IN_PRISON, CriminalProfile.State.REHABILITATED] and not used.has(key):
+			return false
+	for key in state.arrests:
+		if not profiles.has(key) or not _valid_crime_resident_keys(state.arrests[key], profiles):
+			return false
+	if not _valid_crime_resident_keys(state.scheduled, profiles):
+		return false
+	for entry in state.attempts:
+		if not entry is Dictionary or not integer(entry.get("building"), 0, city.buildings.size() - 1) \
+				or not integer(entry.get("day"), maxi(1, day - 30), day):
+			return false
+	for entry in state.damage:
+		if not entry is Dictionary or not integer(entry.get("park"), 0, city.get("parks", []).size() - 1) \
+				or not integer(entry.get("until"), day, day + 3):
+			return false
+	return true
+
+
+static func _valid_crime_resident_keys(keys: Variant, residents: Dictionary) -> bool:
+	if not keys is Array:
+		return false
+	for key in keys:
+		if not key is String or not residents.has(key):
+			return false
 	return true
 
 
@@ -441,7 +545,7 @@ static func _valid_motion(motion: Variant, buildings: Array, trams: Dictionary, 
 		if int(building.entrance) != destination:
 			return false
 		if motion.arrival_activity == Resident.Activity.WORK:
-			return int(building.kind) in [Building.Kind.INDUSTRIAL, Building.Kind.COMMERCIAL]
+			return int(building.kind) in [Building.Kind.INDUSTRIAL, Building.Kind.COMMERCIAL, Building.Kind.POLICE_STATION]
 		return motion.arrival_activity == Resident.Activity.BUY_FOOD and building.kind == Building.Kind.COMMERCIAL
 	return true
 
@@ -517,6 +621,12 @@ static func _valid_resident(resident: Variant, day: int) -> bool:
 			or not integer(resident.get("last_job_review_day", 0), 0, day) \
 			or not integer(resident.get("sleep_day", 0), 0, day):
 		return false
+	if resident.has("criminal_profile") and not _valid_criminal_profile(resident.criminal_profile, day):
+		return false
+	var wellbeing_loss: Variant = resident.get("crime_wellbeing_loss", 0.0)
+	if not _number(wellbeing_loss) or wellbeing_loss < 0.0 or wellbeing_loss > 100.0 \
+			or not integer(resident.get("last_crime_impact_day", 0), 0, day):
+		return false
 	var sleep_remaining: Variant = resident.get("sleep_remaining", 0.0)
 	if not _number(sleep_remaining) or sleep_remaining < 0.0:
 		return false
@@ -541,6 +651,21 @@ static func _valid_resident(resident: Variant, day: int) -> bool:
 	if (afforded_rent != null and not afforded_rent is bool) or not resident.get("afforded_transport", true) is bool:
 		return false
 	return true
+
+
+static func _valid_criminal_profile(profile: Variant, day: int) -> bool:
+	if not profile is Dictionary:
+		return false
+	var index: Variant = profile.get("criminal_index")
+	var skill: Variant = profile.get("skill")
+	return _number(index) and index >= 0.0 and index <= 100.0 \
+		and _number(skill) and skill >= 0.0 and skill <= 200.0 \
+		and integer(profile.get("state"), CriminalProfile.State.NONE, CriminalProfile.State.REHABILITATED) \
+		and profile.get("have_committed_crimes") is bool \
+		and integer(profile.get("crimes_committed"), 0) and integer(profile.get("times_arrested"), 0) \
+		and integer(profile.get("days_in_prison_remaining"), 0, 100) \
+		and integer(profile.get("last_evaluation_day"), -1, day) \
+		and integer(profile.get("days_unemployed"), 0, day)
 
 
 static func _valid_tram(tram: Variant, next_line: int, resident_keys: Dictionary) -> bool:

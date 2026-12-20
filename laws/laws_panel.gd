@@ -17,6 +17,7 @@ const SCOPES := {
 	"commerce": ["Comercio", WORK],
 	"tax": ["Fiscalidad", SCALES],
 	"food": ["Alimentación", HOUSE],
+	"security": ["Seguridad", "M12 2L21 6V12Q21 18 12 22Q3 18 3 12V6Z"],
 }
 const ICONS := {
 	CityLaws.HOUSING_RENT: HOUSE,

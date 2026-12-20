@@ -3,8 +3,9 @@ extends Node
 const Validation := preload("res://saves/save_validation.gd")
 
 const DIRECTORY := "user://saves"
-const VERSION := 2
+const VERSION := 3
 const LEGACY_VERSION := 1
+const ROUTE_POINTS_VERSION := 2
 const DAY_DURATION := 240.0
 const MAP_SCENE := "res://world/map.tscn"
 const MENU_SCENE := "res://ui/main_menu.tscn"
@@ -135,12 +136,13 @@ func load_slot(slot_id: String) -> String:
 		return "No se pudo leer la partida."
 	var record := _read(_path(slot_id))
 	var version: Variant = record.get("version")
-	if Validation.integer(version, 0) and int(version) not in [LEGACY_VERSION, VERSION]:
+	if Validation.integer(version, 0) and not Validation.integer(version, LEGACY_VERSION, VERSION):
 		return "La partida pertenece a una versión incompatible."
 	var city: Variant = record.get("city")
 	if not Validation.integer(version, LEGACY_VERSION, VERSION) or record.get("id") != slot_id \
 			or not Validation.valid_name(record.get("name")) or not Validation.timestamp(record.get("saved_at")) \
-			or (version == VERSION and (not city is Dictionary or not city.get("route_points") is Array)) \
+			or (version >= ROUTE_POINTS_VERSION and (not city is Dictionary or not city.get("route_points") is Array)) \
+			or (version == VERSION and (not city is Dictionary or not city.get("crime") is Dictionary)) \
 			or not Validation.valid_city(city):
 		return "El archivo de la partida está dañado o no se pudo leer."
 	if start_city(record.name, slot_id, city) != OK:

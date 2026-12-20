@@ -33,6 +33,10 @@ func assigned_jobs() -> int:
 	return _employees.size()
 
 
+func serving_ids() -> Array[int]:
+	return _serving.keys()
+
+
 func assign_job(resident_id: int) -> void:
 	var had_opening := has_job_opening()
 	_employees[resident_id] = true

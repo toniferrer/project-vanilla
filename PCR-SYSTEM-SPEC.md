@@ -984,9 +984,9 @@ En `ui/game_ui.tscn`, añadir botón de escudo junto a los existentes:
 
 ```
 [📊 Balances] [💰 Economía] [📜 Leyes] [🛡️ Seguridad] [📖 Wiki]
-                                        ↑
-                                   Icono de escudo
-                                   alterna el overlay
+										↑
+								   Icono de escudo
+								   alterna el overlay
 ```
 
 Al pulsar el escudo:
@@ -1091,4 +1091,67 @@ Al pulsar el escudo:
 
 ---
 
-*Documento generado para implementación por IA. Proyecto: ProjectVanilla (Godot 4, GDScript).*
+## 13. Reglas aprobadas
+
+Estas reglas prevalecen donde corrigen o completan los ejemplos de las secciones anteriores.
+
+### 13.1 Índice criminal y bienestar
+
+- En cada cierre, sumar un día de desempleo a los adultos que puedan trabajar y no tengan empleo. Reiniciar al encontrar empleo o perder la capacidad legal de trabajar. Limitar la reincidencia a +15 puntos.
+- Calcular el Gini una vez al cierre con el saldo no negativo de cada familia contado una sola vez. Si todos los saldos son cero, el Gini es 0. Aplicar +15 a familias endeudadas cuando el Gini supere 0,5.
+- Calcular el bienestar individual con las tres necesidades existentes y restar el impacto de los delitos. Recuperar 5 puntos diarios desde el cierre siguiente al incidente. Usar los resultados individuales para el indicador municipal y las llegadas.
+- Si la vivienda está dentro del radio de al menos un foco y la evaluación ocurre entre las 20:00 y las 06:00, restar 10 puntos al índice. El efecto de varios focos no se acumula. Cada delito exitoso aumenta la habilidad en 5, hasta 200.
+
+### 13.2 Selección de delitos
+
+Sortear entre los tipos con objetivo válido, usando pesos relativos.
+
+| Delito | Peso | Requisito |
+|---|---:|---|
+| Robo en vivienda | 45 | Familia ajena con saldo positivo y vivienda sin moradores presentes |
+| Robo en comercio | 25 | Comercio abierto con saldo positivo |
+| Robo en industria | 12 | Industria con saldo positivo |
+| Vandalismo | 10 | Parque con acceso |
+| Agresión | 5 | Índice ≥85 y víctima adulta ajena a la familia visible en el mapa |
+| Atraco al Banco Central | 2 | Habilidad ≥100 y reservas disponibles |
+| Asesinato | 1 | Índice ≥95, habilidad ≥120 y víctima adulta que ya detuvo al delincuente |
+
+Buscar a 20 casillas del delincuente, salvo el Banco Central, que se busca en toda la ciudad. Priorizar menor seguridad y desempatar por cercanía. Si el primer objetivo es inaccesible, probar hasta dos más. Al llegar, volver a validar el objetivo y cancelar sin registrar un intento si deja de cumplir los requisitos. En robos a viviendas, registrar el edificio y un habitante de referencia de la familia afectada.
+
+Al cierre diario se decide quién intentará delinquir. Se elige el objetivo a las 12:00 del día siguiente.
+
+### 13.3 Efectos y seguridad pasiva
+
+- En viviendas, transferir entre el 30 % y el 50 % del saldo familiar y restar 20 puntos de bienestar. En comercios e industrias, transferir entre el 20 % y el 35 % del saldo disponible sin modificar existencias. La caja fuerte excluye el 30 % del saldo antes de calcular el robo.
+- Una agresión exitosa resta 30 puntos de bienestar, sin botín. El asesinato elimina al habitante y resta 50 puntos a cada familiar superviviente. El saldo común permanece en la familia. En parques, el vandalismo resta 10 puntos a cada visitante presente y muestra el daño durante 3 días, con reparación automática.
+- Para resolver un intento de vandalismo, un parque tiene 20 puntos de seguridad base y recibe 40 puntos adicionales si tiene cobertura policial, igual que una víctima individual.
+- En el Banco Central, retirar el 20 % de los euros y el 20 % del oro de las reservas, redondeando hacia abajo en céntimos de euro y gramos. Convertir lo retirado a ç al tipo de cambio vigente y abonarlo al saldo familiar. Con caja fuerte, calcular el 20 % sobre el 70 % de cada reserva.
+- Sumar +15 por cámara, +10 por valla y +8 por foco que comparta un borde con el edificio. Contar cada módulo una vez y mantener el resto de la fórmula de seguridad.
+
+### 13.4 Policía
+
+- Mantener cuatro puestos por módulo. El límite de patrullas por comisaría es el menor entre los agentes de turno y el redondeo hacia arriba de puestos × financiación / 100. Al 0 % no hay patrullas. La comisaría cubre un radio de 20 casillas si tiene un agente patrullando o respondiendo. Aplicar las reglas de jornada y salario existentes y pagar los turnos completados con fondos municipales.
+- Durante el turno, patrullar hasta cuatro puntos peatonales accesibles, uno por cuadrante. Reutilizar las rutas, con permiso para atravesar vallas. Los agentes conservan el turno mientras responden.
+- Un agente a tres casillas o menos puede presenciar el intento. Una cámara dentro de sus ocho casillas o una alarma conectada avisa al agente disponible de turno más cercano dentro de 20 casillas. La alarma del Banco Central moviliza a todos los agentes de turno. Registrar por separado testigo policial y aviso.
+- Un intento detectado inicia una huida tras resolver el delito. Un fallo sin detección devuelve al habitante a su rutina. La patrulla detiene al autor al acercarse a una casilla antes de 30 minutos de juego. Al vencer el plazo escapa. La huida ocupa una de las cinco plazas activas y el botín se aplica una sola vez.
+- Durante la persecución, el habitante se dirige a la conexión exterior. Si llega, abandona la ciudad con el dinero. Derogar la financiación equivale a financiar al 0 % y suspende las patrullas.
+- Al cruzar la conexión exterior, retirar del saldo familiar el importe exacto del botín del delito que provocó la persecución, aunque el saldo quede en negativo. Las comisarías empiezan sus turnos entre las 07:00 y las 09:00 con el mismo sistema que las industrias.
+
+### 13.5 Sanciones y cárcel
+
+- Aplicar la pena por robo a robos y atracos, y la de agresión a agresiones y asesinatos. Si la ley correspondiente está derogada, cerrar el incidente sin sanción. La pena de muerte activa prevalece para un asesinato consumado con detención. El vandalismo detectado se sanciona con la multa fija.
+- Si la pena es de 0 días o todas las cárceles están llenas, cobrar al saldo familiar positivo hasta 20 ç de base indexados y abonarlos al municipio, sin generar deuda. Con pena positiva y plaza disponible, asignar la cárcel accesible más cercana.
+- Descontar un día de condena por cada día completo desde el ingreso. Al salir, el habitante permanece rehabilitado durante siete días y luego se vuelve a evaluar. En prisión conserva familia y plaza de vivienda, libera el puesto de trabajo y recibe una ración diaria a cargo del municipio al coste indexado. Bloquear la demolición si la capacidad restante del edificio quedara por debajo de los internos asignados.
+- Suspender el cobro del alquiler del habitante durante la condena. El alquiler se vuelve a aplicar según la rutina habitual al salir de prisión.
+
+### 13.6 Compras automáticas
+
+- Evaluar cada siete días. Dar +0,3 si hubo intentos contra el propio edificio y +0,2 si hubo intentos contra otros edificios dentro de 10 casillas, en ambos casos durante los últimos 30 días. Sumar +0,1 si los adultos que viven en ese radio tienen un índice criminal medio ≥60. Restar 0,1 con cobertura policial.
+- Umbrales de riesgo de 0,30 para puerta, 0,40 para caja fuerte y 0,50 para alarma. La caja fuerte requiere además saldo superior a 500 ç de base indexados. Los precios de compra se actualizan por inflación.
+- Permitir una compra por edificio y evaluación. Las viviendas priorizan puerta y luego alarma. Los negocios priorizan caja fuerte, puerta y alarma. En una vivienda compartida paga íntegramente la familia residente con mayor saldo que pueda afrontar la compra. La mejora protege todo el edificio.
+
+### 13.7 Avisos, estadísticas y persistencia
+
+- Mostrar avisos rojos para delitos exitosos e intentos detectados. La opción de pausar con estos avisos empieza desactivada. El panel cuenta los intentos del día por tipo y señala cuáles se consumaron. Calcular la cobertura municipal sobre viviendas, comercios, industrias y edificios municipales existentes.
+- Conservar los últimos 50 incidentes para el panel. Mantener aparte los recuentos diarios y la última fecha de intento por edificio durante 30 días.
+- Guardar delitos y persecuciones en curso, condenas, desempleo, impactos sobre el bienestar y mejoras. Reconstruir cobertura, cachés y plazas ocupadas con las referencias del guardado. Los efectos de delitos resueltos se conservan sin volver a aplicarse. Las partidas anteriores empiezan sin incidentes ni mejoras y adoptan los valores iniciales de las nuevas leyes.

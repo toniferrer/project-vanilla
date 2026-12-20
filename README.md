@@ -8,6 +8,7 @@ Simulación de ciudad en Godot. [project.godot](project.godot) configura el proy
 ProjectVanilla/
 ├── assets/
 ├── buildings/
+├── crime/
 ├── inhabitants/
 ├── laws/
 ├── saves/
@@ -107,11 +108,29 @@ ProjectVanilla/
 - [residential.gd](buildings/residential.gd) gestiona las plazas libres, las reservas para llegadas y la ocupación y restauración de residentes.
 - [park.gd](buildings/park.gd) define el módulo de parque y genera los senderos y la vegetación de los conjuntos conectados.
 - [central_bank.gd](buildings/central_bank.gd) define el módulo del Banco Central. En **Construir → Gobierno** se puede construir uno por ciudad por un precio base de 200 ç. Su presencia desbloquea **Economía** y al pulsar el edificio en el mapa se abre el panel.
+- [police_station.gd](buildings/police_station.gd) define los puestos y el radio de cobertura de la comisaría. [prison.gd](buildings/prison.gd) define la capacidad por módulo de la cárcel.
+- [security_camera.gd](buildings/security_camera.gd), [security_fence.gd](buildings/security_fence.gd) y [security_light.gd](buildings/security_light.gd) definen los módulos de seguridad y sus bonificaciones.
 - [industrial.gd](buildings/industrial.gd) define los puestos de trabajo y lleva el saldo y las existencias de cada negocio industrial. Cada turno produce 20 unidades. Al cierre del día abastece primero a las tiendas, exporta el excedente al mismo precio y paga el alquiler según el número de módulos.
 - [commercial.gd](buildings/commercial.gd) define el aforo y los puestos de trabajo con cupos independientes. Gestiona las existencias, la reposición local o importada y el margen bruto de las ventas de alimentos. Cada módulo nuevo aporta 150 unidades de comida sin coste de mercancía, también al ampliar una tienda. El alquiler se calcula según el número de módulos.
 - [service_queue.gd](buildings/service_queue.gd) registra los puestos de trabajo asignados y gestiona las plazas reservadas antes de viajar y la ocupación efectiva de los servicios de trabajo y compra.
 - Los tejados industriales muestran extractores. Las aspas giran cuando hay al menos un trabajador dentro de la fábrica.
 - [rounded_building.gdshader](buildings/rounded_building.gdshader) dibuja las cubiertas y fachadas según el tipo de edificio y el zoom. Los módulos de un mismo conjunto comparten variante. El shader también dibuja los remates y las entradas y redondea el perfil exterior de los edificios y de la vista previa.
+
+### Criminalidad y seguridad
+
+- [PCR-SYSTEM-SPEC.md](PCR-SYSTEM-SPEC.md) documenta el diseño y las reglas aprobadas.
+- [crime_system.gd](crime/crime_system.gd) coordina el índice diario, los delitos, las persecuciones y las condenas. Al cierre se decide quién intentará delinquir y al mediodía se elige el objetivo. La simulación admite como máximo cinco delitos o huidas simultáneos.
+- [security_manager.gd](crime/security_manager.gd) indexa los módulos de seguridad y conserva los niveles calculados por edificio.
+- [police_manager.gd](crime/police_manager.gd) calcula los cupos de patrullas y la cobertura.
+- [security_panel.tscn](ui/panels/security_panel.tscn) y [security_panel.gd](ui/panels/security_panel.gd) muestran los avisos, las estadísticas y el historial de seguridad.
+- [prison_panel.tscn](ui/panels/prison_panel.tscn) y [prison_panel.gd](ui/panels/prison_panel.gd) muestran la ocupación y las condenas restantes en el inspector de una cárcel.
+- [security_overlay.gd](ui/security_overlay.gd) dibuja los radios y los marcadores de seguridad y aplica el tinte a los edificios de la vista.
+- En **Construir → Servicios** están las cámaras, las vallas y los focos. En **Construir → Gobierno** están las comisarías y las cárceles. **Seguridad** abre las estadísticas y el escudo alterna la vista sobre el mapa.
+- Los edificios privados compran sus propias mejoras cada siete días si el riesgo y sus fondos lo permiten. El jugador puede comprar las mejoras municipales desde el inspector. Los precios de construcción, las mejoras, las multas y la alimentación en prisión siguen el índice de precios.
+- La familia conserva la plaza de la persona encarcelada y deja de pagar el alquiler de esa plaza mientras dure la condena.
+- [crime.gd](crime/crime.gd) define los tipos de delito y los datos de un incidente.
+- [criminal_profile.gd](crime/criminal_profile.gd) reúne el índice, la habilidad, el estado y los antecedentes individuales.
+- [security_upgrades.gd](crime/security_upgrades.gd) registra las mejoras instaladas y suma sus bonificaciones de seguridad.
 
 ### Leyes municipales
 
@@ -159,6 +178,7 @@ ProjectVanilla/
 - [save_games.gd](saves/save_games.gd) lista y escribe los guardados JSON versionados, codifica referencias a puntos y entrega al mapa el estado de la ciudad al cargar.
 - [save_validation.gd](saves/save_validation.gd) valida la estructura del guardado y las referencias entre entidades.
 - [city_snapshot.gd](saves/city_snapshot.gd) captura las entidades y restaura las cuentas y las referencias de los trayectos.
+- El formato 3 guarda la criminalidad, las mejoras, las persecuciones pendientes y las condenas. Al cargar se reconstruyen la cobertura y las plazas de cárcel. Se pueden seguir abriendo los formatos 1 y 2, que empiezan sin incidentes ni mejoras de seguridad.
 - Los guardados nuevos comparten una tabla de secuencias de puntos entre los trayectos al trabajo, los viajes activos y las visitas frecuentes. El viaje activo indica el siguiente punto por su índice. Los archivos auxiliares `.json.meta` permiten listar las partidas y se regeneran a partir del guardado si faltan o han quedado desactualizados. Las partidas anteriores se pueden cargar y su ficha se genera al listarlas por primera vez.
 - Los archivos de las ciudades se guardan en `user://saves/`, dentro de los datos de usuario de Godot. Cada ciudad tiene su propio identificador y se guarda desde **Partida → Guardar partida**. La pantalla de carga restaura las rutas guardadas y adelanta el cálculo de las pendientes para habitantes que ya van de camino y turnos que empiezan en la próxima media hora del juego. La preparación tiene un límite de 1,5 segundos. Las solicitudes que sigan pendientes continúan en segundo plano.
 - Al cargar se conservan la infraestructura, la economía, el bienestar y el progreso diario. Los habitantes retoman su posición, trayecto y actividad, incluido el tiempo que les queda de trabajo, compra, visita o sueño. Las partidas anteriores sin estos datos restauran a los residentes en casa. Los recién llegados que aún van de camino conservan su posición y su plaza reservada. Los residentes que se marchan retoman su marcha hacia la conexión exterior. Si acumulan más de 20 segundos consecutivos de simulación bloqueados, salen del mapa y liberan su plaza. El contador se conserva al guardar y cargar.

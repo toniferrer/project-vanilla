@@ -27,6 +27,7 @@ instance uniform float roof_variant = 0.0;
 instance uniform vec2 entrance_direction = vec2(0.0);
 instance uniform bool highlighted = false;
 instance uniform bool industrial_roof_active = false;
+instance uniform vec4 security_tint : source_color = vec4(0.0);
 
 varying vec2 local_position;
 
@@ -227,4 +228,5 @@ void fragment() {
 		}
 		COLOR.rgb = surface;
 	}
+	COLOR.rgb = mix(COLOR.rgb, security_tint.rgb, security_tint.a);
 }

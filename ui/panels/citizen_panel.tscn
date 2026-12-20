@@ -75,3 +75,25 @@ max_value = 1.0
 step = 1.0
 show_percentage = false
 accessibility_name = "Alimentación de hoy"
+
+[node name="Record" type="VBoxContainer" parent="Details"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Details/Record"]
+layout_mode = 2
+text = "Antecedentes"
+
+[node name="RecordDetails" type="Label" parent="Details/Record"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="RecordMeter" type="ProgressBar" parent="Details/Record"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 8)
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"HudWellbeingMeter"
+show_percentage = false
+accessibility_name = "Índice criminal"

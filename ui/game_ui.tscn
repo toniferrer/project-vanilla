@@ -64,12 +64,13 @@ layout_mode = 2
 horizontal_scroll_mode = 0
 vertical_scroll_mode = 0
 
-[node name="Messages" type="Label" parent="Notifications/WarningSurface/Scroll" unique_id=2010331794]
+[node name="Messages" type="RichTextLabel" parent="Notifications/WarningSurface/Scroll" unique_id=2010331794]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_type_variation = &"StatLabel"
-theme_override_font_sizes/font_size = 18
-horizontal_alignment = 1
+theme_override_font_sizes/normal_font_size = 18
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
 autowrap_mode = 2
 
 [node name="HUD" type="HBoxContainer" parent="." unique_id=1666511893]
@@ -193,19 +194,6 @@ offset_right = 16.0
 offset_bottom = -22.0
 grow_vertical = 0
 theme = ExtResource("2_theme")
-
-[node name="WikiButtonPanel" type="PanelContainer" parent="PolicyButtons"]
-material = SubResource("GlassMaterial")
-layout_mode = 2
-
-[node name="WikiButton" type="Button" parent="PolicyButtons/WikiButtonPanel"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 31)
-layout_mode = 2
-tooltip_text = "Abrir la guía del juego"
-theme_type_variation = &"HUDButton"
-toggle_mode = true
-text = "Wiki"
 
 [node name="LawsButtonPanel" type="PanelContainer" parent="PolicyButtons" unique_id=1986737515]
 material = SubResource("GlassMaterial")
@@ -405,6 +393,21 @@ grow_horizontal = 0
 mouse_filter = 2
 theme = ExtResource("2_theme")
 theme_override_constants/separation = 8
+
+[node name="WikiButtonPanel" type="PanelContainer" parent="RightHUD"]
+material = SubResource("GlassMaterial")
+layout_mode = 2
+size_flags_vertical = 0
+
+[node name="WikiButton" type="Button" parent="RightHUD/WikiButtonPanel"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 31)
+layout_mode = 2
+size_flags_vertical = 0
+tooltip_text = "Abrir la guía del juego"
+theme_type_variation = &"HUDButton"
+toggle_mode = true
+text = "Wiki"
 
 [node name="SessionPanel" type="PanelContainer" parent="RightHUD" unique_id=2055314854]
 material = SubResource("GlassMaterial")

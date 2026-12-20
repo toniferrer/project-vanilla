@@ -9,15 +9,24 @@ const Currency := preload("res://world/economy/currency.gd")
 const CONSTRUCTION_COST := 10 * Currency.UNIT
 
 # Los valores coinciden con los identificadores de las partidas guardadas.
-enum Kind { RESIDENTIAL = 0, INDUSTRIAL = 1, COMMERCIAL = 2, CENTRAL_BANK = 3 }
+enum Kind { RESIDENTIAL = 0, INDUSTRIAL = 1, COMMERCIAL = 2, CENTRAL_BANK = 3,
+	POLICE_STATION = 4, PRISON = 5, SECURITY_CAMERA = 6, SECURITY_FENCE = 7, SECURITY_LIGHT = 8 }
 
-const COLORS := [Color.RED, Routes.WORK_COLOR, Routes.FOOD_COLOR, Color("#b99b62")]
-const OPENING_RANGES := [Vector2i.ZERO, Vector2i(420, 540), Vector2i(540, 660)]
+const COLORS := [Color.RED, Routes.WORK_COLOR, Routes.FOOD_COLOR, Color("#b99b62"),
+	Color("#6495bf"), Color("#7d768b"), Color("#8ab2ab"), Color("#9ca5af"), Color("#b3a873")]
+const SECURITY_CONSTRUCTION_COSTS := [150, 200, 30, 10, 15]
+const SecurityUpgrades := preload("res://crime/security_upgrades.gd")
+const OPENING_RANGES := {
+	Kind.INDUSTRIAL: Vector2i(420, 540),
+	Kind.COMMERCIAL: Vector2i(540, 660),
+	Kind.POLICE_STATION: Vector2i(420, 540),
+}
 
 var entrance_turns := 0
 var opening_minute := 0
 var routes: Routes
 var service: ServiceQueue
+var security_upgrades := SecurityUpgrades.new()
 var _entrance: Polygon2D
 var _group_capacity := 0
 var _group_job_capacity := 0
@@ -28,6 +37,8 @@ func kind() -> Kind:
 
 
 static func construction_cost(building_kind: Kind) -> int:
+	if building_kind >= Kind.POLICE_STATION:
+		return SECURITY_CONSTRUCTION_COSTS[building_kind - Kind.POLICE_STATION] * Currency.UNIT
 	return 200 * Currency.UNIT if building_kind == Kind.CENTRAL_BANK else CONSTRUCTION_COST
 
 
@@ -128,13 +139,16 @@ func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dict
 		"position": [position.x, position.y], "kind": kind(),
 		"entrance": indices[_entrance], "entrance_turns": entrance_turns, "residents": residents,
 	}
-	if _entrance == self and is_business(kind()):
+	if _entrance == self and OPENING_RANGES.has(kind()):
 		state["opening_minute"] = opening_minute
+	var upgrades := security_upgrades.save_state()
+	if not upgrades.is_empty():
+		state["security_upgrades"] = upgrades
 	return state
 
 
 func restore_opening_minute(state: Dictionary) -> void:
-	if not is_business(kind()):
+	if not OPENING_RANGES.has(kind()):
 		return
 	if state.has("opening_minute"):
 		opening_minute = int(state.opening_minute)

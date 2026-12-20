@@ -1,0 +1,79 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/panels/security_panel.gd" id="1"]
+[ext_resource type="Theme" path="res://ui/glass_theme.tres" id="2"]
+
+[node name="SecurityPanel" type="PanelContainer"]
+visible = false
+offset_left = 16.0
+offset_top = 150.0
+offset_right = 384.0
+theme = ExtResource("2")
+script = ExtResource("1")
+
+[node name="Content" type="VBoxContainer" parent="."]
+layout_mode = 2
+
+[node name="Header" type="HBoxContainer" parent="Content"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Content/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Seguridad ciudadana"
+
+[node name="Close" type="Button" parent="Content/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Cerrar"
+
+[node name="Scroll" type="ScrollContainer" parent="Content"]
+custom_minimum_size = Vector2(335, 360)
+horizontal_scroll_mode = 0
+layout_mode = 2
+
+[node name="Body" type="VBoxContainer" parent="Content/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="IndexLabel" type="Label" parent="Content/Scroll/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Index" type="ProgressBar" parent="Content/Scroll/Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 12)
+layout_mode = 2
+show_percentage = false
+
+[node name="CoverageLabel" type="Label" parent="Content/Scroll/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Coverage" type="ProgressBar" parent="Content/Scroll/Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 12)
+layout_mode = 2
+show_percentage = false
+
+[node name="Population" type="Label" parent="Content/Scroll/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Today" type="Label" parent="Content/Scroll/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="PauseAlerts" type="CheckBox" parent="Content/Scroll/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Pausar con avisos de delitos"
+
+[node name="HistoryTitle" type="Label" parent="Content/Scroll/Body"]
+layout_mode = 2
+text = "Últimos delitos"
+
+[node name="History" type="Label" parent="Content/Scroll/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 2
