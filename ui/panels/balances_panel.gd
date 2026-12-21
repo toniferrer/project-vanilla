@@ -31,7 +31,7 @@ func update_daily_balances(transport: int, rent: int, transport_yesterday: int, 
 	%TransportYesterday.text = BalanceText.format_balance(self, transport_yesterday, true, true)
 	for id in _law_balance_rows:
 		var cells: Array = _law_balance_rows[id]
-		var active: bool = _balance_laws.active_value(id) != null
+		var active: bool = id == CityLaws.POLICE_WAGE or _balance_laws.active_value(id) != null
 		for cell: Control in cells:
 			cell.visible = active
 		if not active:

@@ -14,6 +14,7 @@ signal leave_requested(save_first: bool)
 signal building_panel_closed
 signal building_residents_requested
 signal citizen_changed(citizen: Building.Inhabitant)
+signal negative_family_selected(family: Building.Inhabitant.Family)
 
 const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const BalancesPanel := preload("res://ui/panels/balances_panel.gd")
@@ -46,9 +47,11 @@ var _security_build_titles: Dictionary[Building.Kind, String] = {}
 var _security_panel: PanelContainer
 var _security_legend: PanelContainer
 var _security_button: Button
-var _overlay_button: Button
 var _overlay_status: Label
 var _security_city: Node2D
+
+var _negative_family_count := 0
+var _negative_families: Array[Dictionary] = []
 
 @onready var _hud: HBoxContainer = $HUD
 @onready var _wealth_stat: RichTextLabel = %WealthStat
@@ -103,6 +106,7 @@ func _ready() -> void:
 	_building_panel.resident_selected.connect(open_citizen_panel)
 	_citizen_panel.citizen_changed.connect(citizen_changed.emit)
 	%PopulationAgeToggle.toggled.connect(_toggle_population_ages)
+	%NegativeBalancesToggle.toggled.connect(_toggle_negative_families)
 	_laws_panel.close_requested.connect(close_laws)
 	update_population_age_counts(PackedInt32Array([0, 0, 0, 0, 0]))
 	update_average_wealth(0.0)
@@ -138,13 +142,20 @@ func update_city_notifications(housing_shortage: bool, stock_warnings: PackedStr
 	$Notifications.update_city_warnings(housing_shortage, stock_warnings)
 
 
+func show_crime_approach(crime_type: int, minute: int, destination: Vector2) -> void:
+	_show_crime_notification("Sospechoso salió hacia el objetivo · %s" % CrimeSystem.CRIME_NAMES[crime_type], minute, destination)
+
+
 func show_crime_alert(entry: Dictionary) -> void:
 	var title: String = CrimeSystem.CRIME_NAMES[int(entry.type)]
 	if not entry.success:
 		title = "Intento frustrado · %s" % title
-	var point := SaveGames.read_vector(entry.location)
+	_show_crime_notification(title, int(entry.minute), SaveGames.read_vector(entry.location))
+
+
+func _show_crime_notification(title: String, minute: int, point: Vector2) -> void:
 	$Notifications.show_crime_alert(title, "%02d:%02d · Casilla %d, %d" % [
-		int(entry.minute) / 60, int(entry.minute) % 60, floori(point.x / 48.0), floori(point.y / 48.0)])
+		minute / 60, minute % 60, floori(point.x / 48.0), floori(point.y / 48.0)])
 	if pauses_on_crime_alert():
 		%PauseSimulation.button_pressed = true
 
@@ -156,14 +167,19 @@ func bind_security(city: Node2D, overlay: SecurityOverlay) -> void:
 	_security_panel = SecurityPanel.instantiate()
 	_security_panel.material = glass
 	add_child(_security_panel)
-	_security_button = _make_security_hud_button("Seguridad", "Abrir estadísticas de seguridad", glass)
-	_security_panel.close_requested.connect(func() -> void: _security_button.button_pressed = false)
-	_security_button.toggled.connect(func(enabled: bool) -> void:
-		_security_panel.visible = enabled
-		refresh_security())
-	_overlay_button = _make_security_hud_button("⛨", "Mostrar vista de seguridad", glass)
+	var surface := PanelContainer.new()
+	surface.material = glass
+	$SecurityButtons.add_child(surface)
+	_security_button = Button.new()
+	_security_button.text = "Seguridad"
+	_security_button.tooltip_text = "Mostrar estadísticas y mapa de seguridad"
+	_security_button.theme_type_variation = &"HUDButton"
+	_security_button.toggle_mode = true
+	_security_button.custom_minimum_size = Vector2(32.0, 31.0)
+	surface.add_child(_security_button)
+	_security_panel.close_requested.connect(_close_security)
 	_security_legend = PanelContainer.new()
-	_security_legend.theme = $PolicyButtons.theme
+	_security_legend.theme = $SecurityButtons.theme
 	_security_legend.material = glass
 	add_child(_security_legend)
 	var content := VBoxContainer.new()
@@ -176,7 +192,7 @@ func bind_security(city: Node2D, overlay: SecurityOverlay) -> void:
 	header.add_child(title)
 	var close := Button.new()
 	close.text = "Cerrar"
-	close.pressed.connect(func() -> void: _overlay_button.button_pressed = false)
+	close.pressed.connect(_close_security)
 	header.add_child(close)
 	var legend := RichTextLabel.new()
 	legend.bbcode_enabled = true
@@ -199,10 +215,11 @@ func bind_security(city: Node2D, overlay: SecurityOverlay) -> void:
 	_overlay_status = Label.new()
 	content.add_child(_overlay_status)
 	_security_legend.hide()
-	_overlay_button.toggled.connect(func(enabled: bool) -> void:
+	_security_button.toggled.connect(func(enabled: bool) -> void:
 		if enabled:
 			city.prepare_security_overlay()
 		overlay.set_active(enabled)
+		_security_panel.visible = enabled
 		_security_legend.visible = enabled
 		refresh_security()
 		_fit_security_panels.call_deferred())
@@ -210,18 +227,9 @@ func bind_security(city: Node2D, overlay: SecurityOverlay) -> void:
 	_fit_security_panels()
 
 
-func _make_security_hud_button(title: String, hint: String, glass: Material) -> Button:
-	var surface := PanelContainer.new()
-	surface.material = glass
-	$PolicyButtons.add_child(surface)
-	var button := Button.new()
-	button.text = title
-	button.tooltip_text = hint
-	button.theme_type_variation = &"HUDButton"
-	button.toggle_mode = true
-	button.custom_minimum_size = Vector2(32.0, 31.0)
-	surface.add_child(button)
-	return button
+func _close_security() -> void:
+	_security_button.button_pressed = false
+	_security_button.grab_focus()
 
 
 func _fit_security_panels() -> void:
@@ -285,9 +293,63 @@ func update_unemployment(total: int) -> void:
 	$Notifications.update_job_shortage(maxi(0, -total))
 
 
-func update_negative_balances_yesterday(total: int) -> void:
-	var count_text := str(total) if total >= 0 else "—"
-	%NegativeBalancesYesterday.text = count_text
+func update_negative_balances_yesterday(total: int, families: Array[Dictionary]) -> void:
+	_negative_family_count = total
+	_negative_families = families
+	_toggle_negative_families(%NegativeBalancesToggle.button_pressed)
+
+
+func _toggle_negative_families(expanded: bool) -> void:
+	var count_text := Currency.format_whole(_negative_family_count) if _negative_family_count >= 0 else "—"
+	%NegativeBalancesToggle.text = "%s Familias con saldo negativo ayer · %s" % ["▾" if expanded else "▸", count_text]
+	%NegativeFamiliesDetails.visible = expanded
+	for row in %NegativeFamiliesList.get_children():
+		%NegativeFamiliesList.remove_child(row)
+		row.queue_free()
+	if not expanded:
+		return
+	%NegativeFamiliesScroll.visible = not _negative_families.is_empty()
+	%NegativeFamiliesMessage.visible = _negative_families.is_empty()
+	if _negative_families.is_empty():
+		%NegativeFamiliesMessage.text = (
+			"Ninguna familia cerró el día con saldo negativo." if _negative_family_count == 0
+			else "El desglose de ayer no está disponible."
+		)
+		return
+	for entry in _negative_families:
+		var button := Button.new()
+		button.custom_minimum_size.y = 36
+		button.theme_type_variation = &"HUDButton"
+		button.tooltip_text = entry.names
+		button.disabled = entry.family == null
+		if button.disabled:
+			button.tooltip_text += "\nEsta familia ya no reside en la ciudad."
+		button.pressed.connect(negative_family_selected.emit.bind(entry.family))
+		%NegativeFamiliesList.add_child(button)
+
+		var row := HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		button.add_child(row)
+		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		row.offset_left = 10
+		row.offset_right = -10
+
+		var names := Label.new()
+		names.text = entry.names
+		names.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(names)
+
+		var balance := Label.new()
+		balance.text = Currency.format_amount(entry.balance, true)
+		balance.add_theme_color_override("font_color", BalanceText.balance_color(button, entry.balance))
+		row.add_child(balance)
+	%NegativeFamiliesScroll.custom_minimum_size.y = minf(136.0, %NegativeFamiliesList.get_combined_minimum_size().y)
+
+
+func show_unavailable_family() -> void:
+	%NegativeFamiliesMessage.text = "Esta familia ya no reside en la ciudad."
+	%NegativeFamiliesMessage.show()
 
 
 func _toggle_population_ages(expanded: bool) -> void:
@@ -517,9 +579,11 @@ func close_tram_panel(line: TramLine = null) -> bool:
 	return _tram_panel.close(line)
 
 
-func open_building_panel() -> void:
+func open_building_panel(family: Building.Inhabitant.Family = null) -> void:
 	close_tram_panel()
-	_building_panel.open()
+	if family != null:
+		_close_hud_popovers()
+	_building_panel.open(family)
 
 
 func close_building_panel() -> bool:
@@ -567,6 +631,7 @@ func covers_pointer(viewport_position: Vector2) -> bool:
 		or $RightHUD/WikiButtonPanel.get_global_rect().has_point(viewport_position)
 		or $RightHUD/SessionPanel.get_global_rect().has_point(viewport_position)
 		or $PolicyButtons.get_global_rect().has_point(viewport_position)
+		or $SecurityButtons.get_global_rect().has_point(viewport_position)
 		or (_economy_panel.visible and _economy_panel.get_global_rect().has_point(viewport_position))
 		or (_laws_panel.visible and _laws_panel.get_global_rect().has_point(viewport_position))
 		or (_wiki_panel.visible and _wiki_panel.get_global_rect().has_point(viewport_position))
@@ -608,6 +673,25 @@ func _request_build(kind_index: int) -> void:
 
 func _request_park() -> void:
 	park_requested.emit()
+
+
+func set_build_cost_preview(pointer: Vector2, cost: int) -> void:
+	var panel: PanelContainer = $BuildCostPreview
+	panel.visible = cost >= 0
+	if not panel.visible:
+		return
+	var label: Label = $BuildCostPreview/Total
+	var message := "Coste total · %s" % Currency.format_amount(cost)
+	if label.text != message:
+		label.text = message
+		panel.reset_size()
+	var viewport_size := get_viewport().get_visible_rect().size
+	var offset := Vector2(18, 18)
+	if pointer.x + offset.x + panel.size.x > viewport_size.x:
+		offset.x = -panel.size.x - offset.x
+	if pointer.y + offset.y + panel.size.y > viewport_size.y:
+		offset.y = -panel.size.y - offset.y
+	panel.position = (pointer + offset).clamp(Vector2.ZERO, (viewport_size - panel.size).max(Vector2.ZERO))
 
 
 func set_build_capacity_hint(placing: bool, kind: Building.Kind) -> void:
@@ -726,12 +810,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _close_wiki():
 			get_viewport().set_input_as_handled()
 			return
-		for button in [_security_button, _overlay_button]:
-			if button != null and button.button_pressed:
-				button.button_pressed = false
-				button.grab_focus()
-				get_viewport().set_input_as_handled()
-				return
+		if _security_button != null and _security_button.button_pressed:
+			_close_security()
+			get_viewport().set_input_as_handled()
+			return
 		for index in _hud_popovers.size():
 			if _hud_popovers[index].visible:
 				_set_hud_popover(index, false)

@@ -4,18 +4,25 @@ signal occupancy_changed(used: int)
 signal job_opening_changed
 
 var _capacity: int
+var _jobs_per_shift: int
 var _reserved: Dictionary[int, bool] = {}
 var _serving: Dictionary[int, bool] = {}
-var _employees: Dictionary[int, bool] = {}
+var reserved_food_units := 0
+var _food_reservations: Dictionary[int, int] = {}
+var _employees: Dictionary[int, int] = {}
+var _shift_counts := PackedInt32Array()
 
 
-func _init(capacity: int) -> void:
+func _init(capacity: int, shifts := 1, jobs_per_shift := -1) -> void:
 	_capacity = capacity
+	_jobs_per_shift = capacity if jobs_per_shift < 0 else jobs_per_shift
+	_shift_counts.resize(shifts)
 
 
-func set_capacity(capacity: int) -> void:
+func set_capacity(capacity: int, jobs_per_shift := -1) -> void:
 	var had_opening := has_job_opening()
 	_capacity = capacity
+	_jobs_per_shift = capacity if jobs_per_shift < 0 else jobs_per_shift
 	if had_opening != has_job_opening():
 		job_opening_changed.emit()
 	occupancy_changed.emit(_serving.size())
@@ -26,7 +33,7 @@ func has_available_place() -> bool:
 
 
 func has_job_opening() -> bool:
-	return _employees.size() < _capacity
+	return _least_staffed_shift() >= 0
 
 
 func assigned_jobs() -> int:
@@ -37,18 +44,62 @@ func serving_ids() -> Array[int]:
 	return _serving.keys()
 
 
-func assign_job(resident_id: int) -> void:
+func jobs_in_shift(shift: int) -> int:
+	return _shift_counts[shift]
+
+
+func employee_ids() -> Array[int]:
+	return _employees.keys()
+
+
+func job_shift(resident_id: int) -> int:
+	return _employees.get(resident_id, -1)
+
+
+func _least_staffed_shift() -> int:
+	var best := -1
+	var fewest := _jobs_per_shift
+	for shift in _shift_counts.size():
+		if _shift_counts[shift] < fewest:
+			best = shift
+			fewest = _shift_counts[shift]
+	return best
+
+
+func assign_job(resident_id: int, preferred_shift := -1) -> int:
+	if _employees.has(resident_id):
+		return _employees[resident_id]
+	var shift := preferred_shift
+	if shift < 0 or shift >= _shift_counts.size() or _shift_counts[shift] >= _jobs_per_shift:
+		shift = _least_staffed_shift()
+	if shift < 0:
+		return -1
 	var had_opening := has_job_opening()
-	_employees[resident_id] = true
+	_employees[resident_id] = shift
+	_shift_counts[shift] += 1
 	if had_opening != has_job_opening():
 		job_opening_changed.emit()
+	return shift
 
 
 func release_job(resident_id: int) -> void:
+	var shift := job_shift(resident_id)
+	if shift < 0:
+		return
 	var had_opening := has_job_opening()
 	_employees.erase(resident_id)
+	_shift_counts[shift] -= 1
 	if had_opening != has_job_opening():
 		job_opening_changed.emit()
+
+
+func job_exceeds_capacity(resident_id: int) -> bool:
+	var shift := job_shift(resident_id)
+	return shift >= 0 and _shift_counts[shift] > _jobs_per_shift
+
+
+func can_offer_job() -> bool:
+	return has_job_opening() and (_shift_counts.size() > 1 or has_available_place())
 
 
 func try_reserve(resident_id: int) -> bool:
@@ -83,7 +134,22 @@ func restore_place(id: int, admitted: bool) -> void:
 		_reserved[id] = true
 
 
+func food_reserved_by(resident_id: int) -> int:
+	return _food_reservations.get(resident_id, 0)
+
+
+func reserve_food(resident_id: int, units: int) -> void:
+	reserved_food_units += units - food_reserved_by(resident_id)
+	_food_reservations[resident_id] = units
+
+
+func release_food(resident_id: int) -> void:
+	reserved_food_units -= food_reserved_by(resident_id)
+	_food_reservations.erase(resident_id)
+
+
 func release(resident_id: int) -> void:
+	release_food(resident_id)
 	_reserved.erase(resident_id)
 	if _serving.erase(resident_id):
 		occupancy_changed.emit(_serving.size())

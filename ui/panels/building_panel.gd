@@ -10,6 +10,7 @@ const Building := preload("res://buildings/building.gd")
 const CityEconomy := preload("res://world/economy/city_economy.gd")
 const Industry := preload("res://buildings/industrial.gd")
 const Commerce := preload("res://buildings/commercial.gd")
+const PoliceStation := preload("res://buildings/police_station.gd")
 const SecurityManager := preload("res://crime/security_manager.gd")
 const PrisonPanel := preload("res://ui/panels/prison_panel.tscn")
 const BUILDING_TITLES := ["Vivienda", "Industria", "Comercio", "Banco Central", "Comisaría",
@@ -18,6 +19,7 @@ const BUILDING_CAPTIONS := ["Ocupación", "Capacidad", "En atención", "", "En t
 
 var _building_icons: Array[Texture2D] = []
 var _building_residents_loaded := false
+var _selected_family: Building.Inhabitant.Family
 var _economy: CityEconomy
 var _build_controls: Control
 var _city: Node2D
@@ -28,6 +30,9 @@ var _security_meter: ProgressBar
 var _security_level: Label
 var _upgrade_rows: Dictionary[String, Button] = {}
 var _prison_panel: VBoxContainer
+var _work_shifts: VBoxContainer
+var _shift_buttons: Array[Button] = []
+var _shift_rosters: Array[Label] = []
 
 
 func configure(economy: CityEconomy, build_controls: Control) -> void:
@@ -50,6 +55,28 @@ func _ready() -> void:
 	%ResidentList.meta_clicked.connect(_on_resident_clicked)
 	get_viewport().size_changed.connect(_fit_building_panel)
 	var body: VBoxContainer = %Body
+	_work_shifts = VBoxContainer.new()
+	body.add_child(_work_shifts)
+	_work_shifts.hide()
+	for shift in Building.Inhabitant.POLICE_SHIFT_COUNT:
+		var card := PanelContainer.new()
+		card.theme_type_variation = &"CompactPanelGroup"
+		_work_shifts.add_child(card)
+		var content := VBoxContainer.new()
+		card.add_child(content)
+		var toggle := Button.new()
+		toggle.toggle_mode = true
+		toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		content.add_child(toggle)
+		_shift_buttons.append(toggle)
+		var roster := Label.new()
+		roster.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		roster.hide()
+		content.add_child(roster)
+		_shift_rosters.append(roster)
+		toggle.toggled.connect(func(expanded: bool) -> void:
+			roster.visible = expanded
+			_fit_building_panel.call_deferred())
 	_prison_panel = PrisonPanel.instantiate()
 	body.add_child(_prison_panel)
 	_security_toggle = Button.new()
@@ -78,12 +105,16 @@ func _ready() -> void:
 		_fit_building_panel.call_deferred())
 
 
-func open() -> void:
+func open(family: Building.Inhabitant.Family = null) -> void:
+	_selected_family = family
 	_security_toggle.button_pressed = false
+	for toggle in _shift_buttons:
+		toggle.button_pressed = false
 	_building_residents_loaded = false
 	%ResidentList.text = ""
-	%ResidentsToggle.set_pressed_no_signal(false)
-	_on_residents_toggled(false)
+	var show_family := family != null
+	%ResidentsToggle.set_pressed_no_signal(show_family)
+	_on_residents_toggled(show_family)
 	show()
 	%Scroll.scroll_vertical = 0
 
@@ -106,7 +137,8 @@ func _on_residents_toggled(expanded: bool) -> void:
 	if expanded and not _building_residents_loaded:
 		residents_requested.emit()
 	%ResidentList.visible = expanded
-	%ResidentsToggle.text = "▾ Habitantes" if expanded else "▸ Habitantes"
+	var caption := "Familia" if _selected_family != null else "Habitantes"
+	%ResidentsToggle.text = "%s %s" % ["▾" if expanded else "▸", caption]
 	_fit_building_panel.call_deferred()
 
 
@@ -118,6 +150,9 @@ func refresh_residents() -> void:
 
 
 func update_residents(residents: Array[Building.Inhabitant]) -> void:
+	if _selected_family != null:
+		residents = residents.filter(func(resident: Building.Inhabitant) -> bool:
+			return resident.family == _selected_family)
 	var rows := PackedStringArray()
 	if residents.is_empty():
 		rows.append("Sin habitantes")
@@ -148,7 +183,7 @@ func update_residents(residents: Array[Building.Inhabitant]) -> void:
 func update_details(building: Building, rent_rate: int, wage: int) -> void:
 	var kind := building.kind()
 	var capacity := building.group_capacity()
-	var used := building.group_occupancy()
+	var used: int = building.officers_on_duty() if building is PoliceStation else building.group_occupancy()
 	%BuildingTitle.text = BUILDING_TITLES[kind]
 	%BuildingIcon.texture = _building_icons[kind] if kind < _building_icons.size() else null
 	%BuildingCapacityCaption.text = BUILDING_CAPTIONS[kind]
@@ -163,10 +198,9 @@ func update_details(building: Building, rent_rate: int, wage: int) -> void:
 		%BuildingJobs.text = "%d / %d" % [employment.assigned_jobs(), building.group_job_capacity()]
 	%BusinessToday.visible = Building.is_business(kind)
 	%BusinessYesterday.visible = Building.is_business(kind)
-	%BusinessOpening.visible = employment != null
+	_work_shifts.visible = employment != null
 	if employment != null:
-		var minute := building.opening_minute
-		%BusinessOpening.text = "Abre a las %02d:%02d" % [minute / 60, minute % 60]
+		_update_work_shifts(building, employment)
 	if building is Industry:
 		_update_industry_details(building, rent_rate, wage)
 	elif building is Commerce:
@@ -176,6 +210,44 @@ func update_details(building: Building, rent_rate: int, wage: int) -> void:
 		_prison_panel.refresh(building, _city._crime.imprisoned)
 	_update_security(building)
 	_fit_building_panel.call_deferred()
+
+
+func _update_work_shifts(building: Building, employment: Building.ServiceQueue) -> void:
+	var shift_count := building.employment_shift_count()
+	for shift in _shift_buttons.size():
+		var toggle := _shift_buttons[shift]
+		toggle.get_parent().get_parent().visible = shift < shift_count
+		if shift >= shift_count:
+			continue
+		var start := building.work_shift_start(shift) / 60
+		var end := (start + Building.Inhabitant.WORK_SHIFT_MINUTES / 60) % 24
+		var arrow := "▾" if toggle.button_pressed else "▸"
+		toggle.text = "%s  %02d:00–%02d:00   %d / %d" % [
+			arrow, start, end, employment.jobs_in_shift(shift), building.jobs_per_shift()]
+	if not _shift_buttons.any(func(toggle: Button) -> bool: return toggle.button_pressed and toggle.is_visible_in_tree()):
+		return
+	var rosters: Array[PackedStringArray] = [PackedStringArray(), PackedStringArray(), PackedStringArray()]
+	var is_station := building is PoliceStation
+	var responding: Dictionary = _city._crime._responding_officers() if is_station and _city != null else {}
+	for id in employment.employee_ids():
+		var shift := employment.job_shift(id)
+		if not _shift_buttons[shift].button_pressed:
+			continue
+		var worker := instance_from_id(id) as Building.Inhabitant
+		if not is_instance_valid(worker) or worker.is_queued_for_deletion():
+			continue
+		var status := "Fuera de turno"
+		if worker.duty_workplace() == building:
+			status = "De servicio" if is_station else "En turno"
+			if responding.has(worker):
+				status = "Atendiendo un aviso"
+			elif is_station and _city != null and _city._police.is_patrolling(worker):
+				status = "Patrullando"
+		rosters[shift].append("%s · %s" % [worker.full_name, status])
+	for shift in shift_count:
+		if _shift_buttons[shift].button_pressed:
+			rosters[shift].sort()
+			_shift_rosters[shift].text = "Sin personal asignado" if rosters[shift].is_empty() else "\n".join(rosters[shift])
 
 
 func _update_security(building: Building) -> void:

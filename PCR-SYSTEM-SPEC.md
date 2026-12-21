@@ -494,12 +494,12 @@ func _ready() -> void:
 	building_type = "police_station"
 	display_name = "Comisaría"
 	base_price = 150_00  # 150 ç
-	job_slots = 4  # 4 policías por módulo
+	job_slots = 12  # Cuatro policías por módulo en cada uno de los tres turnos.
 	unc is_zone_covered(pos: Vector2) -> bool:
 	return global_position.distance_to(pos) <= COVERAGE_RADIUS * 48
 ```
 
-Los policías son habitantes normales con empleo en la comisaría. Tienen rutina de patrulla en vez de trabajar en un edificio.
+Los policías son habitantes normales con empleo en la comisaría. Los turnos fijos son de 06:00 a 14:00, de 14:00 a 22:00 y de 22:00 a 06:00. El turno nocturno conserva la asignación y el servicio al cambiar de día. Los agentes de turno pueden salir de patrulla según el cupo legal.
 
 ### 5.10 Cárcel
 
@@ -697,16 +697,27 @@ func add_upgrade(name: String) -> void:
 	default: false
 },
 {
-	id: "police_funding",
+	id: "police_patrol_quota",
 	scope: "Seguridad",
-	title: "Financiación policial",
-	description: "Porcentaje del presupuesto municipal dedicado a la policía. Afecta al número de patrullas.",
+	title: "Policías destinados a patrullar",
+	description: "Máximo de policías que pueden patrullar a la vez por módulo de comisaría.",
 	type: "numeric",
-	min: 0, max: 100, step: 5,
-	format: "%d %%",
-	default: 50
+	min: 0, max: 4, step: 1,
+	format: "%d por módulo",
+	default: 2
+},
+{
+	id: "police_wage",
+	scope: "Seguridad",
+	title: "Sueldo policial por turno",
+	type: "numeric",
+	min: 0, max: 2000, step: 1,
+	format: "currency",
+	default: 500
 }
 ```
+
+El sueldo policial se expresa en céntimos de ç y respeta el salario mínimo general. Si se deroga, se aplica el sueldo base indexado. La financiación de partidas anteriores se convierte en un cupo por módulo al dividir el porcentaje entre 25 y redondear hacia arriba.
 
 ---
 
@@ -1130,12 +1141,12 @@ Al cierre diario se decide quién intentará delinquir. Se elige el objetivo a l
 
 ### 13.4 Policía
 
-- Mantener cuatro puestos por módulo. El límite de patrullas por comisaría es el menor entre los agentes de turno y el redondeo hacia arriba de puestos × financiación / 100. Al 0 % no hay patrullas. La comisaría cubre un radio de 20 casillas si tiene un agente patrullando o respondiendo. Aplicar las reglas de jornada y salario existentes y pagar los turnos completados con fondos municipales.
+- Cada módulo tiene 12 puestos repartidos entre tres turnos. El límite de patrullas por comisaría es el menor entre los agentes de turno y el cupo legal por módulo multiplicado por el número de módulos. Al fijar el cupo en cero, se suspenden las patrullas. El ayuntamiento paga los turnos completados y la cobertura habitual se calcula en un radio de 20 casillas cuando hay agentes destinados a patrullar.
 - Durante el turno, patrullar hasta cuatro puntos peatonales accesibles, uno por cuadrante. Reutilizar las rutas, con permiso para atravesar vallas. Los agentes conservan el turno mientras responden.
 - Un agente a tres casillas o menos puede presenciar el intento. Una cámara dentro de sus ocho casillas o una alarma conectada avisa al agente disponible de turno más cercano dentro de 20 casillas. La alarma del Banco Central moviliza a todos los agentes de turno. Registrar por separado testigo policial y aviso.
 - Un intento detectado inicia una huida tras resolver el delito. Un fallo sin detección devuelve al habitante a su rutina. La patrulla detiene al autor al acercarse a una casilla antes de 30 minutos de juego. Al vencer el plazo escapa. La huida ocupa una de las cinco plazas activas y el botín se aplica una sola vez.
 - Durante la persecución, el habitante se dirige a la conexión exterior. Si llega, abandona la ciudad con el dinero. Derogar la financiación equivale a financiar al 0 % y suspende las patrullas.
-- Al cruzar la conexión exterior, retirar del saldo familiar el importe exacto del botín del delito que provocó la persecución, aunque el saldo quede en negativo. Las comisarías empiezan sus turnos entre las 07:00 y las 09:00 con el mismo sistema que las industrias.
+- Al cruzar la conexión exterior, retirar del saldo familiar el importe exacto del botín del delito que provocó la persecución, aunque el saldo quede en negativo.
 
 ### 13.5 Sanciones y cárcel
 

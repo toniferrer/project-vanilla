@@ -11,6 +11,8 @@ const Park := preload("res://buildings/park.gd")
 const Currency := preload("res://world/economy/currency.gd")
 const CityEconomy := preload("res://world/economy/city_economy.gd")
 const MAX_ACTIVE_CRIMINALS := 5
+const OCCASIONAL_MIN_DAYS := 15
+const OCCASIONAL_MAX_DAYS := 30
 const TARGET_RADIUS := 20.0 * 48.0
 const HISTORY_LIMIT := 50
 const PERSONAL_SECURITY := 20.0
@@ -31,6 +33,8 @@ var history: Array[Dictionary] = []
 var counts_today := PackedInt32Array([0, 0, 0, 0, 0, 0, 0])
 var successful_today := PackedInt32Array([0, 0, 0, 0, 0, 0, 0])
 var scheduled: Array[Resident] = []
+var _next_occasional_day := 0
+var _current_day := 1
 var _last_minute := -1
 
 
@@ -46,6 +50,7 @@ func save_state(buildings: Dictionary, parks: Dictionary, residents: Dictionary)
 			"building": buildings.get(event.get("building"), -1), "park": parks.get(event.get("park"), -1),
 			"victim": _resident_key(event.get("victim"), residents),
 			"deadline": event.get("deadline", -1), "loot": event.crime.loot_amount, "success": event.crime.success,
+			"occasional": event.get("occasional", false),
 			"responders": _resident_keys(event.get("responders", []), residents)})
 	var sentences := []
 	for resident: Resident in imprisoned:
@@ -75,7 +80,7 @@ func save_state(buildings: Dictionary, parks: Dictionary, residents: Dictionary)
 	return {"history": history.duplicate(true), "today": Array(counts_today), "successful_today": Array(successful_today),
 		"scheduled": _resident_keys(scheduled, residents), "journeys": journeys, "sentences": sentences,
 		"rehabilitation": rehabilitation, "arrests": arrests, "attempts": attempts, "damage": damage,
-		"average_index": average_criminal_index}
+		"average_index": average_criminal_index, "next_occasional_day": _next_occasional_day}
 
 
 func _resident_key(resident: Variant, keys: Dictionary) -> String:
@@ -92,12 +97,14 @@ func _resident_keys(people: Array, keys: Dictionary) -> Array:
 
 
 func restore_state(state: Dictionary, buildings: Array, parks: Array, residents: Dictionary, map) -> void:
+	_current_day = int(map._day)
 	if state.is_empty():
 		return
 	history.assign(state.history)
 	counts_today = PackedInt32Array(state.today)
 	successful_today = PackedInt32Array(state.successful_today)
 	average_criminal_index = float(state.average_index)
+	_next_occasional_day = int(state.get("next_occasional_day", 0))
 	for key: String in state.scheduled:
 		scheduled.append(residents[key])
 	for key: String in state.arrests:
@@ -121,6 +128,8 @@ func restore_state(state: Dictionary, buildings: Array, parks: Array, residents:
 	for record: Dictionary in state.journeys:
 		var resident: Resident = residents[record.resident]
 		var event := {}
+		if record.get("occasional", false):
+			event.occasional = true
 		if record.building >= 0:
 			event.building = buildings[int(record.building)]
 		if record.park >= 0:
@@ -148,7 +157,7 @@ func restore_state(state: Dictionary, buildings: Array, parks: Array, residents:
 		if profile != null and profile.state in [Profile.State.ACTIVE, Profile.State.FLEEING] and not active.has(resident):
 			resident.end_security_trip()
 			profile.state = Profile.State.POTENTIAL
-	map._police.update_staffing(map._modules_by_entrance, map._laws.police_funding())
+	map._police.update_staffing(map._modules_by_entrance, map._laws.police_patrol_quota())
 	security.invalidate()
 
 
@@ -157,6 +166,7 @@ func schedule(resident: Resident) -> void:
 
 
 func begin_day(day: int) -> void:
+	_current_day = day
 	counts_today.fill(0)
 	successful_today.fill(0)
 	for building: Building in recent_attempts.keys():
@@ -172,11 +182,14 @@ func begin_day(day: int) -> void:
 
 func tick(map) -> void:
 	var minute := floori(map._current_hour() * 60.0)
-	var now := (int(map._day) - 1) * 1440 + minute
+	var day := _current_day
+	var now := (day - 1) * 1440 + minute
 	if now == _last_minute:
 		return
 	_last_minute = now
-	if map._police.update_staffing(map._modules_by_entrance, map._laws.police_funding()):
+	if _next_occasional_day == 0:
+		_restart_occasional_interval(day)
+	if map._police.update_staffing(map._modules_by_entrance, map._laws.police_patrol_quota()):
 		security.invalidate()
 	_update_sentences(map, now)
 	if minute >= 720 and not scheduled.is_empty():
@@ -186,6 +199,9 @@ func tick(map) -> void:
 			if is_instance_valid(resident) and resident.criminal_profile.state == Profile.State.POTENTIAL:
 				plan_crime(resident, map)
 		scheduled.clear()
+	if minute >= 720 and day >= _next_occasional_day:
+		_next_occasional_day = day + 1
+		_plan_occasional_crime(map)
 	for resident: Resident in active.keys():
 		if not is_instance_valid(resident) or resident.is_queued_for_deletion():
 			_finish_crime(resident)
@@ -196,6 +212,28 @@ func tick(map) -> void:
 		else:
 			_handle_approach(resident, event, map, now)
 	map._police.continue_patrols(_responding_officers())
+
+
+func _restart_occasional_interval(day: int) -> void:
+	_next_occasional_day = day + randi_range(OCCASIONAL_MIN_DAYS, OCCASIONAL_MAX_DAYS)
+
+
+func _plan_occasional_crime(map) -> void:
+	if active.size() >= MAX_ACTIVE_CRIMINALS:
+		return
+	for event: Dictionary in active.values():
+		if event.get("occasional", false):
+			return
+	var residents: Array[Node] = map.get_tree().get_nodes_in_group(Resident.MAP_GROUP)
+	residents.shuffle()
+	for resident: Resident in residents:
+		var profile := resident.criminal_profile
+		if resident.age < Resident.ADULT_AGE or resident.family == null or profile == null \
+				or profile.state not in [Profile.State.NONE, Profile.State.POTENTIAL]:
+			continue
+		plan_crime(resident, map, true)
+		if active.has(resident):
+			return
 
 
 func _handle_approach(resident: Resident, event: Dictionary, map, now: int) -> void:
@@ -243,6 +281,8 @@ func _execute_crime(resident: Resident, event: Dictionary, map, now: int) -> voi
 	if building != null:
 		recent_attempts[building] = map._day
 	event.resolved = true
+	if event.erase("occasional"):
+		_restart_occasional_interval(crime.day)
 	if crime.success:
 		_apply_success(resident, event, map)
 		resident.criminal_profile.have_committed_crimes = true
@@ -343,6 +383,8 @@ func _responding_officers() -> Dictionary:
 func _finish_crime(resident: Resident) -> void:
 	var event: Dictionary = active.get(resident, {})
 	active.erase(resident)
+	if event.get("occasional", false):
+		_next_occasional_day = _current_day + 1
 	for officer: Resident in event.get("responders", []):
 		if is_instance_valid(officer):
 			officer.end_security_trip()
@@ -563,7 +605,7 @@ func _evaluate(resident: Resident, day: int, wellbeing: float, inequality: float
 			plan.call(resident)
 
 
-func plan_crime(resident: Resident, map) -> void:
+func plan_crime(resident: Resident, map, occasional := false) -> void:
 	if not resident.is_available_for_security_trip():
 		return
 	var origin := resident.security_trip_origin()
@@ -583,6 +625,8 @@ func plan_crime(resident: Resident, map) -> void:
 					if _valid_target(resident, Crime.Type.THEFT_HOME, home, map):
 						_add_target(options, Crime.Type.THEFT_HOME, home, origin, map)
 			Building.Kind.COMMERCIAL, Building.Kind.INDUSTRIAL, Building.Kind.CENTRAL_BANK:
+				if occasional and kind == Building.Kind.CENTRAL_BANK:
+					continue
 				var crime_type := Crime.Type.BANK_ROBBERY
 				if kind == Building.Kind.COMMERCIAL:
 					crime_type = Crime.Type.THEFT_SHOP
@@ -594,7 +638,7 @@ func plan_crime(resident: Resident, map) -> void:
 	for park: Park in map._parks.get_children():
 		if origin.distance_squared_to(park.global_position) <= TARGET_RADIUS ** 2:
 			_add_target(options, Crime.Type.VANDALISM, {"park": park}, origin, map)
-	if resident.criminal_profile.criminal_index >= 85.0:
+	if not occasional and resident.criminal_profile.criminal_index >= 85.0:
 		for victim: Resident in map.get_tree().get_nodes_in_group(Resident.MAP_GROUP):
 			if victim.global_position.distance_squared_to(origin) > TARGET_RADIUS ** 2:
 				continue
@@ -626,11 +670,14 @@ func plan_crime(resident: Resident, map) -> void:
 			crime.type = crime_type as Crime.Type
 			crime.perpetrator_id = resident.get_instance_id()
 			target.crime = crime
+			if occasional:
+				target.occasional = true
 			active[resident] = target
 			resident.criminal_profile.current_crime = crime
 			resident.criminal_profile.state = Profile.State.ACTIVE
 			_set_target_ids(resident, target)
 			resident.start_security_trip(destination, path)
+			map._ui.show_crime_approach(crime_type, floori(map._current_hour() * 60.0), destination)
 			break
 		break
 
@@ -688,8 +735,7 @@ func _valid_target(resident: Resident, crime_type: Crime.Type, target: Dictionar
 			if not is_instance_valid(building) or building.balance <= 0:
 				return false
 			var minute := float(map._current_hour()) * 60.0
-			return crime_type == Crime.Type.THEFT_INDUSTRY or (minute >= building.opening_minute \
-				and minute < building.opening_minute + Resident.WORK_DURATION * 6.0)
+			return crime_type == Crime.Type.THEFT_INDUSTRY or minute >= building.work_shift_start(0)
 		Crime.Type.BANK_ROBBERY:
 			return is_instance_valid(building) and resident.criminal_profile.skill >= 100.0 \
 				and (map._economy.euro_cents > 0 or map._economy.gold_grams > 0)

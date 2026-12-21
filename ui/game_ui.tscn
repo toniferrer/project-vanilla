@@ -337,29 +337,34 @@ theme_override_font_sizes/font_size = 18
 text = "—"
 horizontal_alignment = 2
 
-[node name="NegativeBalances" type="PanelContainer" parent="PopulationDetails/Details" unique_id=1286189328]
-layout_mode = 2
-mouse_filter = 2
-theme_type_variation = &"EconomyInset"
-
-[node name="Row" type="HBoxContainer" parent="PopulationDetails/Details/NegativeBalances" unique_id=1685591844]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 12
-
-[node name="Caption" type="Label" parent="PopulationDetails/Details/NegativeBalances/Row" unique_id=102839595]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 17
-text = "Familias con saldo negativo ayer"
-autowrap_mode = 3
-
-[node name="NegativeBalancesYesterday" type="Label" parent="PopulationDetails/Details/NegativeBalances/Row" unique_id=21826976]
+[node name="NegativeBalancesToggle" type="Button" parent="PopulationDetails/Details"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_font_sizes/font_size = 18
-text = "—"
-horizontal_alignment = 2
+theme_type_variation = &"HUDButton"
+toggle_mode = true
+text = "▸ Familias con saldo negativo ayer · —"
+alignment = 0
+
+[node name="NegativeFamiliesDetails" type="VBoxContainer" parent="PopulationDetails/Details"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="NegativeFamiliesMessage" type="Label" parent="PopulationDetails/Details/NegativeFamiliesDetails"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+
+[node name="NegativeFamiliesScroll" type="ScrollContainer" parent="PopulationDetails/Details/NegativeFamiliesDetails"]
+unique_name_in_owner = true
+layout_mode = 2
+follow_focus = true
+horizontal_scroll_mode = 0
+
+[node name="NegativeFamiliesList" type="VBoxContainer" parent="PopulationDetails/Details/NegativeFamiliesDetails/NegativeFamiliesScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
 
 [node name="PopulationAgeToggle" type="Button" parent="PopulationDetails/Details" unique_id=920229218]
 unique_name_in_owner = true
@@ -488,6 +493,20 @@ offset_right = -16.0
 grow_horizontal = 0
 theme = ExtResource("2_theme")
 
+[node name="BuildCostPreview" type="PanelContainer" parent="."]
+visible = false
+z_index = 1
+material = SubResource("GlassMaterial")
+mouse_filter = 2
+theme = ExtResource("2_theme")
+theme_type_variation = &"TooltipPanel"
+
+[node name="Total" type="Label" parent="BuildCostPreview"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"TooltipLabel"
+theme_override_font_sizes/font_size = 20
+
 [node name="BuildControls" type="PanelContainer" parent="." unique_id=920955227]
 material = SubResource("GlassMaterial")
 anchors_preset = 7
@@ -610,6 +629,20 @@ tooltip_text = "Pulsa un módulo o una vía para demolerlo. Esc para salir."
 theme_type_variation = &"DemolishButton"
 toggle_mode = true
 text = "Demoler"
+
+[node name="SecurityButtons" type="HBoxContainer" parent="."]
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -16.0
+offset_top = -22.0
+offset_right = -16.0
+offset_bottom = -22.0
+grow_horizontal = 0
+grow_vertical = 0
+theme = ExtResource("2_theme")
 
 [node name="WikiPanel" parent="." instance=ExtResource("10_wiki")]
 material = SubResource("GlassMaterial")

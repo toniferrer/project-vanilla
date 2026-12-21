@@ -29,23 +29,22 @@ func remove_module(building: Building) -> void:
 		routes.remove_building(building)
 
 
-func update_staffing(entrances: Dictionary, funding: int) -> bool:
+func update_staffing(entrances: Dictionary, patrols_per_module: int) -> bool:
 	var staffed: Dictionary[Building, Array] = {}
 	_on_duty.clear()
-	if funding > 0:
-		for station: Building in _station_modules:
-			if not entrances.has(station) or station.service == null:
-				continue
-			var limit := ceili(station.group_job_capacity() * funding / 100.0)
-			var patrol := []
-			for id in station.service.serving_ids():
-				var resident := instance_from_id(id) as Resident
-				if is_instance_valid(resident) and resident.duty_workplace() == station:
-					_on_duty[resident] = true
-					if patrol.size() < limit:
-						patrol.append(resident)
-			if not patrol.is_empty():
-				staffed[station] = patrol
+	for station: Building in _station_modules:
+		if not entrances.has(station) or station.service == null:
+			continue
+		var limit: int = entrances[station].size() * patrols_per_module
+		var patrol := []
+		for id in station.service.serving_ids():
+			var resident := instance_from_id(id) as Resident
+			if is_instance_valid(resident) and resident.duty_workplace() == station:
+				_on_duty[resident] = true
+				if patrol.size() < limit:
+					patrol.append(resident)
+		if not patrol.is_empty():
+			staffed[station] = patrol
 	var coverage_changed := _staffed_stations.keys() != staffed.keys()
 	_staffed_stations = staffed
 	for officer: Resident in _patrol_points.keys():
@@ -69,6 +68,11 @@ func has_coverage(station: Building) -> bool:
 
 func on_patrol(officer: Resident) -> bool:
 	return is_instance_valid(officer) and officer in _staffed_stations.get(officer.duty_workplace(), [])
+
+
+func is_patrolling(officer: Resident) -> bool:
+	return _patrol_points.has(officer) and on_patrol(officer) \
+		and officer.security_destination().is_finite() and not officer.security_trip_blocked()
 
 
 func can_respond(officer: Resident) -> bool:

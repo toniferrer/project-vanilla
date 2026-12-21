@@ -43,6 +43,10 @@ const TRAM_PREFERENCE := 30  # De 1 a 50. Cuanto más alto, más favorece el tra
 const VISIT_DURATION := 5  # Segundos de visita a un vecino.
 const JOB_SEARCH_START_HOUR := 7.0
 const WORK_DURATION := 80.0
+const POLICE_SHIFT_COUNT := 3
+const WORK_SHIFT_MINUTES := 480
+const MINUTES_PER_DAY := 1440
+const MINUTES_PER_SECOND := WORK_SHIFT_MINUTES / WORK_DURATION
 const JOB_REVIEW_INTERVAL_DAYS := 7
 const WORK_ROUTE_NIGHT_MINUTES := 360
 const EARLIEST_BEDTIME := 22.5
@@ -135,6 +139,9 @@ var _arrival_activity := Activity.WORK
 var _day := 0
 var _birth_day := 0
 var _trip_day := 0
+var _work_shift := -1
+var _legacy_police_shift := false
+var _legacy_business_commute := false
 var _ate_today := false
 var _days_without_food := 0
 var _afforded_rent_today: Variant = null
@@ -356,7 +363,11 @@ func has_eaten_today() -> bool:
 
 func duty_workplace() -> Polygon2D:
 	if _arrival_activity == Activity.WORK and _service != null and _saved_wait_remaining(_wait_remaining) > 0.0:
-		return _workplace
+		if _work_shift < 0:
+			return _workplace
+		var elapsed := _work_shift_elapsed()
+		if _door_building == _workplace and elapsed >= 0.0 and elapsed < WORK_SHIFT_MINUTES:
+			return _workplace
 	return null
 
 
@@ -456,7 +467,7 @@ func remove_for_crime() -> void:
 
 
 func work_start_minute() -> int:
-	return int(_workplace.opening_minute) if has_job() else -1
+	return _workplace.work_shift_start(_work_shift) if _work_shift >= 0 and has_job() else -1
 
 
 func update_working_ages(minimum_age: int, maximum_age: int) -> void:
@@ -511,13 +522,17 @@ func begin_day(day: int) -> void:
 		return
 	if is_leaving_city():
 		return
-	_last_boarded_line = 0
-	_prepaid_line = 0
+	# El turno y su trayecto pertenecen al día en que empezaron.
+	var continuing_work_shift := _trip_day == day - 1 and _arrival_activity == Activity.WORK \
+		and _service != null and (_wait_remaining > 0.0 or _work_shift_crosses_midnight())
+	if not continuing_work_shift:
+		_last_boarded_line = 0
+		_prepaid_line = 0
+		_release_service()
 	_cancel_route_request()
-	_release_service()
-	if is_retired():
+	if is_retired() and not continuing_work_shift:
 		_set_workplace(null)
-	if _movement == Movement.WAITING_FOR_TRAM:
+	if _movement == Movement.WAITING_FOR_TRAM and not continuing_work_shift:
 		_movement = Movement.TRAVELING
 	if _day == 0:
 		_birth_day = day
@@ -535,7 +550,7 @@ func begin_day(day: int) -> void:
 	_worked_today = false
 	_visited_neighbor_today = false
 	_neighbor_visit_decision = NeighborVisitDecision.PENDING
-	if _pending_sleep > 0.0:
+	if continuing_work_shift or _pending_sleep > 0.0:
 		return
 	if not _is_returning_home():
 		_clear_service_wait()
@@ -557,7 +572,7 @@ func on_building_entrance_closed(building: Polygon2D, exit_building: Polygon2D) 
 	if _workplace == building:
 		var employment: ServiceQueue = exit_building.employment_service()
 		_set_workplace(exit_building if exit_building != building and employment != null
-			and employment.has_job_opening() else null)
+			and employment.has_job_opening() else null, false, _work_shift)
 	if _visit != null and _visit.building == building:
 		_release_service()
 		if _movement == Movement.WAITING_FOR_TRAM:
@@ -793,7 +808,8 @@ func _move_for_activity(delta: float) -> void:
 	var leaving_home := _movement == Movement.EXITING and _door_building == home_building
 	if _activity == Activity.WORK and (_visit == null or _arrival_activity == Activity.WORK) \
 			and (leaving_home or _movement == Movement.TRAVELING) \
-			and current_hour.is_valid() and float(current_hour.call()) < _work_departure_hour():
+			and current_hour.is_valid() and float(current_hour.call()) < _work_departure_hour() \
+			and not (_work_shift_crosses_midnight() and _trip_day == _day - 1 and _visit != null):
 		if _visit == null and not _is_inside_home():
 			_cancel_route_request()
 			_activity = Activity.REST_HOME
@@ -854,7 +870,7 @@ func _move_for_activity(delta: float) -> void:
 
 	if _overlap_remaining <= 0.0 and defer_walking.is_valid() and _waypoint < _visit.points.size() \
 			and _visit.tram == null and not _near_arrival_door(_visit.points.point_at(_waypoint)) \
-			and defer_walking.call(self, _visit.points.point_at(_waypoint), delta, _bedtime):
+			and defer_walking.call(self, _visit.points.point_at(_waypoint), delta, _daily_bedtime()):
 		_deferred_visit = _visit
 		set_physics_process(false)
 		return
@@ -1066,7 +1082,10 @@ func _wants_to_visit_neighbor() -> bool:
 func _check_bedtime() -> void:
 	if _activity != Activity.SLEEP_HOME and _activity != Activity.RENT_HOME \
 			and _pending_sleep == 0.0 and _sleep_day < _day \
-			and current_hour.is_valid() and float(current_hour.call()) >= _bedtime:
+			and current_hour.is_valid() and float(current_hour.call()) >= _daily_bedtime() \
+			and (not _work_shift_ends_at_midnight() or float(current_hour.call()) < 8.0) \
+			and not (_work_shift >= 0 and _activity == Activity.WORK and _service != null
+				and float(current_hour.call()) >= _work_departure_hour()):
 		_sleep_day = _day
 		_cancel_route_request()
 		_release_service()
@@ -1075,6 +1094,17 @@ func _check_bedtime() -> void:
 		_activity = Activity.SLEEP_HOME
 	if _activity == Activity.SLEEP_HOME and _is_inside_home():
 		_start_sleep()
+
+
+func _daily_bedtime() -> float:
+	match work_start_minute():
+		360:
+			return _bedtime - 3.0
+		960:
+			return _bedtime - 21.0
+		1320:
+			return _bedtime - 12.0
+	return _bedtime
 
 
 func _start_sleep() -> void:
@@ -1105,7 +1135,7 @@ func _schedule_timed_wait() -> void:
 func _schedule_home_rest() -> void:
 	if not schedule_wait.is_valid() or _overlap_remaining > 0.0:
 		return
-	var wake_hour := _bedtime if _sleep_day < _day else 24.0
+	var wake_hour := _daily_bedtime() if _sleep_day < _day else 24.0
 	if schedule_wait.call(self, 0.0, true, wake_hour):
 		set_physics_process(false)
 
@@ -1224,7 +1254,8 @@ func _review_job(request: Routes.RouteRequest, start: Vector2, budget: int) -> v
 	_last_job_review_day = _day
 	if alternative != null:
 		_set_workplace(alternative.building)
-		_store_commute(alternative)
+		if _workplace == alternative.building:
+			_store_commute(alternative)
 
 
 func _store_commute(commute: Routes.Visit) -> void:
@@ -1354,9 +1385,27 @@ func _plan_food_trip(request: Routes.RouteRequest, start: Vector2) -> void:
 
 func _work_departure_hour() -> float:
 	var start_minute := work_start_minute()
+	if _work_shift >= 0:
+		var lead := 30.0
+		if _work_commute != null:
+			lead = _work_commute.travel_time * MINUTES_PER_SECOND + 10.0
+		return maxf(0.0, (start_minute - lead) / 60.0)
 	if start_minute >= 0:
 		return float(start_minute) / 60.0
 	return JOB_SEARCH_START_HOUR
+
+
+func _work_shift_ends_at_midnight() -> bool:
+	return _work_shift >= 0 and work_start_minute() + WORK_SHIFT_MINUTES == MINUTES_PER_DAY
+
+
+func _work_shift_crosses_midnight() -> bool:
+	return _work_shift >= 0 and work_start_minute() + WORK_SHIFT_MINUTES > MINUTES_PER_DAY
+
+
+func _work_shift_elapsed() -> float:
+	var minute := float(current_hour.call()) * 60.0 if current_hour.is_valid() else 0.0
+	return (_day - _trip_day) * MINUTES_PER_DAY + minute - work_start_minute()
 
 
 func _plan_work_trip(request: Routes.RouteRequest, start: Vector2) -> void:
@@ -1382,25 +1431,39 @@ func _plan_work_trip(request: Routes.RouteRequest, start: Vector2) -> void:
 		_service = _visit.service
 		if _workplace != _visit.building:
 			_set_workplace(_visit.building)
+			if _workplace != _visit.building:
+				_service = null
+				_visit = null
+				return
 			_last_job_review_day = _day
 			if start == Routes.access_point(home_building):
 				_store_commute(_visit)
 				_visit = _work_commute.for_commute(_service)
 
 
-func _set_workplace(building: Polygon2D, finishing_shift := false) -> void:
+func _set_workplace(building: Polygon2D, finishing_shift := false, preferred_shift := -1) -> void:
 	if _workplace == building or (building != null and not can_work() and not finishing_shift):
 		return
+	var shift := -1
 	if building != null:
-		building.employment_service().assign_job(get_instance_id())
+		shift = building.employment_service().assign_job(get_instance_id(), preferred_shift)
+		if shift < 0:
+			return
 	if is_instance_valid(_workplace):
 		_workplace.employment_service().release_job(get_instance_id())
 	_workplace = building
+	_work_shift = shift if building != null and building.employment_shift_count() > 1 else -1
 	_work_commute = null
 
 
-func restore_workplace(building: Polygon2D, motion: Variant) -> void:
-	_set_workplace(building, age >= minimum_working_age and is_retired() and saved_shift_in_progress(motion))
+func restore_workplace(building: Polygon2D, motion: Variant, preferred_shift := -1) -> void:
+	var working := saved_shift_in_progress(motion)
+	_legacy_police_shift = preferred_shift < 0 and working and building is PoliceStation
+	_legacy_business_commute = preferred_shift < 0 and not working and not (building is PoliceStation)
+	if _legacy_police_shift:
+		var minute := floori(float(current_hour.call()) * 60.0)
+		preferred_shift = posmod(minute - int(building.work_shift_start(0)), MINUTES_PER_DAY) / WORK_SHIFT_MINUTES
+	_set_workplace(building, age >= minimum_working_age and is_retired() and working, preferred_shift)
 
 
 static func saved_shift_in_progress(motion: Variant) -> bool:
@@ -1412,7 +1475,7 @@ static func saved_shift_in_progress(motion: Variant) -> bool:
 
 
 func release_excess_job(building: Polygon2D) -> void:
-	if _workplace == building and building.employment_service().assigned_jobs() > building.group_job_capacity():
+	if _workplace == building and building.employment_service().job_exceeds_capacity(get_instance_id()):
 		_set_workplace(null)
 		_cancel_work_trip()
 
@@ -1447,12 +1510,20 @@ func _complete_arrival() -> void:
 	if _arrival_activity == Activity.REST_HOME:
 		_activity = Activity.REST_HOME if _finished_daily_activities() else _daytime_activity()
 		return
-	if _trip_day != _day:
+	if _trip_day != _day and not (_arrival_activity == Activity.WORK and _work_shift_crosses_midnight()
+			and _trip_day == _day - 1):
 		return
 
 	match _arrival_activity:
 		Activity.WORK:
 			_wait_remaining = WORK_DURATION
+			if _work_shift >= 0:
+				_wait_remaining = maxf(0.0, (WORK_SHIFT_MINUTES - _work_shift_elapsed()) / MINUTES_PER_SECOND)
+				if _wait_remaining <= 0.0:
+					_worked_today = _trip_day == _day
+					_activity = Activity.RENT_HOME
+					_release_service()
+					return
 			_schedule_timed_wait()
 		Activity.RENT_HOME:
 			_pay_rent_if_due()
@@ -1471,14 +1542,14 @@ func _complete_service() -> void:
 	match _arrival_activity:
 		Activity.WORK:
 			shift_completed.emit(_door_building)
-			_worked_today = true
+			_worked_today = _work_shift < 0 or _trip_day == _day
 			_activity = Activity.RENT_HOME
 			if is_retired():
 				_set_workplace(null)
 		Activity.BUY_FOOD:
 			var unit_price := _food_price()
 			var price := unit_price * FOOD_PURCHASE_UNITS
-			if _can_shop_for_family() and _door_building.try_sell_food(FOOD_PURCHASE_UNITS, price):
+			if _can_shop_for_family() and _door_building.try_sell_food(FOOD_PURCHASE_UNITS, price, get_instance_id()):
 				var subsidy := 0
 				if food_subsidy_per_unit.is_valid():
 					subsidy = int(food_subsidy_per_unit.call(unit_price)) * FOOD_PURCHASE_UNITS
@@ -1728,6 +1799,8 @@ func save_progress(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 		"sleep_after_stroll": _pending_sleep,
 		"prepaid_line": _prepaid_line,
 	}
+	if _work_shift >= 0:
+		state["work_shift"] = _work_shift
 	if criminal_profile != null:
 		state["criminal_profile"] = criminal_profile.save_state()
 	if crime_wellbeing_loss > 0.0:
@@ -1765,6 +1838,10 @@ func save_motion(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 		"retry": maxf(0.0, _service_retry_remaining),
 		"service": _service != null, "route_current": _route_revision == routes.revision,
 	}
+	if _service != null:
+		var reserved_food := _service.food_reserved_by(get_instance_id())
+		if reserved_food > 0:
+			motion["reserved_food"] = reserved_food
 	if _overlap_remaining > 0.0:
 		motion["overlap_remaining"] = _overlap_remaining
 	elif _blocked_time > 0.0:
@@ -1805,6 +1882,11 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 	_arrival_activity = int(motion.arrival_activity) as Activity
 	_trip_day = int(motion.trip_day)
 	_wait_remaining = float(motion.wait)
+	if _legacy_police_shift and _work_shift >= 0:
+		var before_dawn := _work_shift_crosses_midnight() and float(current_hour.call()) < 6.0
+		_trip_day = _day - int(before_dawn)
+		_wait_remaining = maxf(0.0, (WORK_SHIFT_MINUTES - _work_shift_elapsed()) / MINUTES_PER_SECOND)
+	_legacy_police_shift = false
 	_service_retry_remaining = float(motion.retry)
 	if motion.has("visit"):
 		var trip: Dictionary = motion.visit
@@ -1825,8 +1907,11 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 			_service.restore_place(get_instance_id(), _visit == null)
 		if _visit != null:
 			_visit.service = _service
-		if _arrival_activity == Activity.BUY_FOOD and _can_shop_for_family():
-			family.shopper_id = get_instance_id()
+		if _arrival_activity == Activity.BUY_FOOD:
+			if motion.has("reserved_food"):
+				_service.reserve_food(get_instance_id(), int(motion.reserved_food))
+			if _can_shop_for_family():
+				family.shopper_id = get_instance_id()
 	if motion.route_current:
 		_route_revision = routes.revision
 	if is_leaving_city() and _visit == null:
@@ -1837,6 +1922,7 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 		_activity = Activity.SLEEP_HOME if _pending_sleep > 0.0 else Activity.REST_HOME
 		# Descarta el destino intermedio y recalcula el regreso a casa.
 		if _visit != null and _movement == Movement.TRAVELING:
+			_release_service()
 			_visit = null
 			_route_revision = -1
 	_restore_entrance_alignment()
@@ -1859,8 +1945,9 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 		_prepaid_line = 0
 		_tram.restore_passenger(get_instance_id(), int(motion.ride.get("train", 0)), visual_appearance())
 	_sync_pedestrian()
-	if not can_work() and not finishing_shift:
+	if (not can_work() and not finishing_shift) or _legacy_business_commute:
 		_cancel_work_trip()
+	_legacy_business_commute = false
 	if _sleep_remaining <= 0.0:
 		_schedule_timed_wait()
 

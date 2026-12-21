@@ -16,14 +16,13 @@ const COLORS := [Color.RED, Routes.WORK_COLOR, Routes.FOOD_COLOR, Color("#b99b62
 	Color("#6495bf"), Color("#7d768b"), Color("#8ab2ab"), Color("#9ca5af"), Color("#b3a873")]
 const SECURITY_CONSTRUCTION_COSTS := [150, 200, 30, 10, 15]
 const SecurityUpgrades := preload("res://crime/security_upgrades.gd")
-const OPENING_RANGES := {
+const LEGACY_OPENING_RANGES := {
 	Kind.INDUSTRIAL: Vector2i(420, 540),
 	Kind.COMMERCIAL: Vector2i(540, 660),
 	Kind.POLICE_STATION: Vector2i(420, 540),
 }
 
 var entrance_turns := 0
-var opening_minute := 0
 var routes: Routes
 var service: ServiceQueue
 var security_upgrades := SecurityUpgrades.new()
@@ -47,7 +46,7 @@ static func is_business(building_kind: Kind) -> bool:
 
 
 func _enable_service(capacity: int) -> void:
-	service = ServiceQueue.new(capacity)
+	service = ServiceQueue.new(capacity, employment_shift_count(), jobs_per_shift())
 	service.occupancy_changed.connect(_update_occupancy)
 	_update_occupancy(0)
 
@@ -62,6 +61,31 @@ func module_job_capacity() -> int:
 
 func employment_service() -> ServiceQueue:
 	return null
+
+
+const COMMERCIAL_SHIFTS: Array[int] = [480, 960]
+const CONTINUOUS_SHIFTS: Array[int] = [360, 840, 1320]
+
+
+static func employment_schedule(building_kind: Kind) -> Array[int]:
+	match building_kind:
+		Kind.COMMERCIAL:
+			return COMMERCIAL_SHIFTS
+		Kind.INDUSTRIAL, Kind.POLICE_STATION:
+			return CONTINUOUS_SHIFTS
+	return []
+
+
+func employment_shift_count() -> int:
+	return maxi(1, employment_schedule(kind()).size())
+
+
+func work_shift_start(shift: int) -> int:
+	return employment_schedule(kind())[shift]
+
+
+func jobs_per_shift() -> int:
+	return group_job_capacity() / employment_shift_count()
 
 
 func resident_count() -> int:
@@ -118,7 +142,7 @@ func set_group_capacity(capacity: int, residents: int, jobs: int) -> void:
 	elif service == null:
 		_enable_service(capacity)
 	else:
-		service.set_capacity(capacity)
+		service.set_capacity(capacity, jobs_per_shift())
 
 
 func _update_occupancy(used: int) -> void:
@@ -139,22 +163,10 @@ func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dict
 		"position": [position.x, position.y], "kind": kind(),
 		"entrance": indices[_entrance], "entrance_turns": entrance_turns, "residents": residents,
 	}
-	if _entrance == self and OPENING_RANGES.has(kind()):
-		state["opening_minute"] = opening_minute
 	var upgrades := security_upgrades.save_state()
 	if not upgrades.is_empty():
 		state["security_upgrades"] = upgrades
 	return state
-
-
-func restore_opening_minute(state: Dictionary) -> void:
-	if not OPENING_RANGES.has(kind()):
-		return
-	if state.has("opening_minute"):
-		opening_minute = int(state.opening_minute)
-	else:
-		var hours: Vector2i = OPENING_RANGES[kind()]
-		opening_minute = randi_range(hours.x, hours.y)
 
 
 func _merge_business_stats(target: Dictionary, source: Dictionary) -> void:

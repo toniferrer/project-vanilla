@@ -9,6 +9,7 @@ const OVERVIEW_ZOOM := 0.5
 
 var _dragging := false
 var _followed_citizen: Inhabitant
+var _crime_suspect_id := 0
 
 
 func is_overview() -> bool:
@@ -17,6 +18,19 @@ func is_overview() -> bool:
 
 func follow_citizen(citizen: Inhabitant) -> void:
 	_followed_citizen = citizen
+
+
+func follow_crime_suspect(suspect: Inhabitant) -> void:
+	var suspect_id := suspect.get_instance_id() if is_instance_valid(suspect) else 0
+	if suspect_id == _crime_suspect_id:
+		return
+	if suspect_id != 0:
+		follow_citizen(suspect)
+		if is_overview():
+			zoom = Vector2.ONE * OVERVIEW_ZOOM * ZOOM_STEP
+	elif is_instance_valid(_followed_citizen) and _followed_citizen.get_instance_id() == _crime_suspect_id:
+		follow_citizen(null)
+	_crime_suspect_id = suspect_id
 
 
 func _process(delta: float) -> void:

@@ -7,11 +7,11 @@ const CityEconomy := preload("res://world/economy/city_economy.gd")
 const CityLaws := preload("res://laws/city_laws.gd")
 
 
-static func close_resident_balances(economy: CityEconomy, laws: CityLaws, families: Dictionary) -> int:
+static func close_resident_balances(economy: CityEconomy, laws: CityLaws, families: Dictionary) -> Array[Dictionary]:
 	var amount: Variant = laws.active_value(CityLaws.PUBLIC_PENSION)
 	var pension := int(amount) if amount != null else 0
 	var pension_cost := 0
-	var negative_balances := 0
+	var negative_balances: Array[Dictionary] = []
 	for family: Building.Inhabitant.Family in families:
 		if pension > 0:
 			for resident: Building.Inhabitant in families[family]:
@@ -19,7 +19,10 @@ static func close_resident_balances(economy: CityEconomy, laws: CityLaws, famili
 					family.balance += pension
 					pension_cost += pension
 		if family.balance < 0:
-			negative_balances += 1
+			var names := PackedStringArray()
+			for resident: Building.Inhabitant in families[family]:
+				names.append(resident.full_name)
+			negative_balances.append({"family": family, "names": ", ".join(names), "balance": family.balance})
 	if pension_cost > 0:
 		economy.apply_law_balance(CityLaws.PUBLIC_PENSION, -pension_cost)
 	return negative_balances

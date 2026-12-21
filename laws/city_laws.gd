@@ -19,8 +19,12 @@ const FOOD_SUBSIDY := "food_subsidy"
 const THEFT_PENALTY := "theft_penalty"
 const ASSAULT_PENALTY := "assault_penalty"
 const DEATH_PENALTY := "death_penalty"
-const POLICE_FUNDING := "police_funding"
-const DEFAULT_POLICE_FUNDING := 50
+const LEGACY_POLICE_FUNDING := "police_funding"
+const POLICE_PATROL_QUOTA := "police_patrol_quota"
+const POLICE_WAGE := "police_wage"
+const DEFAULT_POLICE_PATROL_QUOTA := 2
+const DEFAULT_POLICE_WAGE := 5 * Currency.UNIT
+const MAX_POLICE_WAGE := 20 * Currency.UNIT
 const DICTATORSHIP := 1
 const DEFAULT_WORKING_AGE := 6
 const NO_RETIREMENT_AGE := -1
@@ -38,6 +42,7 @@ const BALANCE_LABELS := {
 	WAGE_TAX: "Impuesto sobre salarios",
 	FOOD_SUBSIDY: "Bonificación de comida",
 	PUBLIC_PENSION: "Pensiones públicas",
+	POLICE_WAGE: "Sueldos de la policía",
 }
 const CATALOG := {
 	THEFT_PENALTY: {
@@ -55,10 +60,17 @@ const CATALOG := {
 		"title": "Pena de muerte", "description": "Se aplica al autor detenido por un asesinato consumado.",
 		"min": 1, "max": 1, "step": 1, "format": "Pena de muerte activa", "initial": null,
 	},
-	POLICE_FUNDING: {
+	POLICE_PATROL_QUOTA: {
 		"scope": "security",
-		"title": "Financiación policial", "description": "Porcentaje que determina el cupo de patrullas simultáneas de cada comisaría.",
-		"min": 0, "max": 100, "step": 5, "format": "%d %%", "initial": DEFAULT_POLICE_FUNDING,
+		"title": "Policías destinados a patrullar",
+		"description": "Máximo de policías que pueden patrullar a la vez por módulo de comisaría.",
+		"min": 0, "max": 4, "step": 1, "format": "%d por módulo", "initial": DEFAULT_POLICE_PATROL_QUOTA,
+	},
+	POLICE_WAGE: {
+		"scope": "security",
+		"title": "Sueldo policial por turno",
+		"description": "Sueldo bruto por turno completado. Se respeta el salario mínimo general. Si se deroga, se vuelve al sueldo base ajustado por inflación.",
+		"min": 0, "max": MAX_POLICE_WAGE, "step": 1, "format": "currency", "initial": DEFAULT_POLICE_WAGE,
 	},
 	MINOR_RENT_EXEMPTION: {
 		"scope": "rent",
@@ -123,7 +135,7 @@ const CATALOG := {
 	},
 	MINIMUM_WAGE: {
 		"scope": "work",
-		"title": "Salario mínimo", "description": "Importe mínimo que industrias y comercios pagan por turno completado.",
+		"title": "Salario mínimo", "description": "Importe mínimo por turno completado en industrias, comercios y comisarías.",
 		"min": 0, "max": MAX_MINIMUM_WAGE, "step": 1, "format": "currency", "initial": null,
 	},
 }
@@ -141,8 +153,8 @@ func active_value(id: String) -> Variant:
 	return _active.get(id)
 
 
-func police_funding() -> int:
-	return int(_active.get(POLICE_FUNDING, 0))
+func police_patrol_quota() -> int:
+	return int(_active.get(POLICE_PATROL_QUOTA, 0))
 
 
 func apply(id: String, value: int) -> void:
@@ -176,7 +188,7 @@ static func saved_working_age(state: Dictionary) -> int:
 func save_state() -> Dictionary:
 	var state := _active.duplicate()
 	# El valor nulo distingue una derogación de una partida anterior a la ley.
-	for id in [WORKING_AGE, POLICE_FUNDING]:
+	for id in [WORKING_AGE, POLICE_PATROL_QUOTA, POLICE_WAGE]:
 		if not state.has(id):
 			state[id] = null
 	return state
@@ -186,13 +198,22 @@ func restore_city(city: Dictionary) -> void:
 	_active.clear()
 	_active[WORKING_AGE] = DEFAULT_WORKING_AGE
 	_active[GOVERNMENT_TYPE] = DICTATORSHIP
-	_active[POLICE_FUNDING] = DEFAULT_POLICE_FUNDING
+	_active[POLICE_PATROL_QUOTA] = DEFAULT_POLICE_PATROL_QUOTA
+	_active[POLICE_WAGE] = DEFAULT_POLICE_WAGE
 	if city.has("laws"):
 		for id in city.laws:
-			if id in [WORKING_AGE, POLICE_FUNDING] and city.laws[id] == null:
+			if id == LEGACY_POLICE_FUNDING:
+				continue
+			if city.laws[id] == null:
 				_active.erase(id)
 			else:
 				_active[id] = int(city.laws[id])
+		if not city.laws.has(POLICE_PATROL_QUOTA) and city.laws.has(LEGACY_POLICE_FUNDING):
+			var funding: Variant = city.laws[LEGACY_POLICE_FUNDING]
+			if funding == null:
+				_active.erase(POLICE_PATROL_QUOTA)
+			else:
+				_active[POLICE_PATROL_QUOTA] = ceili(float(funding) / 25.0)
 	else:
 		_active[HOUSING_RENT] = int(city.rent)
 		_active[INDUSTRIAL_RENT] = int(city.rent)
@@ -202,7 +223,12 @@ static func valid_state(state: Variant) -> bool:
 	if not state is Dictionary:
 		return false
 	for id in state:
-		if id in [WORKING_AGE, POLICE_FUNDING] and state[id] == null:
+		if id in [WORKING_AGE, POLICE_PATROL_QUOTA, POLICE_WAGE, LEGACY_POLICE_FUNDING] and state[id] == null:
+			continue
+		if id == LEGACY_POLICE_FUNDING:
+			var funding: Variant = state[id]
+			if not (funding is int or funding is float) or funding < 0 or funding > 100 or fmod(funding, 5) != 0:
+				return false
 			continue
 		if not id is String or not _valid_value(id, state[id]):
 			return false

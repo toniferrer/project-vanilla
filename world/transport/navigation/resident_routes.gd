@@ -1142,15 +1142,16 @@ func _plan_nearby_visit(start: Vector2, color: Color, home: Polygon2D, preferenc
 		var service := _available_shop_service(destination, shopping_units)
 		if service == null or not service.try_reserve(request.resident_id):
 			return null
+		service.reserve_food(request.resident_id, shopping_units)
 		visit.service = service
 	return visit
 
 
 func _available_shop_service(building: Polygon2D, units: int) -> ServiceQueue:
-	if int(building.get("inventory")) < units:
-		return null
 	var service := building.get("service") as ServiceQueue
-	return service if service != null and service.has_available_place() else null
+	if service == null or not service.has_available_place() or building.available_food() < units:
+		return null
+	return service
 
 
 func reserve_shopping_visit(start: Vector2, home: Polygon2D, preferences: TransportPreferences,
@@ -1222,8 +1223,7 @@ func find_job_visit(
 		var trip: Array[Visit] = await _evaluate_round_trip(start, candidate.building, home, preferences, fare_budget, boarding, request)
 		if not request_is_current(request):
 			return null
-		if trip.is_empty() or not candidate.service.has_available_place() \
-				or not candidate.service.has_job_opening():
+		if trip.is_empty() or not candidate.service.can_offer_job():
 			continue
 		var outbound: Visit = trip[0]
 		var inbound: Visit = trip[1]
@@ -1291,7 +1291,7 @@ func _find_estimated_job_visit(start: Vector2, home: Polygon2D,
 	if trip[0].travel_time + trip[1].travel_time > current_travel_time:
 		return null
 	var visit := trip[0]
-	if not best.service.has_job_opening() or not best.service.has_available_place():
+	if not best.service.can_offer_job():
 		return null
 	visit.return_visit = trip[1]
 	visit.service = best.service
@@ -1312,7 +1312,7 @@ func plan_workplace_visit(start: Vector2, workplace: Polygon2D, home: Polygon2D,
 
 func _service_candidate(building: Polygon2D, start: Vector2, home: Vector2, fastest: float) -> ServiceCandidate:
 	var service: ServiceQueue = building.employment_service()
-	if service == null or not service.has_available_place() or not service.has_job_opening():
+	if service == null or not service.can_offer_job():
 		return null
 	var candidate := ServiceCandidate.new()
 	candidate.building = building

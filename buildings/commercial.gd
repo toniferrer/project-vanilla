@@ -46,9 +46,9 @@ func set_group_capacity(capacity: int, residents: int, jobs: int) -> void:
 	if jobs == 0:
 		_employment = null
 	elif _employment == null:
-		_employment = ServiceQueue.new(jobs)
+		_employment = ServiceQueue.new(jobs, employment_shift_count(), jobs_per_shift())
 	else:
-		_employment.set_capacity(jobs)
+		_employment.set_capacity(jobs, jobs_per_shift())
 
 
 func stock_target() -> int:
@@ -59,9 +59,14 @@ func order_size() -> int:
 	return maxi(0, stock_target() - inventory)
 
 
-func try_sell_food(units: int, price: int) -> bool:
-	if units <= 0 or inventory < units:
+func available_food() -> int:
+	return inventory - service.reserved_food_units
+
+
+func try_sell_food(units: int, price: int, resident_id: int) -> bool:
+	if units <= 0 or available_food() + service.food_reserved_by(resident_id) < units:
 		return false
+	service.release_food(resident_id)
 	# Keep the remaining value in cents so rounding never creates or loses stock value.
 	var cost := roundi(float(stock_value) * units / inventory)
 	stock_value -= cost

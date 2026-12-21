@@ -171,9 +171,4 @@ bbcode_enabled = true
 fit_content = true
 scroll_active = false
 
-[node name="BusinessOpening" type="Label" parent="Details/Scroll/Body" unique_id=2113872529]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-
 [connection signal="pressed" from="Details/Header/Close" to="." method="close"]

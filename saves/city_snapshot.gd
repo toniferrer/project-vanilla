@@ -10,7 +10,8 @@ const Park := preload("res://buildings/park.gd")
 
 static func capture_entities(
 	buildings_root: Node, streets_root: Node, parks_root: Node, trams_root: Node,
-	arrivals_in_progress: Array, building_entrances: Dictionary[Building, Building], routes: Routes, crime: RefCounted
+	arrivals_in_progress: Array, building_entrances: Dictionary[Building, Building], routes: Routes, crime: RefCounted,
+	negative_families: Array[Dictionary]
 ) -> Dictionary:
 	var tiles: Array[Building] = []
 	var indices := {}
@@ -33,6 +34,11 @@ static func capture_entities(
 	for family: Building.Inhabitant.Family in family_ids:
 		families[family_ids[family]] = family.balance
 		family_food_stocks[family_ids[family]] = family.food_stock
+	var negative_families_yesterday: Array[Dictionary] = []
+	for entry in negative_families:
+		negative_families_yesterday.append({
+			"family": family_ids.get(entry.family, -1), "names": entry.names, "balance": entry.balance,
+		})
 	var streets: Array = []
 	for street: PedestrianStreet in streets_root.get_children():
 		if not street.is_queued_for_deletion():
@@ -67,6 +73,7 @@ static func capture_entities(
 	return {
 		"arrivals": arrivals, "families": families,
 		"family_food_stocks": family_food_stocks,
+		"negative_families_yesterday": negative_families_yesterday,
 		"walked_trails": walked_trails,
 		"frequent_visits": frequent_visits, "route_points": SaveGames.route_points_data(route_ids),
 		"buildings": buildings, "streets": streets, "trams": trams, "parks": parks,
