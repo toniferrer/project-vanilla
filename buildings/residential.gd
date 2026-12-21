@@ -8,6 +8,7 @@ const CAPACITY := 3
 enum Slot { FREE, RESERVED, OCCUPIED }
 
 var _slots: Array[Slot] = [Slot.FREE, Slot.FREE, Slot.FREE]
+var _vacancy_warning: Node2D
 
 
 func kind() -> Kind:
@@ -22,8 +23,37 @@ func resident_count() -> int:
 	return _slots.count(Slot.OCCUPIED)
 
 
+func set_group_capacity(capacity: int, residents: int, jobs: int) -> void:
+	super.set_group_capacity(capacity, residents, jobs)
+	_update_vacancy_warning()
+
+
 func set_group_resident_count(count: int) -> void:
 	_update_occupancy(count)
+	_update_vacancy_warning()
+
+
+func _update_vacancy_warning() -> void:
+	var empty_home := group_capacity() > 0 and group_occupancy() == 0
+	if empty_home and _vacancy_warning == null:
+		_vacancy_warning = Node2D.new()
+		_vacancy_warning.name = "NoResidentsWarning"
+		_vacancy_warning.z_index = 2
+		var unshaded := CanvasItemMaterial.new()
+		unshaded.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
+		_vacancy_warning.material = unshaded
+		_vacancy_warning.draw.connect(_draw_vacancy_warning)
+		add_child(_vacancy_warning)
+	if _vacancy_warning != null:
+		_vacancy_warning.visible = empty_home
+
+
+func _draw_vacancy_warning() -> void:
+	var amber := Color("#ffd48b")
+	_vacancy_warning.draw_circle(Vector2.ZERO, 14.0, Color("#24364afa"), true, -1.0, true)
+	_vacancy_warning.draw_arc(Vector2.ZERO, 13.0, 0.0, TAU, 32, amber, 2.0, true)
+	_vacancy_warning.draw_line(Vector2(0, -6), Vector2(0, 1), amber, 3.0, true)
+	_vacancy_warning.draw_circle(Vector2(0, 6), 1.6, amber, true, -1.0, true)
 
 
 func vacant_slot() -> int:

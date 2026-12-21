@@ -31,7 +31,6 @@ var _laws: CityLaws
 var _rows: Dictionary[String, LawRow] = {}
 var _active_groups: Dictionary[String, LawGroup] = {}
 var _repealed_groups: Dictionary[String, LawGroup] = {}
-var _repealed: LawGroup
 var _after_close: Callable
 
 
@@ -49,10 +48,8 @@ func bind_laws(laws: CityLaws) -> void:
 	%Continue.pressed.connect(_cancel_close)
 	%DiscardAll.pressed.connect(_discard_and_close)
 	for scope: String in SCOPES:
-		_active_groups[scope] = _make_group(%LawList, SCOPES[scope][0], SCOPES[scope][1], scope == "rent")
-	_repealed = _make_group(%LawList, "Leyes derogadas", SCALES)
-	for scope: String in SCOPES:
-		_repealed_groups[scope] = _make_group(_repealed.list, SCOPES[scope][0], SCOPES[scope][1], true)
+		_active_groups[scope] = _make_group(%ActiveList, SCOPES[scope][0], SCOPES[scope][1], scope == "rent")
+		_repealed_groups[scope] = _make_group(%RepealedList, SCOPES[scope][0], SCOPES[scope][1], true)
 	for id in CityLaws.CATALOG:
 		var row: LawRow = ROW.instantiate()
 		_group_for(id).list.add_child(row)
@@ -71,7 +68,9 @@ func open() -> void:
 			row.reparent(list, false)
 		row.reset()
 	_refresh_summary()
-	%LawScroll.scroll_vertical = 0
+	%LawTabs.current_tab = 0
+	%Activas.set_deferred("scroll_vertical", 0)
+	%Derogadas.set_deferred("scroll_vertical", 0)
 	show()
 	%CloseLaws.grab_focus()
 
@@ -109,10 +108,7 @@ func _on_law_changed(id: String) -> void:
 		row.reset()
 		_refresh_summary()
 		if focused:
-			if _laws.active_value(id) == null:
-				_repealed.toggle.grab_focus()
-			else:
-				group.toggle.grab_focus()
+			%LawTabs.get_tab_bar().grab_focus()
 		return
 	row.reset()
 	_refresh_summary()
@@ -163,15 +159,9 @@ func _toggle_group(expanded: bool, list: VBoxContainer, toggle: Button, path: St
 
 func _refresh_summary() -> void:
 	var total := 0
-	var repealed_pending := 0
-	var repealed_count := 0
 	for scope: String in SCOPES:
 		total += _group_summary(_active_groups[scope], false)
-		var group := _repealed_groups[scope]
-		repealed_pending += _group_summary(group, true)
-		repealed_count += group.list.get_child_count()
-	_update_group_summary(_repealed, repealed_count, repealed_pending, true)
-	total += repealed_pending
+		total += _group_summary(_repealed_groups[scope], true)
 	%PendingCount.visible = total > 0
 	%PendingCount.text = "◷  1 cambio pendiente" if total == 1 else "◷  %d cambios pendientes" % total
 	if total == 0 and %Warning.visible:
@@ -187,7 +177,7 @@ func _group_summary(group: LawGroup, repealed: bool) -> int:
 
 
 func _update_group_summary(group: LawGroup, count: int, pending: int, repealed: bool) -> void:
-	group.card.visible = count > 0 or group == _repealed
+	group.card.visible = count > 0
 	group.summary.theme_type_variation = &"EconomyImpact" if pending else &"StatLabel"
 	if pending:
 		group.summary.text = "◷  1 pendiente" if pending == 1 else "◷  %d pendientes" % pending

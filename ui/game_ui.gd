@@ -41,6 +41,7 @@ const SecurityOverlay := preload("res://ui/security_overlay.gd")
 var _build_button_titles: Array[String] = []
 var _economy: CityEconomy
 var _displayed_minute := -1
+var _simulation_minute := -1
 var _has_central_bank := false
 var _security_build_buttons: Dictionary[Building.Kind, Button] = {}
 var _security_build_titles: Dictionary[Building.Kind, String] = {}
@@ -143,19 +144,23 @@ func update_city_notifications(housing_shortage: bool, stock_warnings: PackedStr
 
 
 func show_crime_approach(crime_type: int, minute: int, destination: Vector2) -> void:
-	_show_crime_notification("Sospechoso salió hacia el objetivo · %s" % CrimeSystem.CRIME_NAMES[crime_type], minute, destination)
+	_show_crime_notification(crime_type, "Sospechoso salió hacia el objetivo · %s" % CrimeSystem.CRIME_NAMES[crime_type], minute, destination)
 
 
 func show_crime_alert(entry: Dictionary) -> void:
 	var title: String = CrimeSystem.CRIME_NAMES[int(entry.type)]
 	if not entry.success:
 		title = "Intento frustrado · %s" % title
-	_show_crime_notification(title, int(entry.minute), SaveGames.read_vector(entry.location))
+	_show_crime_notification(int(entry.type), title, int(entry.minute), SaveGames.read_vector(entry.location))
 
 
-func _show_crime_notification(title: String, minute: int, point: Vector2) -> void:
+func _show_crime_notification(crime_type: int, title: String, minute: int, point: Vector2) -> void:
+	var is_theft := crime_type in [
+		Crime.Type.THEFT_HOME, Crime.Type.THEFT_SHOP, Crime.Type.THEFT_INDUSTRY, Crime.Type.BANK_ROBBERY,
+	]
+	var expires_at := _simulation_minute + 24 * 60 if is_theft else -1
 	$Notifications.show_crime_alert(title, "%02d:%02d · Casilla %d, %d" % [
-		minute / 60, minute % 60, floori(point.x / 48.0), floori(point.y / 48.0)])
+		minute / 60, minute % 60, floori(point.x / 48.0), floori(point.y / 48.0)], expires_at)
 	if pauses_on_crime_alert():
 		%PauseSimulation.button_pressed = true
 
@@ -397,7 +402,10 @@ func update_day(day: int, month: int, year: int) -> void:
 	_day_count.text = "%d/%d/%d" % [day, month, year]
 
 
-func update_clock(minute_of_day: int) -> void:
+func update_clock(minute_of_day: int, simulation_minute: int) -> void:
+	if simulation_minute != _simulation_minute:
+		_simulation_minute = simulation_minute
+		$Notifications.expire_crime_alerts(simulation_minute)
 	if minute_of_day == _displayed_minute:
 		return
 	_displayed_minute = minute_of_day

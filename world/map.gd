@@ -62,6 +62,7 @@ const DUSK_LIGHT := Color(1.0, 0.73, 0.53)
 const SHADOW_DIRECTION := Vector2(0.65, 0.76)
 const SHADOW_FEATHER := 3
 const MIN_LINE_LENGTH := 20.0
+const MAX_TRAM_TURN := PI / 6.0
 const COURTYARD_TREE_SPACING := 24.0
 const COURTYARD_TREE_MARGIN := 8.0
 const LINE_NODE_SNAP_RADIUS := 16.0
@@ -672,7 +673,7 @@ func _update_arrivals(delta: float) -> void:
 
 func _update_clock() -> void:
 	var minute := floori(_day_elapsed * MINUTES_PER_DAY / DAY_DURATION)
-	_ui.update_clock(minute)
+	_ui.update_clock(minute, (_day - 1) * MINUTES_PER_DAY + minute)
 	var hour := _current_hour()
 	var daylight := _daylight_at(hour)
 	var dawn := smoothstep(5.0, 6.5, hour) * (1.0 - smoothstep(6.5, 8.0, hour))
@@ -1131,10 +1132,8 @@ func _select_line_point(point: Vector2) -> void:
 		_line_origin.show()
 		_set_line_prompt("Añade una parada", "Añade un punto")
 		return
-	var points := _line_path_to(point)
+	var points := _line_path_to(point, true)
 	if points.is_empty():
-		if _line_markers.size() < 2:
-			_set_line_prompt("Elige otra parada", "Elige otro punto")
 		return
 	for next_point in points.slice(1):
 		_line_points.append(next_point)
@@ -1158,7 +1157,6 @@ func _set_line_prompt(tram_prompt: String, street_prompt := "") -> void:
 
 
 func _finish_line() -> void:
-	_flush_walking_batches(_walking_tick + 1)
 	var container := _pedestrian_streets if _line_tool == LineTool.STREET else _tram_lines
 	var connected: Array[Node] = []
 	var points := _line_points.duplicate()
@@ -1182,6 +1180,12 @@ func _finish_line() -> void:
 		if not merged:
 			break
 
+	if _line_tool == LineTool.TRAM and not connected.is_empty() and not _tram_turns_allowed(points):
+		_ui.set_tram_active(true)
+		_set_line_prompt("Unión inválida (máx. 30°)")
+		return
+
+	_flush_walking_batches(_walking_tick + 1)
 	if _line_tool == LineTool.STREET:
 		for street: PedestrianStreet in connected:
 			_remove_street(street)
@@ -1413,11 +1417,39 @@ func _line_grid_position(pointer: Vector2) -> Vector2:
 	return grid_position
 
 
-func _line_path_to(destination: Vector2) -> PackedVector2Array:
+func _line_path_to(destination: Vector2, show_error := false) -> PackedVector2Array:
 	var origin := _line_points[-1]
-	if origin.distance_to(destination) < MIN_LINE_LENGTH:
-		return PackedVector2Array()
-	return _active_line_routes().find_path(origin, destination)
+	var points := PackedVector2Array()
+	if origin.distance_to(destination) >= MIN_LINE_LENGTH:
+		points = _active_line_routes().find_path(origin, destination)
+	if points.is_empty():
+		if show_error and _line_markers.size() < 2:
+			_set_line_prompt("Elige otra parada", "Elige otro punto")
+		return points
+	if _line_tool == LineTool.TRAM:
+		var incoming := Vector2.ZERO
+		for index in range(_line_points.size() - 2, -1, -1):
+			incoming = origin - _line_points[index]
+			if incoming != Vector2.ZERO:
+				break
+		if not _tram_turns_allowed(points, incoming):
+			if show_error:
+				_set_line_prompt("Giro máximo de 30°")
+			return PackedVector2Array()
+	return points
+
+
+func _tram_turns_allowed(points: PackedVector2Array, incoming := Vector2.ZERO) -> bool:
+	for index in range(1, points.size()):
+		var outgoing := points[index] - points[index - 1]
+		if outgoing == Vector2.ZERO:
+			continue
+		if incoming != Vector2.ZERO:
+			var turn := absf(incoming.angle_to(outgoing))
+			if turn > MAX_TRAM_TURN and not is_equal_approx(turn, MAX_TRAM_TURN):
+				return false
+		incoming = outgoing
+	return true
 
 
 func _update_line_preview(pointer: Vector2) -> void:

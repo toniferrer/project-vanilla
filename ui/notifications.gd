@@ -3,7 +3,7 @@ extends VBoxContainer
 var _housing_shortage := false
 var _missing_jobs := 0
 var _stock_warnings := PackedStringArray()
-var _crime_warnings := PackedStringArray()
+var _crime_warnings: Array[Dictionary] = []
 
 @onready var _button: Button = $ToggleSurface/Toggle
 @onready var _warning: PanelContainer = $WarningSurface
@@ -30,12 +30,21 @@ func update_job_shortage(missing_jobs: int) -> void:
 	_refresh_messages()
 
 
-func show_crime_alert(title: String, location: String) -> void:
-	_crime_warnings.insert(0, "%s · %s" % [title, location])
+func show_crime_alert(title: String, location: String, expires_at: int) -> void:
+	_crime_warnings.push_front({"message": "%s · %s" % [title, location], "expires_at": expires_at})
 	if _crime_warnings.size() > 5:
-		_crime_warnings.resize(5)
-	_button.add_theme_color_override("font_color", Color("#ff9a9a"))
+		_crime_warnings.pop_back()
 	_refresh_messages()
+
+
+func expire_crime_alerts(simulation_minute: int) -> void:
+	var previous_count := _crime_warnings.size()
+	for index in range(previous_count - 1, -1, -1):
+		var expires_at: int = _crime_warnings[index].expires_at
+		if expires_at >= 0 and simulation_minute >= expires_at:
+			_crime_warnings.remove_at(index)
+	if _crime_warnings.size() != previous_count:
+		_refresh_messages()
 
 
 func _refresh_messages() -> void:
@@ -50,7 +59,11 @@ func _refresh_messages() -> void:
 	for index in messages.size():
 		messages[index] = messages[index].replace("[", "[lb]")
 	for alert in _crime_warnings:
-		messages.append("[color=#ff9a9a]%s[/color]" % alert.replace("[", "[lb]"))
+		messages.append("[color=#ff9a9a]%s[/color]" % alert.message.replace("[", "[lb]"))
+	if _crime_warnings.is_empty():
+		_button.remove_theme_color_override("font_color")
+	else:
+		_button.add_theme_color_override("font_color", Color("#ff9a9a"))
 	_messages.text = "[center]%s[/center]" % "\n".join(messages)
 	var use_scroll := messages.size() > 4
 	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if use_scroll else ScrollContainer.SCROLL_MODE_DISABLED

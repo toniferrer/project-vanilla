@@ -818,7 +818,7 @@ func _move_for_activity(delta: float) -> void:
 		return
 	if leaving_home and (_activity == Activity.WORK or _is_inside_home()) and not _is_returning_home():
 		if _route_revision != routes.revision:
-			if _activity == Activity.WORK and routes.provisional_routes and _route_revision >= 0 and _visit != null \
+			if _activity == Activity.WORK and _route_revision >= 0 and _visit != null \
 					and routes.commute_leg_is_passable(_visit):
 				_route_revision = routes.revision
 			else:

@@ -39,11 +39,9 @@ const TRAIL_CELL_SIZE := 128.0
 const MIN_TRAIL_LENGTH := 48.0
 const TRAILS_PER_CELL := 4
 const MAX_TRAIL_DETOUR := 1.10
-const ROUTE_EXPERIMENT := "--rutas-provisionales"
-const GROUPED_VISITS_EXPERIMENT := "--agrupar-viajes"
-const EXPERIMENT_DESTINATIONS := 64
-const EXPERIMENT_APPROACHES := 8
-const EXPERIMENT_APPROACH_DETOUR := 1.20
+const MAX_APPROACH_DESTINATIONS := 64
+const MAX_APPROACHES_PER_DESTINATION := 8
+const MAX_APPROACH_DETOUR := 1.20
 
 class TransportPreferences:
 	var walking: int
@@ -170,13 +168,6 @@ class PendingVisit:
 	var visit: Visit
 	var complete := false
 
-class TramAccess:
-	var evaluated := false
-	var line: TramLine
-	var stop := -1
-	var path: RoutePoints
-	var duration := INF
-
 class WalkingPath:
 	var points: PackedVector2Array:
 		set(value):
@@ -263,10 +254,6 @@ class PathWorker:
 	func solve(start: Vector2, end: Vector2) -> void:
 		points = solver._find_obstacle_path(start, end)
 
-class ServiceCell:
-	var coordinate: Vector2i
-	var lower_bound: float
-
 class ServiceCandidate:
 	var building: Polygon2D
 	var service: ServiceQueue
@@ -328,8 +315,6 @@ var _path_jobs: Dictionary[Vector4, PathJob] = {}
 var _waiting_path_jobs: Dictionary[PathJob, bool] = {}
 var _completed_path_jobs: Dictionary[PathJob, bool] = {}
 var _shared_visits: Dictionary[Array, SharedVisit] = {}
-var provisional_routes := OS.get_cmdline_user_args().has(ROUTE_EXPERIMENT)
-var _group_pending_visits := provisional_routes or OS.get_cmdline_user_args().has(GROUPED_VISITS_EXPERIMENT)
 var route_measurement := OS.get_cmdline_user_args().has("--medir-rutas")
 var route_measurements := {"requests": 0, "visits": 0, "path_jobs": 0, "joined_visits": 0, "reused_approaches": 0}
 var _pending_visits: Dictionary[Array, PendingVisit] = {}
@@ -549,7 +534,7 @@ func _refresh_shared_visit(request: RouteRequest, key: Array) -> void:
 	var building := instance_from_id(key[1]) as Polygon2D
 	if entry != null and _fixed_points.has(key[0]) and is_instance_valid(building):
 		var updated_key := _shared_visit_key(key[0], building, entry.preferences, entry.fare_budget)
-		await _find_visit(key[0], building, entry.preferences, entry.fare_budget, null, request)
+		await _find_visit(key[0], building, entry.preferences, entry.fare_budget, request)
 		if updated_key != key and request_is_current(request):
 			var updated: SharedVisit = _shared_visits.get(updated_key)
 			if updated != null:
@@ -1134,7 +1119,7 @@ func _plan_nearby_visit(start: Vector2, color: Color, home: Polygon2D, preferenc
 	if nearest.is_empty():
 		return null
 	var destination: Polygon2D = nearest.pick_random()
-	var trip := await _evaluate_round_trip(start, destination, home, preferences, fare_budget, null, request)
+	var trip := await _evaluate_round_trip(start, destination, home, preferences, fare_budget, request)
 	if trip.is_empty() or revision != selection_revision or not request_is_current(request):
 		return null
 	var visit := trip[0]
@@ -1168,80 +1153,6 @@ func find_job_visit(
 	current_workplace: Polygon2D = null,
 	current_travel_time := INF,
 ) -> Visit:
-	if provisional_routes:
-		return await _find_estimated_job_visit(start, home, preferences, fare_budget,
-			request, current_workplace, current_travel_time)
-	var candidates: Array[ServiceCandidate] = []
-	var fastest := WALK_SPEED
-	for tram in _tram_lines:
-		if tram.fare <= fare_budget and tram.stop_count() >= 2:
-			fastest = maxf(fastest, TramLine.SPEED)
-			break
-	var home_access := access_point(home)
-	var cells := _work_cells
-	var pending_cells: Array[ServiceCell] = []
-	for coordinate: Vector2i in cells.keys():
-		if not await _route_checkpoint(request):
-			return null
-		var cell := ServiceCell.new()
-		cell.coordinate = coordinate
-		var area := Rect2(Vector2(coordinate) * SERVICE_CELL_SIZE, Vector2.ONE * SERVICE_CELL_SIZE)
-		var outbound_distance := start.distance_to(start.clamp(area.position, area.end))
-		var return_distance := home_access.distance_to(home_access.clamp(area.position, area.end))
-		cell.lower_bound = (outbound_distance + return_distance) / fastest
-		if cell.lower_bound <= current_travel_time + 0.001:
-			pending_cells.append(cell)
-	pending_cells.sort_custom(func(a: ServiceCell, b: ServiceCell) -> bool:
-		return a.lower_bound > b.lower_bound
-	)
-
-	var best: Visit
-	var best_distance := current_travel_time
-	var best_order := 0
-	var boarding := TramAccess.new()
-	while not pending_cells.is_empty() or not candidates.is_empty():
-		var next_cell: ServiceCell = pending_cells.back() if not pending_cells.is_empty() else null
-		var next_candidate: ServiceCandidate = candidates[0] if not candidates.is_empty() else null
-		if next_cell != null and (next_candidate == null or next_cell.lower_bound <= next_candidate.lower_bound):
-			if next_cell.lower_bound > best_distance + 0.001:
-				break
-			pending_cells.pop_back()
-			if not cells.has(next_cell.coordinate):
-				continue
-			for building: Polygon2D in cells[next_cell.coordinate]:
-				if building == current_workplace:
-					continue
-				var candidate := _service_candidate(building, start, home_access, fastest)
-				if candidate != null:
-					_push_service_candidate(candidates, candidate)
-			if not await _route_checkpoint(request):
-				return null
-			continue
-		var candidate := _pop_service_candidate(candidates)
-		if candidate.lower_bound > best_distance + 0.001:
-			break
-		var trip: Array[Visit] = await _evaluate_round_trip(start, candidate.building, home, preferences, fare_budget, boarding, request)
-		if not request_is_current(request):
-			return null
-		if trip.is_empty() or not candidate.service.can_offer_job():
-			continue
-		var outbound: Visit = trip[0]
-		var inbound: Visit = trip[1]
-		var distance := outbound.travel_time + inbound.travel_time
-		if distance < best_distance or (best != null and distance == best_distance and candidate.order < best_order):
-			best_distance = distance
-			best_order = candidate.order
-			outbound.service = candidate.service
-			outbound.return_visit = inbound
-			best = outbound
-	if request_is_current(request) and best != null and best.service.has_job_opening():
-		return best
-	return null
-
-
-func _find_estimated_job_visit(start: Vector2, home: Polygon2D,
-		preferences: TransportPreferences, fare_budget: int, request: RouteRequest,
-		current_workplace: Polygon2D, current_travel_time: float) -> Visit:
 	var fastest := WALK_SPEED
 	for tram in _tram_lines:
 		if tram.fare <= fare_budget and tram.stop_count() >= 2:
@@ -1277,7 +1188,7 @@ func _find_estimated_job_visit(start: Vector2, home: Polygon2D,
 				limit = candidate.lower_bound
 	if best == null:
 		return null
-	var trip := await _evaluate_round_trip(start, best.building, home, preferences, fare_budget, null, request)
+	var trip := await _evaluate_round_trip(start, best.building, home, preferences, fare_budget, request)
 	if not request_is_current(request):
 		return null
 	if trip.is_empty():
@@ -1300,8 +1211,7 @@ func _find_estimated_job_visit(start: Vector2, home: Polygon2D,
 
 func plan_workplace_visit(start: Vector2, workplace: Polygon2D, home: Polygon2D, preferences: TransportPreferences, fare_budget: int, request: RouteRequest) -> Visit:
 	var service: ServiceQueue = workplace.employment_service()
-	var boarding := TramAccess.new()
-	var trip := await _evaluate_round_trip(start, workplace, home, preferences, fare_budget, boarding, request)
+	var trip := await _evaluate_round_trip(start, workplace, home, preferences, fare_budget, request)
 	if trip.is_empty() or not request_is_current(request):
 		return null
 	var visit := trip[0]
@@ -1321,38 +1231,6 @@ func _service_candidate(building: Polygon2D, start: Vector2, home: Vector2, fast
 	var access := access_point(building)
 	candidate.lower_bound = (start.distance_to(access) + access.distance_to(home)) / fastest
 	return candidate
-
-
-func _push_service_candidate(candidates: Array[ServiceCandidate], candidate: ServiceCandidate) -> void:
-	var index := candidates.size()
-	candidates.append(candidate)
-	while index > 0:
-		var parent := (index - 1) / 2
-		if not _service_candidate_before(candidate, candidates[parent]):
-			break
-		candidates[index] = candidates[parent]
-		index = parent
-	candidates[index] = candidate
-
-
-func _pop_service_candidate(candidates: Array[ServiceCandidate]) -> ServiceCandidate:
-	var first := candidates[0]
-	var last: ServiceCandidate = candidates.pop_back()
-	if candidates.is_empty():
-		return first
-	var index := 0
-	var child := 1
-	while child < candidates.size():
-		var right := child + 1
-		if right < candidates.size() and _service_candidate_before(candidates[right], candidates[child]):
-			child = right
-		if not _service_candidate_before(candidates[child], last):
-			break
-		candidates[index] = candidates[child]
-		index = child
-		child = index * 2 + 1
-	candidates[index] = last
-	return first
 
 
 func _service_candidate_before(a: ServiceCandidate, b: ServiceCandidate) -> bool:
@@ -1380,30 +1258,30 @@ func _measure_walking_time(start: Vector2, points: PackedVector2Array) -> float:
 	return duration
 
 
-func _evaluate_round_trip(start: Vector2, building: Polygon2D, home: Polygon2D, preferences: TransportPreferences, fare_budget: int, boarding: TramAccess, request: RouteRequest) -> Array[Visit]:
+func _evaluate_round_trip(start: Vector2, building: Polygon2D, home: Polygon2D, preferences: TransportPreferences, fare_budget: int, request: RouteRequest) -> Array[Visit]:
 	if not await _route_checkpoint(request):
 		return []
-	var outbound := await _find_visit(start, building, preferences, fare_budget, boarding, request)
+	var outbound := await _find_visit(start, building, preferences, fare_budget, request)
 	if outbound == null or not await _route_checkpoint(request):
 		return []
 	var return_budget := fare_budget - (outbound.tram.fare if outbound.tram != null else 0)
-	var inbound := await _find_visit(access_point(building), home, preferences, return_budget, null, request)
+	var inbound := await _find_visit(access_point(building), home, preferences, return_budget, request)
 	if inbound == null:
 		return []
 	return [outbound, inbound]
 
 
-func find_visit(start: Vector2, building: Polygon2D, preferences: TransportPreferences = null, fare_budget := 0, boarding: TramAccess = null) -> Visit:
+func find_visit(start: Vector2, building: Polygon2D, preferences: TransportPreferences = null, fare_budget := 0) -> Visit:
 	# Sin solicitud en cola, el cálculo se completa en esta llamada.
 	var calculate := Callable(self, "_find_visit")
-	return calculate.call(start, building, preferences, fare_budget, boarding, null)
+	return calculate.call(start, building, preferences, fare_budget, null)
 
 
 func find_requested_visit(start: Vector2, building: Polygon2D, preferences: TransportPreferences, fare_budget: int, request: RouteRequest) -> Visit:
-	return await _find_visit(start, building, preferences, fare_budget, null, request)
+	return await _find_visit(start, building, preferences, fare_budget, request)
 
 
-func _find_visit(start: Vector2, building: Polygon2D, preferences: TransportPreferences, fare_budget: int, boarding: TramAccess, request: RouteRequest) -> Visit:
+func _find_visit(start: Vector2, building: Polygon2D, preferences: TransportPreferences, fare_budget: int, request: RouteRequest) -> Visit:
 	if not request_is_current(request) or not _buildings.has(building) or _closed_buildings.has(building):
 		return null
 	var destination := access_point(building)
@@ -1416,7 +1294,7 @@ func _find_visit(start: Vector2, building: Polygon2D, preferences: TransportPref
 			_shared_visits[key] = entry
 			return entry.visit.copy_route() if entry.visit != null else null
 	var pending: PendingVisit
-	if _group_pending_visits and request != null and not key.is_empty():
+	if request != null and not key.is_empty():
 		pending = _pending_visits.get(key)
 		if pending != null and request_is_current(pending.owner):
 			if route_measurement:
@@ -1429,11 +1307,11 @@ func _find_visit(start: Vector2, building: Polygon2D, preferences: TransportPref
 			if pending.complete:
 				return pending.visit.copy_route() if pending.visit != null else null
 			# Si se canceló el cálculo original, el primero en despertar puede reemplazarlo.
-			return await _find_visit(start, building, preferences, fare_budget, boarding, request)
+			return await _find_visit(start, building, preferences, fare_budget, request)
 		pending = PendingVisit.new()
 		pending.owner = request
 		_pending_visits[key] = pending
-	var visit := await _find_trip(start, destination, preferences, fare_budget, boarding, request)
+	var visit := await _find_trip(start, destination, preferences, fare_budget, request)
 	if pending != null:
 		if _pending_visits.get(key) == pending:
 			_pending_visits.erase(key)
@@ -1483,73 +1361,19 @@ func _shared_visit_is_current(key: Array, entry: SharedVisit) -> bool:
 		return false
 	if entry.revision == revision:
 		return true
-	var preferences := entry.preferences if entry.preferences != null else TransportPreferences.new(MAX_PREFERENCE, MAX_PREFERENCE)
-	if entry.visit == null or not _fixed_points.has(key[0]):
-		return false
-	var usable := commute_leg_is_passable(entry.visit) if provisional_routes \
-		else commute_leg_is_current(entry.visit, entry.revision, preferences)
-	if not usable:
+	if entry.visit == null or not _fixed_points.has(key[0]) or not commute_leg_is_passable(entry.visit):
 		return false
 	entry.revision = revision
 	return true
 
 
 func find_migration_trip(start: Vector2, destination: Vector2, preferences: TransportPreferences, request: RouteRequest) -> Visit:
-	return await _find_trip(start, destination, preferences, TramLine.MAX_FARE, null, request)
+	return await _find_trip(start, destination, preferences, TramLine.MAX_FARE, request)
 
 
-func _find_trip(start: Vector2, destination: Vector2, preferences: TransportPreferences, fare_budget: int, boarding: TramAccess, request: RouteRequest) -> Visit:
+func _find_trip(start: Vector2, destination: Vector2, preferences: TransportPreferences, fare_budget: int, request: RouteRequest) -> Visit:
 	if route_measurement:
 		route_measurements.visits += 1
-	if provisional_routes and request != null:
-		return await _find_estimated_trip(start, destination, preferences, fare_budget, request)
-	var visit := Visit.new()
-	var walking := await _find_path(start, destination, request)
-	if not request_is_current(request):
-		return null
-	if not walking.is_empty():
-		visit.points = walking
-		visit.travel_time = _walking_time(start, walking)
-
-	# Una preferencia alta reduce la penalización, sin cambiar la duración real.
-	var walking_penalty := MAX_PREFERENCE - preferences.walking if preferences != null else 0
-	var tram_penalty := MAX_PREFERENCE - preferences.tram if preferences != null else 0
-	var best_score := visit.travel_time + walking_penalty
-	if boarding == null:
-		boarding = TramAccess.new()
-	if not boarding.evaluated:
-		await _find_tram_access(start, fare_budget, boarding, request)
-		if not request_is_current(request):
-			return null
-	var closest_tram := boarding.line
-	if closest_tram != null:
-		for alighting_stop in closest_tram.stop_count():
-			if alighting_stop == boarding.stop:
-				continue
-			var arrival := closest_tram.stop_position(alighting_stop)
-			var ride := closest_tram.travel_time(boarding.stop, alighting_stop)
-			if boarding.duration + ride + arrival.distance_to(destination) / WALK_SPEED + tram_penalty >= best_score:
-				continue
-			var exit_path := await _find_path(arrival, destination, request)
-			if not request_is_current(request):
-				return null
-			if exit_path.is_empty():
-				continue
-			var total := boarding.duration + ride + _walking_time(arrival, exit_path)
-			var score := total + tram_penalty
-			if score < best_score:
-				best_score = score
-				visit.travel_time = total
-				visit.points = boarding.path
-				visit.tram = closest_tram
-				visit.boarding_stop = boarding.stop
-				visit.alighting_stop = alighting_stop
-				visit.after_tram = exit_path
-	return visit if visit.travel_time < INF else null
-
-
-func _find_estimated_trip(start: Vector2, destination: Vector2, preferences: TransportPreferences,
-		fare_budget: int, request: RouteRequest) -> Visit:
 	var preference := preferences.tram - preferences.walking if preferences != null else 0
 	var best_score := start.distance_to(destination) / WALK_SPEED + preference
 	var best_line: TramLine
@@ -1603,28 +1427,6 @@ func _find_estimated_trip(start: Vector2, destination: Vector2, preferences: Tra
 	visit.points = walking
 	visit.travel_time = _walking_time(start, walking)
 	return visit
-
-
-func _find_tram_access(start: Vector2, fare_budget: int, result: TramAccess, request: RouteRequest) -> void:
-	result.evaluated = true
-	for tram in _tram_lines:
-		if tram.fare > fare_budget or tram.stop_count() < 2:
-			continue
-		for boarding_stop in tram.stop_count():
-			var boarding := tram.stop_position(boarding_stop)
-			if start.distance_to(boarding) / WALK_SPEED >= result.duration:
-				continue
-			var access_path := await _find_path(start, boarding, request)
-			if not request_is_current(request):
-				return
-			if access_path.is_empty():
-				continue
-			var walk_to_stop := _walking_time(start, access_path)
-			if walk_to_stop < result.duration:
-				result.line = tram
-				result.stop = boarding_stop
-				result.path = access_path
-				result.duration = walk_to_stop
 
 
 func _reverse_path(start: Vector2, end: Vector2) -> bool:
@@ -1816,7 +1618,7 @@ func _find_uncached_path(start: Vector2, end: Vector2, try_trails: bool, request
 	if _segment_is_clear(start, end):
 		return PackedVector2Array([start, end])
 	if request != null:
-		if provisional_routes and _fixed_points.has(start) and _fixed_points.has(end):
+		if _fixed_points.has(start) and _fixed_points.has(end):
 			var reused := _reuse_destination_approach(start, end)
 			if not reused.is_empty():
 				if route_measurement:
@@ -1841,16 +1643,16 @@ func _remember_destination_approach(destination: Vector2, path: PackedVector2Arr
 	for existing: PackedVector2Array in approaches:
 		if existing == path:
 			return
-	if approaches.size() >= EXPERIMENT_APPROACHES:
+	if approaches.size() >= MAX_APPROACHES_PER_DESTINATION:
 		approaches.pop_front()
-	if not _destination_approaches.has(destination) and _destination_approaches.size() >= EXPERIMENT_DESTINATIONS:
+	if not _destination_approaches.has(destination) and _destination_approaches.size() >= MAX_APPROACH_DESTINATIONS:
 		_destination_approaches.erase(_destination_approaches.keys()[0])
 	approaches.append(path)
 	_destination_approaches[destination] = approaches
 
 
 func _reuse_destination_approach(start: Vector2, end: Vector2) -> PackedVector2Array:
-	var limit := start.distance_to(end) * EXPERIMENT_APPROACH_DETOUR
+	var limit := start.distance_to(end) * MAX_APPROACH_DETOUR
 	var best := PackedVector2Array()
 	for path: PackedVector2Array in _destination_approaches.get(end, []):
 		var distance := 0.0

@@ -69,15 +69,33 @@ theme_override_font_sizes/font_size = 21
 custom_minimum_size = Vector2(130, 46)
 theme_type_variation = &"DemolishButton"
 
-[node name="LawScroll" type="ScrollContainer" parent="Content"]
+[node name="LawTabs" type="TabContainer" parent="Content"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
+
+[node name="Activas" type="ScrollContainer" parent="Content/LawTabs"]
+unique_name_in_owner = true
+layout_mode = 2
 follow_focus = true
 horizontal_scroll_mode = 0
 mouse_force_pass_scroll_events = false
 
-[node name="LawList" type="VBoxContainer" parent="Content/LawScroll"]
+[node name="ActiveList" type="VBoxContainer" parent="Content/LawTabs/Activas"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="Derogadas" type="ScrollContainer" parent="Content/LawTabs"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+follow_focus = true
+horizontal_scroll_mode = 0
+mouse_force_pass_scroll_events = false
+
+[node name="RepealedList" type="VBoxContainer" parent="Content/LawTabs/Derogadas"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3

@@ -69,7 +69,7 @@ static func _valid_walking_marks(marks: Variant) -> bool:
 	return true
 
 
-static func valid_city(city: Variant) -> bool:
+static func valid_city(city: Variant, allow_excess_jobs := false) -> bool:
 	if not city is Dictionary or not integer(city.get("day"), 1) \
 			or not _number(city.get("elapsed")) or city.elapsed < 0 or city.elapsed >= DAY_DURATION \
 			or not integer(city.get("game_speed", 1), 1, 4) \
@@ -254,12 +254,15 @@ static func valid_city(city: Variant) -> bool:
 		if entrance.entrance != building.entrance or entrance.kind != building.kind:
 			return false
 	for workplace_index: int in assigned_jobs:
-		if assigned_jobs[workplace_index] > int(job_capacities.get(workplace_index, 0)):
+		var capacity := int(job_capacities.get(workplace_index, 0))
+		if capacity == 0 or city.buildings[workplace_index].entrance != workplace_index:
+			return false
+		if not allow_excess_jobs and assigned_jobs[workplace_index] > capacity:
 			return false
 	for key: Vector2i in assigned_work_shifts:
 		var workplace: Dictionary = city.buildings[key.x]
 		var shifts := Building.employment_schedule(int(workplace.kind) as Building.Kind).size()
-		if workplace.entrance != key.x or assigned_work_shifts[key] * shifts > int(job_capacities.get(key.x, 0)):
+		if not allow_excess_jobs and assigned_work_shifts[key] * shifts > int(job_capacities.get(key.x, 0)):
 			return false
 	if not _valid_arrivals(city.get("arrivals", []), city.buildings, resident_keys):
 		return false

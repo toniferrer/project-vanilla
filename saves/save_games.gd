@@ -3,6 +3,7 @@ extends Node
 const Validation := preload("res://saves/save_validation.gd")
 
 const DIRECTORY := "user://saves"
+const BACKUP_SUFFIX := ".bak"
 const VERSION := 3
 const LEGACY_VERSION := 1
 const ROUTE_POINTS_VERSION := 2
@@ -54,11 +55,19 @@ func save_city(city: Dictionary) -> Error:
 	file.close()
 	if write_error != OK:
 		return write_error
-	var metadata_path := path + ".meta"
-	if FileAccess.file_exists(metadata_path):
-		var remove_error := DirAccess.remove_absolute(metadata_path)
-		if remove_error != OK:
-			return remove_error
+	if not _valid_record(_read(temporary), active_id, false):
+		DirAccess.remove_absolute(temporary)
+		return ERR_INVALID_DATA
+	var previous := _read(path)
+	if _valid_record(previous, active_id):
+		var backup := path + BACKUP_SUFFIX
+		var backup_temporary := backup + ".tmp"
+		var backup_error := DirAccess.copy_absolute(path, backup_temporary)
+		if backup_error != OK:
+			return backup_error
+		backup_error = DirAccess.rename_absolute(backup_temporary, backup)
+		if backup_error != OK:
+			return backup_error
 	var replace_error := DirAccess.rename_absolute(temporary, path)
 	if replace_error == OK:
 		_write_slot_summary(path, _slot_summary(active_id, record, FileAccess.get_modified_time(path)))
@@ -70,6 +79,11 @@ func list_slots() -> Array[Dictionary]:
 	if not DirAccess.dir_exists_absolute(DIRECTORY):
 		return result
 	for filename in DirAccess.get_files_at(DIRECTORY):
+		if filename.ends_with(".json" + BACKUP_SUFFIX):
+			var primary := filename.trim_suffix(BACKUP_SUFFIX)
+			if not FileAccess.file_exists(DIRECTORY.path_join(primary)):
+				result.append(_read_slot_summary(primary.get_basename()))
+			continue
 		if filename.get_extension() != "json":
 			continue
 		var slot_id := filename.get_basename()
@@ -104,9 +118,11 @@ func _read_slot_summary(slot_id: String) -> Dictionary:
 		return summary
 	# Las partidas anteriores obtienen su ficha en el primer listado.
 	var record := _read(path)
+	if record.is_empty():
+		var backup := path + BACKUP_SUFFIX
+		return _slot_summary(slot_id, _read(backup), FileAccess.get_modified_time(backup))
 	summary = _slot_summary(slot_id, record, modified_at)
-	if not record.is_empty():
-		_write_slot_summary(path, summary)
+	_write_slot_summary(path, summary)
 	return summary
 
 
@@ -138,16 +154,25 @@ func load_slot(slot_id: String) -> String:
 	var version: Variant = record.get("version")
 	if Validation.integer(version, 0) and not Validation.integer(version, LEGACY_VERSION, VERSION):
 		return "La partida pertenece a una versión incompatible."
-	var city: Variant = record.get("city")
-	if not Validation.integer(version, LEGACY_VERSION, VERSION) or record.get("id") != slot_id \
-			or not Validation.valid_name(record.get("name")) or not Validation.timestamp(record.get("saved_at")) \
-			or (version >= ROUTE_POINTS_VERSION and (not city is Dictionary or not city.get("route_points") is Array)) \
-			or (version == VERSION and (not city is Dictionary or not city.get("crime") is Dictionary)) \
-			or not Validation.valid_city(city):
-		return "El archivo de la partida está dañado o no se pudo leer."
-	if start_city(record.name, slot_id, city) != OK:
+	if not _valid_record(record, slot_id):
+		record = _read(_path(slot_id) + BACKUP_SUFFIX)
+		if not _valid_record(record, slot_id):
+			return "El archivo de la partida está dañado o no se pudo leer."
+	if start_city(record.name, slot_id, record.city) != OK:
 		return "No se pudo abrir el mapa."
 	return ""
+
+
+func _valid_record(record: Dictionary, slot_id: String, allow_excess_jobs := true) -> bool:
+	var version: Variant = record.get("version")
+	var city: Variant = record.get("city")
+	if not city is Dictionary or not Validation.integer(version, LEGACY_VERSION, VERSION) \
+			or record.get("id") != slot_id or not Validation.valid_name(record.get("name")) \
+			or not Validation.timestamp(record.get("saved_at")) \
+			or (version >= ROUTE_POINTS_VERSION and not city.get("route_points") is Array) \
+			or (version == VERSION and not city.get("crime") is Dictionary):
+		return false
+	return Validation.valid_city(city, allow_excess_jobs)
 
 
 func _path(slot_id: String) -> String:
