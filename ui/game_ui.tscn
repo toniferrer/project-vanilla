@@ -16,6 +16,7 @@
 [ext_resource type="PackedScene" path="res://ui/panels/tram_panel.tscn" id="12_tram"]
 
 [ext_resource type="PackedScene" path="res://ui/panels/balances_panel.tscn" id="13_balances"]
+[ext_resource type="Texture2D" path="res://ui/hammer.svg" id="14_hammer"]
 
 [sub_resource type="ShaderMaterial" id="GlassMaterial"]
 shader = ExtResource("3_glass")
@@ -366,6 +367,22 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 
+[node name="BirthIndex" type="Label" parent="PopulationDetails/Details"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Índice anual de natalidad  2,00 %"
+
+[node name="BirthFactors" type="Label" parent="PopulationDetails/Details"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 2
+text = "Vivienda +0,00 · Comida +0,00 · Saldo +0,00\nBienestar +0,00 · Empleo +0,00"
+
+[node name="DemographicBalance" type="Label" parent="PopulationDetails/Details"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Balance demográfico\nÚltimos 360 días  0\n360 días anteriores  0"
+
 [node name="PopulationAgeToggle" type="Button" parent="PopulationDetails/Details" unique_id=920229218]
 unique_name_in_owner = true
 layout_mode = 2
@@ -520,7 +537,19 @@ grow_horizontal = 2
 grow_vertical = 0
 theme = ExtResource("2_theme")
 
+[node name="ConstructionButton" type="Button" parent="BuildControls"]
+layout_mode = 2
+text = "Construcción"
+icon = ExtResource("14_hammer")
+
+[node name="BuildMenuIdleTimer" type="Timer" parent="."]
+process_mode = 3
+wait_time = 30.0
+one_shot = true
+ignore_time_scale = true
+
 [node name="Content" type="VBoxContainer" parent="BuildControls" unique_id=2066507219]
+visible = false
 layout_mode = 2
 mouse_filter = 2
 
@@ -620,11 +649,28 @@ layout_mode = 2
 disabled = true
 text = "Banco Central"
 
-[node name="BulldozerTool" type="Button" parent="BuildControls/Content/Tools" unique_id=158471116]
+[node name="Salud" type="HBoxContainer" parent="BuildControls/Content/Tools/BuildTabs"]
+visible = false
+layout_mode = 2
+mouse_filter = 2
+metadata/_tab_index = 4
+
+[node name="Actions" type="VBoxContainer" parent="BuildControls/Content/Tools"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="Minimize" type="Button" parent="BuildControls/Content/Tools/Actions"]
+custom_minimum_size = Vector2(32, 28)
+layout_mode = 2
+size_flags_horizontal = 8
+tooltip_text = "Minimizar menú de construcción"
+text = "−"
+
+[node name="BulldozerTool" type="Button" parent="BuildControls/Content/Tools/Actions" unique_id=158471116]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(98, 44)
 layout_mode = 2
-size_flags_vertical = 8
+size_flags_vertical = 10
 tooltip_text = "Pulsa un módulo o una vía para demolerlo. Esc para salir."
 theme_type_variation = &"DemolishButton"
 toggle_mode = true
@@ -770,6 +816,9 @@ visible = false
 layout_mode = 2
 autowrap_mode = 2
 
+[connection signal="pressed" from="BuildControls/ConstructionButton" to="." method="_open_build_menu"]
+[connection signal="pressed" from="BuildControls/Content/Tools/Actions/Minimize" to="." method="_collapse_build_menu"]
+[connection signal="timeout" from="BuildMenuIdleTimer" to="." method="_collapse_build_menu"]
 [connection signal="tab_changed" from="BuildControls/Content/Tools/BuildTabs" to="." method="_on_build_tab_changed"]
 [connection signal="pressed" from="BuildControls/Content/Tools/BuildTabs/Edificios/Red" to="." method="_request_build" binds= [0]]
 [connection signal="pressed" from="BuildControls/Content/Tools/BuildTabs/Edificios/Green" to="." method="_request_build" binds= [1]]
@@ -778,4 +827,4 @@ autowrap_mode = 2
 [connection signal="toggled" from="BuildControls/Content/Tools/BuildTabs/Transporte/StreetTool" to="." method="_on_street_toggled"]
 [connection signal="pressed" from="BuildControls/Content/Tools/BuildTabs/Servicios/ParkTool" to="." method="_request_park"]
 [connection signal="pressed" from="BuildControls/Content/Tools/BuildTabs/Gobierno/CentralBankTool" to="." method="_request_build" binds= [3]]
-[connection signal="toggled" from="BuildControls/Content/Tools/BulldozerTool" to="." method="_on_bulldozer_toggled"]
+[connection signal="toggled" from="BuildControls/Content/Tools/Actions/BulldozerTool" to="." method="_on_bulldozer_toggled"]

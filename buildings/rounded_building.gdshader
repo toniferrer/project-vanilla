@@ -10,9 +10,15 @@ uniform sampler2D residential_roof_overgrown : source_color, filter_linear_mipma
 uniform sampler2D industrial_roof : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D commercial_roof : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D central_bank_roof : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D cemetery_texture : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D prison_texture : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D police_station_texture : source_color, filter_linear_mipmap, repeat_disable;
 
 const float HALF_SIZE = 24.0;
 const float CORNER_RADIUS = 5.0;
+const int POLICE_STATION_KIND = 4;
+const int PRISON_KIND = 5;
+const int CEMETERY_KIND = 9;
 
 // Superior, derecha, inferior, izquierda para los intervalos de cada lado.
 instance uniform vec4 join_start = vec4(24.0);
@@ -69,6 +75,19 @@ void fragment() {
 			float outline = smoothstep(-3.0 - edge_width, -3.0 + edge_width, distance_to_edge);
 			COLOR.rgb = mix(COLOR.rgb * 1.15, vec3(0.66, 0.88, 1.0), outline);
 		}
+	} else if (use_roof_textures && (roof_kind == CEMETERY_KIND || roof_kind == PRISON_KIND || roof_kind == POLICE_STATION_KIND)) {
+		vec2 tile_uv = (point + HALF_SIZE) / (2.0 * HALF_SIZE);
+		vec4 texel;
+		if (roof_kind == POLICE_STATION_KIND) {
+			texel = texture(police_station_texture, tile_uv);
+		} else if (roof_kind == PRISON_KIND) {
+			texel = texture(prison_texture, tile_uv);
+		} else {
+			texel = texture(cemetery_texture, tile_uv);
+		}
+		float outline = highlighted ? smoothstep(-3.0 - edge_width, -3.0 + edge_width, distance_to_edge) : 0.0;
+		COLOR.rgb = mix(texel.rgb, vec3(0.66, 0.88, 1.0), outline);
+		COLOR.a *= max(texel.a, outline);
 	} else if (roof_kind >= 0) {
 		float detail = 1.0 - smoothstep(0.65, 1.5, pixel);
 		vec2 roof = point + roof_offset;

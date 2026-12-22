@@ -9,6 +9,9 @@
 [ext_resource type="Texture2D" path="res://buildings/techo_deteriorado.webp" id="7_damaged_roof"]
 [ext_resource type="Texture2D" path="res://buildings/techo_vegetacion.webp" id="8_overgrown_roof"]
 [ext_resource type="Texture2D" path="res://buildings/Techo de tejas con cúpula central.png" id="9_central_bank_roof"]
+[ext_resource type="Texture2D" path="res://buildings/cemetery.png" id="10_cemetery"]
+[ext_resource type="Texture2D" path="res://buildings/prison.png" id="11_prison"]
+[ext_resource type="Texture2D" path="res://buildings/police_station.png" id="12_police_station"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_rounded"]
 shader = ExtResource("2_rounded")
@@ -21,6 +24,9 @@ shader_parameter/residential_roof_aged = ExtResource("6_aged_roof")
 shader_parameter/residential_roof_damaged = ExtResource("7_damaged_roof")
 shader_parameter/residential_roof_overgrown = ExtResource("8_overgrown_roof")
 shader_parameter/central_bank_roof = ExtResource("9_central_bank_roof")
+shader_parameter/cemetery_texture = ExtResource("10_cemetery")
+shader_parameter/prison_texture = ExtResource("11_prison")
+shader_parameter/police_station_texture = ExtResource("12_police_station")
 
 [node name="BuildingModule" type="Polygon2D" unique_id=1534733066]
 material = SubResource("ShaderMaterial_rounded")

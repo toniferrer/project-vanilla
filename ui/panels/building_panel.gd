@@ -14,8 +14,8 @@ const PoliceStation := preload("res://buildings/police_station.gd")
 const SecurityManager := preload("res://crime/security_manager.gd")
 const PrisonPanel := preload("res://ui/panels/prison_panel.tscn")
 const BUILDING_TITLES := ["Vivienda", "Industria", "Comercio", "Banco Central", "Comisaría",
-	"Cárcel", "Cámara de vigilancia", "Valla de seguridad", "Foco de seguridad"]
-const BUILDING_CAPTIONS := ["Ocupación", "Capacidad", "En atención", "", "En turno", "", "", "", ""]
+	"Cárcel", "Cámara de vigilancia", "Valla de seguridad", "Foco de seguridad", "Cementerio"]
+const BUILDING_CAPTIONS := ["Familias alojadas", "Capacidad", "En atención", "", "En turno", "", "", "", "", "Cuerpos almacenados"]
 
 var _building_icons: Array[Texture2D] = []
 var _building_residents_loaded := false
@@ -31,6 +31,7 @@ var _security_level: Label
 var _upgrade_rows: Dictionary[String, Button] = {}
 var _prison_panel: VBoxContainer
 var _work_shifts: VBoxContainer
+var _funeral_details: Label
 var _shift_buttons: Array[Button] = []
 var _shift_rosters: Array[Label] = []
 
@@ -79,6 +80,9 @@ func _ready() -> void:
 			_fit_building_panel.call_deferred())
 	_prison_panel = PrisonPanel.instantiate()
 	body.add_child(_prison_panel)
+	_funeral_details = Label.new()
+	_funeral_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_child(_funeral_details)
 	_security_toggle = Button.new()
 	_security_toggle.toggle_mode = true
 	_security_toggle.text = "▸ Seguridad"
@@ -184,10 +188,24 @@ func update_details(building: Building, rent_rate: int, wage: int) -> void:
 	var kind := building.kind()
 	var capacity := building.group_capacity()
 	var used: int = building.officers_on_duty() if building is PoliceStation else building.group_occupancy()
+	var is_cemetery := kind == Building.Kind.CEMETERY
+	_security_toggle.visible = not is_cemetery
+	_security_content.visible = not is_cemetery and _security_toggle.button_pressed
+	_funeral_details.visible = is_cemetery and _city != null
+	if kind == Building.Kind.RESIDENTIAL and _city != null:
+		used = _city._family_members(building).size()
+	elif _funeral_details.visible:
+		var counts: Vector2i = _city._funerals.counts(building)
+		used = counts.x
+		_funeral_details.text = "Plazas reservadas  %d\nCuerpos pendientes en la ciudad  %d\nSueldo por turno  %s\nCoste diario con la plantilla actual  %s\nCoste por módulo  %s" % [
+			counts.y, _city._funerals.pending_count(), Currency.format_amount(wage),
+			Currency.format_amount(wage * building.employment_service().assigned_jobs()),
+			Currency.format_amount(_economy.indexed_price(Building.construction_cost(kind))),
+		]
 	%BuildingTitle.text = BUILDING_TITLES[kind]
 	%BuildingIcon.texture = _building_icons[kind] if kind < _building_icons.size() else null
 	%BuildingCapacityCaption.text = BUILDING_CAPTIONS[kind]
-	%BuildingCapacityCard.visible = kind in [Building.Kind.RESIDENTIAL, Building.Kind.COMMERCIAL, Building.Kind.POLICE_STATION]
+	%BuildingCapacityCard.visible = kind in [Building.Kind.RESIDENTIAL, Building.Kind.COMMERCIAL, Building.Kind.POLICE_STATION, Building.Kind.CEMETERY]
 	%BuildingCapacity.text = "%d / %d" % [used, capacity]
 	var is_residential := kind == Building.Kind.RESIDENTIAL
 	%BuildingJobsCard.visible = building.employment_service() != null

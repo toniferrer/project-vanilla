@@ -14,6 +14,7 @@ const SCOPES := {
 	"rent": ["Precio del alquiler", HOUSE],
 	"work": ["Trabajo", WORK],
 	"population": ["Población", POPULATION],
+	"health": ["Salud", "M12 4V20 M4 12H20"],
 	"commerce": ["Comercio", WORK],
 	"tax": ["Fiscalidad", SCALES],
 	"food": ["Alimentación", HOUSE],

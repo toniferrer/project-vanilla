@@ -16,6 +16,8 @@ const Building := preload("res://buildings/building.gd")
 const Residential := preload("res://buildings/residential.gd")
 const Industry := preload("res://buildings/industrial.gd")
 const Commerce := preload("res://buildings/commercial.gd")
+const Cemetery := preload("res://buildings/cemetery.gd")
+const FuneralService := preload("res://world/funeral_service.gd")
 const BUILDING_SCRIPTS := [
 	Residential,
 	Industry,
@@ -26,6 +28,7 @@ const BUILDING_SCRIPTS := [
 	preload("res://buildings/security_camera.gd"),
 	preload("res://buildings/security_fence.gd"),
 	preload("res://buildings/security_light.gd"),
+	Cemetery,
 ]
 const PedestrianShader := preload("res://inhabitants/pedestrian.gdshader")
 const PedestrianAtlas := preload("res://inhabitants/pedestrian_atlas.png")
@@ -47,6 +50,7 @@ const DAY_DURATION := SaveGames.DAY_DURATION
 const DAYS_PER_MONTH := 30
 const MONTHS_PER_YEAR := 12
 const DAYS_PER_YEAR := CityEconomy.DAYS_PER_YEAR
+const BIRTH_RATE_MULTIPLIER := 2.0
 const HOURS_PER_DAY := 24
 const MINUTES_PER_DAY := HOURS_PER_DAY * 60
 const LOADING_ROUTE_WINDOW_HOURS := 0.5
@@ -71,10 +75,15 @@ const BUILD_GRID_COLOR := Color(0.24, 0.31, 0.40, 0.28)
 
 enum LineTool { NONE, TRAM, STREET }
 
+enum DeathCause { NATURAL, AGE_LIMIT, HEALTH, MURDER, EXECUTION }
+
 class Arrival:
-	var inhabitant: Building.Inhabitant
 	var home: Residential
+	var entrance: Building
 	var slot: int
+	var family: Building.Inhabitant.Family
+	var members: Array[Building.Inhabitant] = []
+	var waiting := {}
 
 
 class PedestrianBatch:
@@ -127,7 +136,6 @@ var _line_preview_revision := -1
 var _building_entrances: Dictionary[Building, Building] = {}
 var _modules_by_entrance: Dictionary[Building, Dictionary] = {}
 var _restoring_resident_slots := false
-var _vacant_homes: Array[Residential] = []
 var _factory_entrances: Array[Industry] = []
 var _shop_entrances: Array[Commerce] = []
 var _line_node_cells: Dictionary[LineTool, Dictionary] = {}
@@ -163,6 +171,10 @@ var _negative_balances_yesterday := 0
 var _negative_families_yesterday: Array[Dictionary] = []
 var _age_counts_pending := false
 var _arrivals: Array[Arrival] = []
+var _funerals := FuneralService.new()
+var _demographic_history := {}
+var _birth_index := 1.0
+var _birth_factors := PackedFloat32Array([0, 0, 0, 0, 0])
 var _walking_tick := 0
 var _resident_wait_deadlines: Dictionary[Building.Inhabitant, float] = {}
 var _resident_wait_batches: Dictionary[int, Dictionary] = {}
@@ -213,7 +225,7 @@ func _ready() -> void:
 	var building_template := BuildingScene.instantiate() as Building
 	_square = building_template.polygon
 	_building_material = building_template.material
-	_demolition_tool.configure(_tram_lines, $Camera2D,
+	_demolition_tool.configure([_buildings, _parks], _pedestrian_streets, _tram_lines, $Camera2D,
 		_demolishable_module_at, _routes.street_near, _ui.covers_pointer)
 	var ground_corners := _ground.polygon
 	var grid_bounds := Rect2(ground_corners[0], ground_corners[2] - ground_corners[0])
@@ -257,6 +269,7 @@ func _ready() -> void:
 	_citizen_highlight.draw.connect(_draw_citizen_highlight)
 	_build_tool.configure(building_template, _ui.covers_pointer, _can_place, _can_place_park, _parks)
 	get_window().focus_exited.connect(_cancel_build_drag)
+	get_window().focus_exited.connect(_demolition_tool.clear_preview)
 	building_template.free()
 	var city := SaveGames.take_pending_city()
 	if not city.is_empty():
@@ -297,7 +310,9 @@ func _prepare_loading_routes() -> void:
 	var hour := _current_hour()
 	for arrival in _arrivals:
 		var entrance: Building = _building_entrances[arrival.home as Building]
-		arrival.inhabitant.queue_loading_arrival(entrance)
+		for member in arrival.members:
+			if not arrival.waiting.has(member):
+				member.queue_loading_arrival(entrance)
 	for resident: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
 		resident.queue_loading_trip(hour, hour + LOADING_ROUTE_WINDOW_HOURS)
 	var deadline := Time.get_ticks_msec() + LOADING_ROUTE_BUDGET_MSEC
@@ -348,6 +363,7 @@ func _physics_process(delta: float) -> void:
 		var output := DailyAccounts.settle_businesses(_economy, _laws, _factory_entrances, _shop_entrances) + _economy.rent_income_today + _economy.ticket_income_today
 		_close_resident_balances()
 		_economy.close_day(_tram_maintenance_today)
+		_close_demographic_day()
 		for line: TramLine in _tram_lines.get_children():
 			line.close_day()
 		_day += 1
@@ -368,6 +384,7 @@ func _physics_process(delta: float) -> void:
 		_try_spawn_arrival()
 	_update_clock()
 	_crime.tick(self)
+	_funerals.tick(self, (_day - 1) * MINUTES_PER_DAY + floori(_day_elapsed * MINUTES_PER_DAY / DAY_DURATION))
 	_advance_resident_waits()
 	_resume_walking_batch(_walking_tick, _walking_tick, true)
 
@@ -483,8 +500,14 @@ func _age_inhabitants() -> void:
 	for resident: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
 		if not resident.is_queued_for_deletion():
 			resident.grow_older()
+			if resident.age == 85 and not resident.is_leaving_city() and resident.home_building != null:
+				resident.age_limit_day = _day + randi_range(0, 29)
 			if resident.home_building != null:
 				working_age_count += int(resident.can_work())
+	for index in range(_arrivals.size() - 1, -1, -1):
+		var arrival := _arrivals[index]
+		if arrival.members.any(func(member: Building.Inhabitant) -> bool: return member.age >= 85):
+			_cancel_arrival(index)
 	_economy.set_working_age_population(working_age_count)
 	_queue_population_age_counts()
 	_ui.refresh_building_residents()
@@ -528,6 +551,129 @@ func _close_resident_balances() -> void:
 	_ui.update_negative_balances_yesterday(_negative_balances_yesterday, _negative_families_yesterday)
 
 
+func _close_demographic_day() -> void:
+	var newborns := _review_births()
+	var deaths := {}
+	for resident: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
+		if resident.home_building == null or resident.is_queued_for_deletion() or resident.is_leaving_city():
+			continue
+		if resident.health > 0 and not newborns.has(resident):
+			var recovery := int((_day - 1) % 7 == 0)
+			resident.health = clampi(resident.health - int(not resident.has_eaten_today()) + recovery, 0, 100)
+		if resident.health == 0:
+			deaths[resident] = DeathCause.HEALTH
+		elif resident.age >= 85:
+			if resident.age_limit_day == 0:
+				resident.age_limit_day = _day + randi_range(0, 29)
+			if _day >= resident.age_limit_day:
+				deaths[resident] = DeathCause.AGE_LIMIT
+		elif randf() < _annual_mortality(resident.age) / DAYS_PER_YEAR:
+			deaths[resident] = DeathCause.NATURAL
+	for resident: Building.Inhabitant in deaths:
+		_record_death(resident, deaths[resident], false)
+	_close_orphaned_families()
+	_demographic_history.erase(_day - 2 * DAYS_PER_YEAR)
+	_update_demographic_panel()
+
+
+func _review_births() -> Dictionary:
+	var families := _family_members()
+	var homes := 0
+	for entrance in _modules_by_entrance:
+		homes += int(entrance is Residential)
+	var food := 0.0
+	var funds := 0.0
+	for family: Building.Inhabitant.Family in families:
+		food += 1.0 if family.food_stock > 0 else -1.0
+		funds += signi(family.balance)
+	_birth_factors = PackedFloat32Array([
+		float(_housing_with_space().size()) / homes if homes > 0 else 0.0,
+		food / families.size() if not families.is_empty() else 0.0,
+		funds / families.size() if not families.is_empty() else 0.0,
+		_wellbeing / 50.0 - 1.0,
+		_economy.employment_balance_sign(),
+	])
+	var total := 0.0
+	for factor in _birth_factors:
+		total += factor
+	_birth_index = clampf(total, 0.0, 5.0)
+	var newborns := {}
+	if _laws.active_value(CityLaws.BIRTH_CONTROL) != null:
+		return newborns
+	var selected := []
+	for family in families:
+		var members: Array = families[family]
+		if members.size() >= Building.Inhabitant.MAX_FAMILY_SIZE:
+			continue
+		for member: Building.Inhabitant in members:
+			if member.age >= Building.Inhabitant.ADULT_AGE and not member.is_in_prison() and not member.is_leaving_city():
+				if randf() < _birth_index * BIRTH_RATE_MULTIPLIER / (100.0 * DAYS_PER_YEAR):
+					selected.append(member)
+				break
+	for member: Building.Inhabitant in selected:
+		var baby := Building.Inhabitant.new()
+		baby.age = 0
+		baby.family = member.family
+		add_child(baby)
+		var home := member.get_parent() as Residential
+		home.settle_arrival(baby, home.vacant_slot())
+		newborns[baby] = true
+	if not newborns.is_empty():
+		_demographic_history[str(_day)] = int(_demographic_history.get(str(_day), 0)) + newborns.size()
+	return newborns
+
+
+func _update_demographic_panel() -> void:
+	var recent := 0
+	var previous := 0
+	for day: String in _demographic_history:
+		if _day - int(day) < DAYS_PER_YEAR:
+			recent += int(_demographic_history[day])
+		else:
+			previous += int(_demographic_history[day])
+	_ui.update_demography(_birth_index * BIRTH_RATE_MULTIPLIER, _birth_factors, recent, previous)
+
+
+func _annual_mortality(age: int) -> float:
+	if age <= 4:
+		return 0.01
+	if age <= 13:
+		return 0.02
+	if age <= 17:
+		return 0.05
+	if age <= 67:
+		return 0.10
+	return 0.30
+
+
+func _record_death(resident: Building.Inhabitant, cause: DeathCause, close_family := true) -> void:
+	if not is_instance_valid(resident) or resident.is_queued_for_deletion():
+		return
+	var position := resident.global_position
+	if resident.is_in_prison() and _crime.imprisoned.has(resident):
+		position = Routes.access_point(_crime.imprisoned[resident].prison)
+	elif not _routes.is_walkable(position) and is_instance_valid(resident.home_building):
+		var entrance := Routes.access_point(resident.home_building)
+		position = _routes.snap_to_obstacle_edge(position, entrance, INF)
+	var body := {"id": resident.save_id, "position": SaveGames.vector_data(position), "day": _day, "cause": cause}
+	_funerals.add_body(self, body)
+	_demographic_history[str(_day)] = int(_demographic_history.get(str(_day), 0)) - 1
+	resident.remove_from_city()
+	if close_family:
+		_close_orphaned_families()
+		_update_demographic_panel()
+
+
+func _draw_body(position: Vector2) -> Polygon2D:
+	var marker := Polygon2D.new()
+	marker.position = position
+	marker.z_index = 1
+	marker.color = Color("#c1bdc6")
+	marker.polygon = PackedVector2Array([Vector2(-6, -2), Vector2(4, -2), Vector2(6, 0), Vector2(4, 2), Vector2(-6, 2)])
+	add_child(marker)
+	return marker
+
+
 func _show_negative_family(family: Building.Inhabitant.Family) -> void:
 	if family != null:
 		for resident: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
@@ -552,7 +698,7 @@ func _family_members(home: Building = null) -> Dictionary:
 	var families := {}
 	var residents: Array = get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP) if home == null else _residents_at_home(home)
 	for resident: Building.Inhabitant in residents:
-		if resident.family == null or resident.is_queued_for_deletion():
+		if resident.home_building == null or resident.family == null or resident.is_queued_for_deletion():
 			continue
 		if not families.has(resident.family):
 			families[resident.family] = []
@@ -633,42 +779,107 @@ func _try_spawn_arrival() -> void:
 	if not _routes.pedestrian_step_is_clear(0, origin, origin):
 		return
 	var preferences := Routes.TransportPreferences.new(Building.Inhabitant.WALK_PREFERENCE, Building.Inhabitant.TRAM_PREFERENCE)
-	for home in _vacant_homes:
-		var slot := home.vacant_slot()
-		var trip := _routes.find_visit(origin, _building_entrances[home as Building], preferences, TramLine.MAX_FARE)
+	for entrance: Building in _housing_with_space():
+		var home := entrance as Residential
+		var trip := _routes.find_visit(origin, home, preferences, TramLine.MAX_FARE)
 		if trip != null:
-			var arrival := _create_arrival(home, slot, origin, trip)
-			arrival.inhabitant.money = 15 * Currency.UNIT
+			var arrival := _reserve_arrival(home, home.vacant_slot())
+			arrival.family.balance = 50 * Currency.UNIT
+			var ages: Array[int] = []
+			for index in randi_range(1, Building.Inhabitant.MAX_FAMILY_SIZE):
+				ages.append(randi_range(0, Building.Inhabitant.MAX_INITIAL_AGE))
+			if ages.max() < Building.Inhabitant.ADULT_AGE:
+				ages[randi_range(0, ages.size() - 1)] = randi_range(Building.Inhabitant.ADULT_AGE, Building.Inhabitant.MAX_INITIAL_AGE)
+			for age in ages:
+				_add_arriving_member(arrival, origin, trip).age = age
 			return
 
 
-func _create_arrival(home: Residential, slot: int, origin: Vector2, trip: Routes.Visit = null) -> Arrival:
+func _housing_with_space() -> Array[Building]:
+	var result: Array[Building] = []
+	var reserved := _arrival_reservations()
+	for entrance: Building in _modules_by_entrance:
+		if entrance is Residential and _family_members(entrance).size() + int(reserved.get(entrance, 0)) < entrance.group_capacity():
+			result.append(entrance)
+	return result
+
+
+func _arrival_reservations() -> Dictionary:
+	var reserved := {}
+	for arrival in _arrivals:
+		var entrance: Building = _building_entrances.get(arrival.home)
+		reserved[entrance] = int(reserved.get(entrance, 0)) + 1
+	return reserved
+
+
+func _reserve_arrival(home: Residential, slot: int) -> Arrival:
 	var arrival := Arrival.new()
 	arrival.home = home
+	arrival.entrance = _building_entrances[home]
 	arrival.slot = slot
-	arrival.inhabitant = Building.Inhabitant.new()
-	arrival.inhabitant.color = home.color
-	arrival.inhabitant.z_index = _external_connection.z_index + 1
+	arrival.family = _new_family()
 	home.reserve_slot(slot)
-	arrival.inhabitant.walked.connect(_trails.record_walk)
-	arrival.inhabitant.walked_batch.connect(_trails.record_walk_batch)
-	tram_demolished.connect(arrival.inhabitant.on_tram_demolished)
-	add_child(arrival.inhabitant)
-	arrival.inhabitant.start_inbound(_routes, _building_entrances[home as Building], trip)
-	arrival.inhabitant.global_position = origin
-	arrival.inhabitant.reset_physics_interpolation()
 	_arrivals.append(arrival)
 	return arrival
+
+
+func _add_arriving_member(arrival: Arrival, origin: Vector2, trip: Routes.Visit = null) -> Building.Inhabitant:
+	var member := Building.Inhabitant.new()
+	member.family = arrival.family
+	member.color = arrival.home.color
+	member.z_index = _external_connection.z_index + 1
+	member.walked.connect(_trails.record_walk)
+	member.walked_batch.connect(_trails.record_walk_batch)
+	tram_demolished.connect(member.on_tram_demolished)
+	add_child(member)
+	member.start_inbound(_routes, arrival.entrance, trip)
+	member.global_position = origin
+	member.reset_physics_interpolation()
+	arrival.members.append(member)
+	return member
 
 
 func _update_arrivals(delta: float) -> void:
 	for index in range(_arrivals.size() - 1, -1, -1):
 		var arrival := _arrivals[index]
-		arrival.inhabitant.update_inbound_entrance(_building_entrances[arrival.home as Building])
-		if arrival.inhabitant.advance_inbound(delta):
+		var entrance: Building = _building_entrances[arrival.home as Building]
+		if entrance != arrival.entrance:
+			_update_arrival_entrance(arrival, entrance)
+		for member in arrival.members:
+			if arrival.waiting.has(member):
+				continue
+			member.update_inbound_entrance(entrance)
+			if member.advance_inbound(delta):
+				arrival.waiting[member] = true
+				member.wait_for_arriving_family()
+		if arrival.waiting.size() == arrival.members.size():
 			_arrivals.remove_at(index)
-			tram_demolished.disconnect(arrival.inhabitant.on_tram_demolished)
-			arrival.home.settle_arrival(arrival.inhabitant, arrival.slot)
+			for member in arrival.members:
+				tram_demolished.disconnect(member.on_tram_demolished)
+				member.finish_inbound()
+				var slot := arrival.slot if member == arrival.members[0] else arrival.home.vacant_slot()
+				arrival.home.settle_arrival(member, slot)
+
+
+func _update_arrival_entrance(arrival: Arrival, entrance: Building) -> void:
+	if arrival.entrance == entrance:
+		return
+	arrival.entrance = entrance
+	for member in arrival.members:
+		if arrival.waiting.has(member):
+			member.start_inbound(_routes, entrance)
+			member.show()
+		else:
+			member.update_inbound_entrance(entrance)
+	arrival.waiting.clear()
+
+
+func _cancel_arrival(index: int) -> void:
+	var arrival := _arrivals[index]
+	_arrivals.remove_at(index)
+	arrival.home.release_reservation(arrival.slot)
+	for member in arrival.members:
+		member.remove_from_city()
 
 
 func _update_clock() -> void:
@@ -707,10 +918,11 @@ func _make_shadow_texture(size: Vector2i, radius: float) -> Texture2D:
 
 
 func _draw_city_shadows() -> void:
-	var building_origin := _shadow_offset - _building_shadow.get_size() * 0.5
 	for tile in _buildings.get_children():
 		if tile is Building and not tile.is_queued_for_deletion():
-			_city_shadows.draw_texture(_building_shadow, tile.position + building_origin)
+			var size: Vector2 = _building_shadow.get_size() * tile.scale
+			var origin: Vector2 = tile.position + _shadow_offset * tile.scale - size * 0.5
+			_city_shadows.draw_texture_rect(_building_shadow, Rect2(origin, size), false)
 
 	var tree_origin := _shadow_offset * 0.55 - _tree_shadow.get_size() * 0.5
 	for center in _courtyard_canopies:
@@ -734,7 +946,7 @@ func _update_notifications() -> void:
 		if shop.ran_out_today:
 			var cell := (shop.position / BuildTool.GRID_SPACING).round()
 			stock_warnings.append("El comercio de la casilla (%d, %d) se ha quedado sin stock hoy." % [cell.x, cell.y])
-	_ui.update_city_notifications(_vacant_homes.is_empty() and _routes.has_job_openings(), stock_warnings)
+	_ui.update_city_notifications(_housing_with_space().is_empty() and _routes.has_job_openings(), stock_warnings)
 
 
 func _process(delta: float) -> void:
@@ -872,7 +1084,7 @@ func _rebuild_courtyard_lawn(bounds: Rect2) -> void:
 	var levels: Array[float] = [bounds.position.y, bounds.end.y]
 	for tile in _buildings.get_children():
 		if tile is Building and not tile.is_queued_for_deletion():
-			var footprint := Rect2(tile.position + _square[0], _square[2] - _square[0])
+			var footprint := Building.module_footprint(tile.position, tile.kind())
 			footprints.append(footprint)
 			levels.append(footprint.position.y)
 			levels.append(footprint.end.y)
@@ -987,25 +1199,30 @@ func _courtyard_contains(area: Rect2) -> bool:
 
 func _draw_build_grid(bounds: Rect2) -> void:
 	var lines := PackedVector2Array()
-	var x := ceilf(bounds.position.x / BuildTool.GRID_SPACING) * BuildTool.GRID_SPACING
+	var spacing := BuildTool.GRID_SPACING
+	if _build_tool.active and not _build_tool.placing_park and Building.is_security_module(_build_tool.kind):
+		spacing = Building.SECURITY_MODULE_SIZE
+	var x := ceilf(bounds.position.x / spacing) * spacing
 	while x < bounds.end.x:
 		lines.append(Vector2(x, bounds.position.y))
 		lines.append(Vector2(x, bounds.end.y))
-		x += BuildTool.GRID_SPACING
-	var y := ceilf(bounds.position.y / BuildTool.GRID_SPACING) * BuildTool.GRID_SPACING
+		x += spacing
+	var y := ceilf(bounds.position.y / spacing) * spacing
 	while y < bounds.end.y:
 		lines.append(Vector2(bounds.position.x, y))
 		lines.append(Vector2(bounds.end.x, y))
-		y += BuildTool.GRID_SPACING
+		y += spacing
 	_build_grid.draw_multiline(lines, BUILD_GRID_COLOR)
 
 
 func _update_construction_mode() -> void:
 	var active := _is_construction_mode_active()
+	_ui.set_construction_mode_active(active)
 	if active:
 		_ui.close_building_panel()
 		_ui.close_citizen_panel()
 	_build_grid.visible = active
+	_build_grid.queue_redraw()
 	_ui.set_build_capacity_hint(_build_tool.active and not _build_tool.placing_park, _build_tool.kind)
 	_update_simulation_pause()
 
@@ -1489,6 +1706,13 @@ func _input(event: InputEvent) -> void:
 		_release_build_drag(event.position)
 		get_viewport().set_input_as_handled()
 		return
+	if _demolition_tool.dragging:
+		if event is InputEventMouseMotion:
+			_demolition_tool.update_preview(event.position)
+		elif event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			_demolish_targets(_demolition_tool.release_drag(event.position))
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
 		if _ui.development_panel_covers_pointer(event.position):
 			return
@@ -1515,7 +1739,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _line_tool != LineTool.NONE:
 			_select_line_point(_line_position(event.position))
 		elif _demolition_tool.active:
-			_demolish_at(event.position)
+			_demolition_tool.begin_drag(event.position)
 		elif _build_tool.active:
 			_build_tool.begin_drag(event.position)
 		else:
@@ -1637,28 +1861,45 @@ func _load_building_residents() -> void:
 	_ui.update_building_residents(_residents_at_home(entrance))
 
 
-func _demolish_at(pointer: Vector2) -> void:
+func _demolish_targets(targets: Array[Node2D]) -> void:
+	if targets.is_empty():
+		return
 	_flush_walking_batches(_walking_tick + 1)
-	var target := _demolition_tool.target_at(pointer)
-	_demolition_tool.clear_preview()
-	if target is Building:
-		_demolish_module(target)
-	elif target is Park:
-		_crime.remove_target(target)
-		_track_routes.remove_building(target)
-		_street_routes.remove_building(target)
-		_parks.remove_child(target)
-		target.queue_free()
+	var parks_changed := false
+	var trams_changed := false
+	for target in targets:
+		if not is_instance_valid(target) or target.is_queued_for_deletion():
+			continue
+		if target is Building:
+			_demolish_module(target)
+		elif target is Park:
+			_crime.remove_target(target)
+			_track_routes.remove_building(target)
+			_street_routes.remove_building(target)
+			_parks.remove_child(target)
+			target.queue_free()
+			parks_changed = true
+		elif target is PedestrianStreet:
+			_remove_street(target)
+		elif target is TramLine:
+			_remove_tram(target)
+			trams_changed = true
+	if parks_changed:
 		_regenerate_parks()
-	elif target is PedestrianStreet:
-		_remove_street(target)
-	elif target is TramLine:
-		_remove_tram(target)
+	if trams_changed:
 		_update_tram_maintenance()
 
 
 func _demolish_module(module: Building) -> void:
 	var old_entrance: Building = _building_entrances[module]
+	if Building.is_security_module(module.kind()):
+		_unlink_building_module(module, old_entrance)
+		_building_entrances.erase(module)
+		_remove_building(module)
+		return
+	if old_entrance is Cemetery and not _funerals.prepare_demolition(self, old_entrance,
+			old_entrance.group_capacity() - module.module_capacity()):
+		return
 	if old_entrance.kind() == Building.Kind.PRISON \
 			and old_entrance.group_capacity() - module.module_capacity() < _crime.prison_occupancy(old_entrance):
 		return
@@ -1702,8 +1943,10 @@ func _demolish_module(module: Building) -> void:
 		_crime.redistribute_inmates(old_entrance, component_entrances)
 	if module == old_entrance and replacement != null:
 		_crime.transfer_building_security(old_entrance, replacement)
-	_rehouse_displaced_families(families, module)
+	if old_entrance is Cemetery:
+		_funerals.redistribute_after_demolition(old_entrance, component_entrances)
 	if module is Residential:
+		_rehouse_displaced_families(families, module, component_entrances)
 		for child in module.get_children():
 			if child is Building.Inhabitant:
 				child.leave_displaced_home()
@@ -1711,7 +1954,7 @@ func _demolish_module(module: Building) -> void:
 	if module.kind() == Building.Kind.CENTRAL_BANK:
 		_set_central_bank_built(false)
 	for arrival in _arrivals:
-		arrival.inhabitant.update_inbound_entrance(_building_entrances[arrival.home as Building])
+		_update_arrival_entrance(arrival, _building_entrances[arrival.home as Building])
 	_ui.refresh_building_residents()
 
 
@@ -1755,52 +1998,66 @@ func _module_access_is_clear(tile: Building, turns: int) -> bool:
 		return false
 	for other: Building in _building_entrances:
 		if other != tile and _routes.clearance_rect(
-				Rect2(other.position + _square[0], _square[2] - _square[0])).intersects(access):
+				Building.module_footprint(other.position, other.kind())).intersects(access):
 			return false
 	return true
 
 
-func _rehouse_displaced_families(families: Dictionary, demolished: Building) -> void:
-	if families.is_empty():
-		return
-	var housing := {}
-	for tile: Building in _building_entrances:
-		if tile is Residential:
-			var entrance: Building = _building_entrances[tile]
-			if not housing.has(entrance):
-				housing[entrance] = []
-			housing[entrance].append(tile)
-	for members: Array in families.values():
-		var home: Building = members[0].home_building
-		if members.all(func(resident: Building.Inhabitant) -> bool:
-				return resident.get_parent() != demolished and resident.home_building == home):
+func _rehouse_displaced_families(families: Dictionary, demolished: Residential, components: Array[Building]) -> void:
+	var space := {}
+	for entrance: Building in _modules_by_entrance:
+		if entrance is Residential:
+			space[entrance] = entrance.group_capacity()
+			for family in _family_members(entrance):
+				if not families.has(family):
+					space[entrance] -= 1
+	var displaced_arrivals := {}
+	for index in _arrivals.size():
+		var arrival := _arrivals[index]
+		if arrival.home != demolished:
+			var entrance: Building = _building_entrances[arrival.home]
+			if space[entrance] > 0:
+				space[entrance] -= 1
+				continue
+		displaced_arrivals[index] = arrival
+	for index in range(_arrivals.size() - 1, -1, -1):
+		if not displaced_arrivals.has(index):
 			continue
-		var destination: Array = []
-		var most_members := -1
-		for entrance: Building in housing:
-			var staying := 0
-			for resident: Building.Inhabitant in members:
-				if resident.get_parent() != demolished and resident.home_building == entrance:
-					staying += 1
-			var places := staying
-			for tile: Residential in housing[entrance]:
-				places += tile.vacant_slot_count()
-			if places >= members.size() and staying > most_members:
-				destination = housing[entrance]
-				most_members = staying
-		if destination.is_empty():
+		var arrival: Arrival = displaced_arrivals[index]
+		var destinations := space.keys().filter(func(entrance: Building) -> bool: return space[entrance] > 0)
+		destinations.shuffle()
+		var destination: Residential
+		for candidate: Building in destinations:
+			var origin: Vector2 = _external_connection.arrival_position()
+			if not _routes.find_path(origin, Routes.access_point(candidate)).is_empty():
+				destination = candidate
+				break
+		if destination == null:
+			_cancel_arrival(index)
+			continue
+		arrival.home.release_reservation(arrival.slot)
+		arrival.home = destination
+		arrival.slot = destination.vacant_slot()
+		destination.reserve_slot(arrival.slot)
+		space[destination] -= 1
+	var displaced := families.values()
+	displaced.shuffle()
+	for members: Array in displaced:
+		var destinations := components.filter(func(entrance: Building) -> bool: return space[entrance] > 0)
+		if destinations.is_empty():
+			destinations = space.keys().filter(func(entrance: Building) -> bool: return space[entrance] > 0)
+		if destinations.is_empty():
 			for resident: Building.Inhabitant in members:
 				resident.leave_displaced_home()
 			continue
-		var entrance: Building = _building_entrances[destination[0]]
+		var entrance: Building = destinations.pick_random()
+		space[entrance] -= 1
+		var modules: Array = _modules_by_entrance[entrance].keys()
 		for resident: Building.Inhabitant in members:
-			var previous_module := resident.get_parent() as Building
-			if previous_module != demolished and resident.home_building == entrance:
+			if resident.get_parent() != demolished and resident.home_building == entrance:
 				continue
-			for tile: Residential in destination:
-				if tile.vacant_slot() >= 0:
-					tile.move_resident_here(resident)
-					break
+			var tile: Residential = modules.pick_random()
+			tile.move_resident_here(resident)
 
 
 func _remove_tram(line: TramLine, replacement_number := 0) -> void:
@@ -1819,13 +2076,10 @@ func _remove_building(building: Building) -> void:
 	_police.remove_module(building)
 	if building is Residential:
 		building.resident_count_changed.disconnect(_on_resident_count_changed.bind(building))
-		building.vacancy_changed.disconnect(_update_vacant_home.bind(building))
-		_vacant_homes.erase(building)
 	_remove_business_entrance(building)
 	for index in range(_arrivals.size() - 1, -1, -1):
 		if _arrivals[index].home == building:
-			_arrivals[index].inhabitant.leave_displaced_home()
-			_arrivals.remove_at(index)
+			_cancel_arrival(index)
 	if building == _selected_building:
 		_ui.close_building_panel()
 	var jobs := building.module_job_capacity()
@@ -1903,37 +2157,42 @@ func _can_place_with_layout(
 	location: Vector2, kind: Building.Kind, turns: int, prefer_module_entrance: bool,
 	layout: Dictionary[Building, Building], relocated: Dictionary[Building.Inhabitant, Vector2] = {}
 ) -> bool:
-	var footprint := Rect2(location + _square[0], _square[2] - _square[0])
+	var footprint := Building.module_footprint(location, kind)
 	if _overlaps_park(footprint):
 		return false
 	var clearance := _routes.clearance_rect(footprint)
-	var joining := BuildingConnectivity.adjacent_entrances(footprint, kind, _square[0], layout)
-	var retained_entrance := BuildingConnectivity.entrance_to_keep(
-		joining, footprint, location, kind, turns, _square[0], prefer_module_entrance, layout
-	)
-	var access := Routes.access_area(location, turns)
-	if retained_entrance != null:
-		access = Routes.access_area(retained_entrance.position, retained_entrance.entrance_turns)
-		if clearance.intersects(access):
+	var security_module := Building.is_security_module(kind)
+	var joining: Array[Building] = []
+	var retained_entrance: Building
+	var access := Rect2()
+	if not security_module:
+		joining = BuildingConnectivity.adjacent_entrances(footprint, kind, _square[0], layout)
+		retained_entrance = BuildingConnectivity.entrance_to_keep(
+			joining, footprint, location, kind, turns, _square[0], prefer_module_entrance, layout
+		)
+		access = Routes.access_area(location, turns)
+		if retained_entrance != null:
+			access = Routes.access_area(retained_entrance.position, retained_entrance.entrance_turns)
+			if clearance.intersects(access):
+				return false
+		if not _routes.bounds.encloses(Rect2(_buildings.to_global(access.position), access.size)):
 			return false
-	var world_access := Rect2(_buildings.to_global(access.position), access.size)
-	if not _routes.bounds.encloses(world_access):
+	var map_bounds := Rect2(_ground.polygon[0], _ground.polygon[2] - _ground.polygon[0])
+	if not map_bounds.encloses(footprint):
 		return false
-	for corner in _square:
-		if not Geometry2D.is_point_in_polygon(location + corner, _ground.polygon):
-			return false
 	if _overlaps_transport(Rect2(_buildings.to_global(footprint.position), footprint.size)):
 		return false
 	for building: Building in layout:
-		var occupied := Rect2(building.position + _square[0], footprint.size)
+		var occupied := Building.module_footprint(building.position, building.kind())
 		if footprint.intersects(occupied):
 			return false
 		var occupied_clearance := _routes.clearance_rect(occupied)
 		var entrance_owner: Building = layout[building]
-		var entrance_stays_open := entrance_owner == building and not joining.has(entrance_owner)
+		var entrance_stays_open := entrance_owner == building and not joining.has(entrance_owner) \
+			and not Building.is_security_module(building.kind())
 		if entrance_stays_open and clearance.intersects(Routes.access_area(building.position, entrance_owner.entrance_turns)):
 			return false
-		if building != retained_entrance and occupied_clearance.intersects(access):
+		if not security_module and building != retained_entrance and occupied_clearance.intersects(access):
 			return false
 		for child in building.get_children():
 			if child is Building.Inhabitant:
@@ -1973,7 +2232,7 @@ func _can_place_park(location: Vector2) -> bool:
 	if not map_bounds.encloses(footprint) or _overlaps_park(footprint):
 		return false
 	for tile in _buildings.get_children():
-		if tile is Building and footprint.intersects(Rect2(tile.position + _square[0], _square[2] - _square[0])):
+		if tile is Building and footprint.intersects(Building.module_footprint(tile.position, tile.kind())):
 			return false
 	return not _overlaps_transport(Rect2(_parks.to_global(footprint.position), footprint.size))
 
@@ -2032,7 +2291,7 @@ func _plan_build_drag(origin: Vector2, module_size: Vector2, end: Vector2i) -> A
 				break
 		elif not _can_place_with_layout(location, kind, turns, prefer_entrance, layout, relocated):
 			break
-		elif index + 1 < count:
+		elif index + 1 < count and not Building.is_security_module(kind):
 			# Simula las uniones y sus entradas sin modificar los edificios del mapa.
 			var module: Building = BUILDING_SCRIPTS[kind].new()
 			module.position = location
@@ -2090,7 +2349,8 @@ func _release_build_drag(pointer: Vector2) -> void:
 			if building is Commerce:
 				var shop := _building_entrances[building] as Commerce
 				shop.inventory += Commerce.STOCK_PER_MODULE
-		anchor = _buildings.to_global(locations[-1] + Vector2(0, _square[0].y))
+		var footprint := Building.module_footprint(locations[-1], _build_tool.kind)
+		anchor = _buildings.to_global(Vector2(footprint.get_center().x, footprint.position.y))
 	_finish_placement()
 	_economy.change_money(-cost)
 	_show_construction_cost(cost, anchor)
@@ -2119,6 +2379,9 @@ func _instantiate_building(kind: Building.Kind, location: Vector2, entrance_turn
 	var tile := BuildingScene.instantiate() as Building
 	tile.set_script(BUILDING_SCRIPTS[kind])
 	tile.position = location
+	if Building.is_security_module(kind):
+		tile.scale = Vector2.ONE * Building.SECURITY_MODULE_SIZE / Building.MODULE_SIZE
+		tile.set_instance_shader_parameter(&"roof_kind", int(kind))
 	tile.set_entrance_turns(entrance_turns)
 	tile.color = Building.COLORS[kind]
 	_buildings.add_child(tile)
@@ -2128,8 +2391,12 @@ func _instantiate_building(kind: Building.Kind, location: Vector2, entrance_turn
 
 
 func _register_building(building: Building, prefer_module_entrance := false) -> void:
-	var footprint := Rect2(building.to_global(_square[0]), _square[2] - _square[0])
-	_register_connected_building(building, footprint, prefer_module_entrance)
+	var footprint := Building.module_footprint(building.global_position, building.kind())
+	if Building.is_security_module(building.kind()):
+		_routes.add_building(building, footprint, false)
+		_set_building_entrance(building, building)
+	else:
+		_register_connected_building(building, footprint, prefer_module_entrance)
 	_register_building_module(building, footprint)
 
 
@@ -2147,21 +2414,10 @@ func _register_building_module(building: Building, footprint: Rect2) -> void:
 	building.inhabitant_spawned.connect(_on_inhabitant_spawned)
 	if building is Residential:
 		building.resident_count_changed.connect(_on_resident_count_changed.bind(building))
-		building.vacancy_changed.connect(_update_vacant_home.bind(building))
-		_update_vacant_home(building)
 
 
 func _building_added_before(a: Building, b: Building) -> bool:
 	return a.get_index() < b.get_index()
-
-
-func _update_vacant_home(home: Residential) -> void:
-	var index := _vacant_homes.bsearch_custom(home, _building_added_before)
-	if home.vacant_slot() >= 0:
-		if index == _vacant_homes.size() or _vacant_homes[index] != home:
-			_vacant_homes.insert(index, home)
-	elif index < _vacant_homes.size() and _vacant_homes[index] == home:
-		_vacant_homes.remove_at(index)
 
 
 func _remove_business_entrance(building: Building) -> void:
@@ -2212,6 +2468,8 @@ func _register_connected_building(building: Building, footprint: Rect2, prefer_m
 		if old_entrance != entrance:
 			if old_entrance.kind() == Building.Kind.PRISON:
 				_crime.redistribute_inmates(old_entrance, [entrance])
+			if entrance is Cemetery:
+				_funerals.update_entrance(old_entrance, entrance)
 			_crime.transfer_building_security(old_entrance, entrance)
 			if entrance is Industry or entrance is Commerce:
 				entrance.absorb_business(old_entrance)
@@ -2271,7 +2529,8 @@ func _on_inhabitant_spawned(inhabitant: Building.Inhabitant) -> void:
 	inhabitant.retirement_age = _laws.retirement_age()
 	inhabitant.begin_day(_day)
 	_register_resident(inhabitant)
-	_join_family(inhabitant, _family_members(inhabitant.home_building as Building))
+	if inhabitant.family == null:
+		_join_family(inhabitant, _family_members(inhabitant.home_building as Building))
 	_ui.refresh_building_residents()
 
 
@@ -2321,8 +2580,12 @@ func _on_law_changed(id: String) -> void:
 
 func _shift_wage(workplace: Polygon2D) -> int:
 	var minimum_wage: Variant = _laws.active_value(CityLaws.MINIMUM_WAGE)
-	var police_wage: Variant = _laws.active_value(CityLaws.POLICE_WAGE) if workplace is PoliceStation else null
-	var base_wage := _economy.indexed_price(Building.Inhabitant.BASE_WAGE) if police_wage == null else int(police_wage)
+	var municipal_wage: Variant = null
+	if workplace is PoliceStation:
+		municipal_wage = _laws.active_value(CityLaws.POLICE_WAGE)
+	elif workplace is Cemetery:
+		municipal_wage = _laws.active_value(CityLaws.FUNERAL_WAGE)
+	var base_wage := _economy.indexed_price(Building.Inhabitant.BASE_WAGE) if municipal_wage == null else int(municipal_wage)
 	return maxi(base_wage, int(minimum_wage) if minimum_wage != null else 0)
 
 
@@ -2333,6 +2596,8 @@ func _on_shift_completed(workplace: Polygon2D, inhabitant: Building.Inhabitant) 
 		workplace.complete_shift(wage)
 	elif workplace is PoliceStation:
 		_economy.apply_law_balance(CityLaws.POLICE_WAGE, -wage)
+	elif workplace is Cemetery:
+		_economy.apply_law_balance(CityLaws.FUNERAL_WAGE, -wage)
 	inhabitant.money += wage - tax
 	if tax > 0:
 		_economy.apply_law_balance(CityLaws.WAGE_TAX, tax)
@@ -2343,6 +2608,7 @@ func _pay_food_subsidy(amount: int) -> void:
 
 
 func _on_inhabitant_departed(inhabitant: Building.Inhabitant) -> void:
+	_funerals.release_worker(inhabitant)
 	_crime.remove_resident(inhabitant)
 	_economy.remove_resident(inhabitant)
 	_ui.refresh_building_residents()
@@ -2376,8 +2642,12 @@ func _leave_game(save_first: bool) -> void:
 
 func _capture_city() -> Dictionary:
 	_flush_walking_batches(_walking_tick + 1)
+	_funerals.reconcile()
+	for arrival in _arrivals:
+		_update_arrival_entrance(arrival, _building_entrances[arrival.home as Building])
 	var city := CitySnapshot.capture_entities(
-		_buildings, _pedestrian_streets, _parks, _tram_lines, _arrivals, _building_entrances, _routes, _crime, _negative_families_yesterday
+		_buildings, _pedestrian_streets, _parks, _tram_lines, _arrivals, _routes, _crime, _funerals,
+		_negative_families_yesterday
 	)
 	city.merge({
 		"day": _day, "elapsed": _day_elapsed, "balance": _economy.money, "laws": _laws.save_state(),
@@ -2391,6 +2661,8 @@ func _capture_city() -> Dictionary:
 		"monetary": _economy.save_monetary_state(),
 		"negative_balances_yesterday": _negative_balances_yesterday,
 		"wellbeing": _wellbeing,
+		"demographic_history": _demographic_history,
+		"birth_index": _birth_index, "birth_factors": Array(_birth_factors),
 		"pause_on_crime_alert": _ui.pauses_on_crime_alert(),
 		"walking_marks": _trails.save_state(),
 		"walking_texel_size": Trails.TEXEL_SIZE,
@@ -2405,6 +2677,10 @@ func _restore_city(city: Dictionary) -> void:
 	_day_elapsed = float(city.elapsed)
 	_set_game_speed(1)
 	_wellbeing = int(city.get("wellbeing", 100))
+	_demographic_history = city.get("demographic_history", {})
+	_birth_index = float(city.get("birth_index", 1.0))
+	_birth_factors = PackedFloat32Array(city.get("birth_factors", [0, 0, 0, 0, 0]))
+	_update_demographic_panel()
 	_ui.restore_crime_alert_setting(city.get("pause_on_crime_alert", false))
 	_negative_balances_yesterday = int(city.get("negative_balances_yesterday", 0)) if city.has("families") else -1
 	_trails.restore_state(
@@ -2426,12 +2702,12 @@ func _restore_city(city: Dictionary) -> void:
 		tile.security_upgrades.restore_state(city.buildings[index].get("security_upgrades", {}))
 		if (tile is Industry or tile is Commerce) and tile == entrance:
 			tile.restore_business(city.buildings[index].get("business", {}))
-		var footprint := Rect2(tile.to_global(_square[0]), _square[2] - _square[0])
-		_routes.add_building(tile, footprint, tile == entrance)
+		var footprint := Building.module_footprint(tile.global_position, tile.kind())
+		_routes.add_building(tile, footprint, tile == entrance and not Building.is_security_module(tile.kind()))
 		_register_building_module(tile, footprint)
 		_set_building_entrance(tile, entrance)
 	for tile in tiles:
-		if _building_entrances[tile] == tile:
+		if _building_entrances[tile] == tile and not Building.is_security_module(tile.kind()):
 			_update_building_outline(tile)
 			_update_building_capacity(tile)
 	for street in city.streets:
@@ -2450,17 +2726,23 @@ func _restore_city(city: Dictionary) -> void:
 	var resident_commutes := {}
 	var legacy_balances := {}
 	var families: Array[Building.Inhabitant.Family] = []
+	var families_by_id := {}
+	var family_save_ids: Array = city.get("family_ids", [])
 	var family_food_stocks: Array = city.get("family_food_stocks", [])
 	for balance in city.get("families", []):
 		var family := _new_family()
 		family.balance = int(balance)
+		if families.size() < family_save_ids.size():
+			family.save_id = family_save_ids[families.size()]
+		families_by_id[family.save_id] = family
 		if families.size() < family_food_stocks.size():
 			family.food_stock = int(family_food_stocks[families.size()])
 		families.append(family)
 	for entry: Dictionary in city.get("negative_families_yesterday", []):
 		var family_id := int(entry.family)
 		_negative_families_yesterday.append({
-			"family": families[family_id] if family_id >= 0 else null,
+			"family": families_by_id.get(entry.family_id) if entry.has("family_id") \
+				else (families[family_id] if family_id >= 0 else null),
 			"names": entry.names,
 			"balance": int(entry.balance),
 		})
@@ -2470,8 +2752,12 @@ func _restore_city(city: Dictionary) -> void:
 	for index in tiles.size():
 		for state: Dictionary in city.buildings[index].residents:
 			var resident := tiles[index].restore_resident(state, _day, _laws.working_age(), _laws.retirement_age())
-			residents["%d/%d" % [index, int(state.slot)]] = resident
-			if city.has("families"):
+			if resident.age >= 85 and resident.age_limit_day == 0 and not resident.is_leaving_city():
+				resident.age_limit_day = _day + randi_range(0, 29)
+			residents[state.get("id", "%d/%d" % [index, int(state.slot)])] = resident
+			if state.has("family_id"):
+				resident.family = families_by_id.get(state.family_id)
+			elif city.has("families"):
 				var family_id := int(state.family)
 				if family_id >= 0:
 					resident.family = families[family_id]
@@ -2498,17 +2784,26 @@ func _restore_city(city: Dictionary) -> void:
 		entrance.set_group_resident_count(occupancy[entrance])
 	_restoring_resident_slots = false
 	for arrival: Dictionary in city.get("arrivals", []):
-		var restored := _create_arrival(tiles[int(arrival.home)] as Residential, int(arrival.slot),
-			SaveGames.read_vector(arrival.position))
-		restored.inhabitant.age = int(arrival.get("age", restored.inhabitant.age))
-		restored.inhabitant.full_name = arrival.get("full_name", restored.inhabitant.full_name)
-		restored.inhabitant.money = int(arrival.get("balance", 0))
-		restored.inhabitant.restore_migration_prepaid_line(int(arrival.get("prepaid_line", 0)))
-		residents["%d/%d" % [int(arrival.home), int(arrival.slot)]] = restored.inhabitant
-		if arrival.has("motion"):
-			residents_in_motion[restored.inhabitant] = arrival.motion
+		if not arrival.has("family_id"):
+			continue
+		var restored := _reserve_arrival(tiles[int(arrival.home)] as Residential, int(arrival.slot))
+		restored.family.save_id = arrival.family_id
+		restored.family.balance = int(arrival.balance)
+		for state: Dictionary in arrival.members:
+			var member := _add_arriving_member(restored, SaveGames.read_vector(state.position))
+			member.age = int(state.age)
+			member.save_id = state.id
+			member.full_name = state.full_name
+			member.restore_migration_prepaid_line(int(state.get("prepaid_line", 0)))
+			residents[member.save_id] = member
+			if state.has("motion"):
+				residents_in_motion[member] = state.motion
+			else:
+				restored.waiting[member] = true
+				member.wait_for_arriving_family()
 	CitySnapshot.restore_routes(city, tiles, trams, _routes, residents, resident_commutes, residents_in_motion)
 	_crime.restore_state(city.get("crime", {}), tiles, _parks.get_children(), residents, self)
+	_funerals.restore_state(self, city.get("bodies", []), tiles, residents)
 	if not city.has("families"):
 		_restore_legacy_families(legacy_balances)
 	if city.has("families") and city.has("average_wealth"):

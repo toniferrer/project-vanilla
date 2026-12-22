@@ -62,6 +62,9 @@ func refresh() -> void:
 		%RecordMeter.value = profile.criminal_index
 	if %CitizenDetails.text != details:
 		%CitizenDetails.text = details
+	if %HealthMeter.value != _citizen.health:
+		%HealthMeter.set_value_no_signal(_citizen.health)
+		%HealthStatus.text = "%d / 100" % _citizen.health
 	var has_eaten := _citizen.has_eaten_today()
 	var food_status := "Cubierta" if has_eaten else "Pendiente"
 	if %FoodStatus.text != food_status:

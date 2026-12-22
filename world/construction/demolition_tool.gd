@@ -1,11 +1,23 @@
 extends Node2D
 
+const Building := preload("res://buildings/building.gd")
+const Park := preload("res://buildings/park.gd")
 const PedestrianStreet := preload("res://world/transport/pedestrian_street.gd")
 const TramLine := preload("res://world/transport/tram_line.gd")
+const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const HIGHLIGHT_COLOR := Color("#ff4141b3")
+const AREA_COLOR := Color("#ff414129")
+const DRAG_THRESHOLD := 4.0
 
 var active := false
-var _target: Node2D
+var dragging := false
+var _targets: Array[Node2D] = []
+var _press_pointer := Vector2.ZERO
+var _origin := Vector2.ZERO
+var _area := Rect2()
+var _selecting_area := false
+var _modules: Array[Node2D]
+var _streets: Node2D
 var _tram_lines: Node2D
 var _camera: Camera2D
 var _module_at: Callable
@@ -19,8 +31,11 @@ func _ready() -> void:
 	material = highlight_material
 
 
-func configure(tram_lines: Node2D, camera: Camera2D, module_at: Callable,
-		street_near: Callable, covers_pointer: Callable) -> void:
+func configure(modules: Array[Node2D], streets: Node2D, tram_lines: Node2D,
+		camera: Camera2D, module_at: Callable, street_near: Callable,
+		covers_pointer: Callable) -> void:
+	_modules = modules
+	_streets = streets
 	_tram_lines = tram_lines
 	_camera = camera
 	_module_at = module_at
@@ -35,23 +50,98 @@ func set_active(enabled: bool) -> void:
 
 
 func clear_preview() -> void:
-	_target = null
+	dragging = false
+	_selecting_area = false
+	_area = Rect2()
+	_targets.clear()
 	hide()
 
 
+func begin_drag(pointer: Vector2) -> void:
+	dragging = true
+	_press_pointer = pointer
+	_origin = _world_point(pointer)
+	update_preview(pointer)
+
+
+func release_drag(pointer: Vector2) -> Array[Node2D]:
+	var targets: Array[Node2D] = []
+	if _pointer_is_on_map(pointer):
+		update_preview(pointer)
+		targets.assign(_targets)
+	clear_preview()
+	return targets
+
+
 func update_preview(pointer: Vector2) -> void:
-	var target: Node2D
-	if get_viewport_rect().has_point(pointer) and not _covers_pointer.call(pointer):
-		target = target_at(pointer)
-	if target == _target:
+	var on_map := _pointer_is_on_map(pointer)
+	if dragging and pointer.distance_squared_to(_press_pointer) >= DRAG_THRESHOLD * DRAG_THRESHOLD:
+		_selecting_area = true
+	if not on_map:
+		hide()
 		return
-	_target = target
+	if _selecting_area:
+		var area := Rect2(_origin, _world_point(pointer) - _origin).abs()
+		area.size = area.size.max(Vector2(0.001, 0.001))
+		if not visible or area != _area:
+			_area = area
+			_targets = _targets_in_area(area)
+			queue_redraw()
+		show()
+		return
+
+	var target := _target_at(_origin if dragging else _world_point(pointer))
+	if visible and _targets.size() == 1 and _targets[0] == target:
+		return
+	_targets.clear()
+	if target != null:
+		_targets.append(target)
 	visible = target != null
 	queue_redraw()
 
 
-func target_at(pointer: Vector2) -> Node2D:
-	var point := get_canvas_transform().affine_inverse() * pointer
+func _pointer_is_on_map(pointer: Vector2) -> bool:
+	return get_viewport_rect().has_point(pointer) and not _covers_pointer.call(pointer)
+
+
+func _world_point(pointer: Vector2) -> Vector2:
+	return get_canvas_transform().affine_inverse() * pointer
+
+
+func _targets_in_area(area: Rect2) -> Array[Node2D]:
+	var targets: Array[Node2D] = []
+	for container in _modules:
+		for module in container.get_children():
+			if not (module is Building or module is Park):
+				continue
+			var bounds := Rect2(module.to_global(module.polygon[0]), Vector2.ZERO)
+			for point in module.polygon:
+				bounds = bounds.expand(module.to_global(point))
+			if area.intersects(bounds):
+				targets.append(module)
+	for street: PedestrianStreet in _streets.get_children():
+		if _path_intersects(area.grow(PedestrianStreet.STREET_WIDTH * 0.5), street.segments()):
+			targets.append(street)
+	for line: TramLine in _tram_lines.get_children():
+		if _path_intersects(area.grow(TramLine.TRACK_BED_WIDTH * 0.5), line.segments()):
+			targets.append(line)
+			continue
+		for stop in line.stop_count():
+			var point := line.stop_position(stop)
+			if point.distance_squared_to(point.clamp(area.position, area.end)) <= TramLine.STOP_RADIUS * TramLine.STOP_RADIUS:
+				targets.append(line)
+				break
+	return targets
+
+
+func _path_intersects(area: Rect2, points: PackedVector2Array) -> bool:
+	for index in range(1, points.size()):
+		if Routes.segment_intersects_area(points[index - 1], points[index], area):
+			return true
+	return false
+
+
+func _target_at(point: Vector2) -> Node2D:
 	var module: Polygon2D = _module_at.call(point)
 	if module != null:
 		return module
@@ -67,18 +157,29 @@ func target_at(pointer: Vector2) -> Node2D:
 
 
 func _draw() -> void:
-	if _target is Polygon2D:
+	if _selecting_area:
+		var rect := Rect2(to_local(_area.position), _area.size)
+		draw_rect(rect, AREA_COLOR)
+		draw_rect(rect, HIGHLIGHT_COLOR, false, 3.0 / _camera.zoom.x, true)
+	for target in _targets:
+		_draw_target(target)
+
+
+func _draw_target(target: Node2D) -> void:
+	if not is_instance_valid(target) or target.is_queued_for_deletion():
+		return
+	if target is Polygon2D:
 		var outline := PackedVector2Array()
-		for point in _target.polygon:
-			outline.append(to_local(_target.to_global(point)))
+		for point in target.polygon:
+			outline.append(to_local(target.to_global(point)))
 		draw_colored_polygon(outline, HIGHLIGHT_COLOR)
-	elif _target is PedestrianStreet or _target is TramLine:
+	elif target is PedestrianStreet or target is TramLine:
 		var points := PackedVector2Array()
-		for point in _target.segments():
+		for point in target.segments():
 			points.append(to_local(point))
-		var width := PedestrianStreet.STREET_WIDTH if _target is PedestrianStreet else TramLine.TRACK_BED_WIDTH
+		var width := PedestrianStreet.STREET_WIDTH if target is PedestrianStreet else TramLine.TRACK_BED_WIDTH
 		draw_polyline(points, HIGHLIGHT_COLOR, width, true)
-		if _target is TramLine:
-			for stop in _target.stop_count():
-				draw_arc(to_local(_target.stop_position(stop)), TramLine.STOP_RADIUS,
+		if target is TramLine:
+			for stop in target.stop_count():
+				draw_arc(to_local(target.stop_position(stop)), TramLine.STOP_RADIUS,
 					0.0, TAU, 32, HIGHLIGHT_COLOR, 3.0, true)

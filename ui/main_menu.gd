@@ -22,6 +22,7 @@ func _show_view(view: View) -> void:
 	%Message.hide()
 	%NewCity.visible = view == View.HOME
 	%LoadCity.visible = view == View.HOME
+	%NewCityGuide.visible = view == View.NEW_CITY
 	%CityName.visible = view == View.NEW_CITY
 	%Slots.visible = view == View.LOAD_CITY
 	%Confirm.visible = view != View.HOME

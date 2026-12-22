@@ -15,7 +15,8 @@ const MAX_WAGONS := 4
 const MAX_FARE := Currency.UNIT
 const STOP_MAINTENANCE := Currency.UNIT
 const WAGON_MAINTENANCE := 50
-const CAR_HALF_SIZE := Vector2(60, 20)
+const TRAM_SCALE := 0.75
+const CAR_HALF_SIZE := Vector2(60, 20) * TRAM_SCALE
 const CAR_BODY := Rect2(-CAR_HALF_SIZE, CAR_HALF_SIZE * 2.0)
 const WAGON_SPACING := CAR_BODY.size.x + 4.0
 const HEADLIGHT_X := CAR_HALF_SIZE.x * 0.9
@@ -35,14 +36,14 @@ const TRIM_COLOR := Color("#e7f1f8")
 const OVERVIEW_COLOR := Color("#8d939b")
 const STOP_RADIUS := 11.0
 const TramPlatformTexture := preload("res://world/transport/tram_platform.png")
-const PLATFORM_BOUNDS := Rect2(-52, -7, 104, 36)
-const PLATFORM_OFFSET := CAR_HALF_SIZE.y + 8.0
-const PLATFORM_QUEUE_COLUMNS := 15
+const PLATFORM_BOUNDS := Rect2(Vector2(-52, -7) * TRAM_SCALE, Vector2(104, 36) * TRAM_SCALE)
+const PLATFORM_OFFSET := CAR_HALF_SIZE.y + 8.0 * TRAM_SCALE
+const PLATFORM_QUEUE_COLUMNS := 12
 const PLATFORM_QUEUE_ROWS := 2
 const PLATFORM_SIDE_ROWS := 4
 const PLATFORM_QUEUE_SPACING := Vector2(6.5, 8.0)
-const PLATFORM_FRONT_ROW_Y := -1.5
-const PLATFORM_SHELTER_CENTER := Vector2(0, 19)
+const PLATFORM_FRONT_ROW_Y := -1.5 * TRAM_SCALE
+const PLATFORM_SHELTER_CENTER := Vector2(0, 19) * TRAM_SCALE
 const GlassTheme := preload("res://ui/glass_theme.tres")
 
 static var _headlight_texture: ImageTexture
@@ -188,9 +189,9 @@ func _add_platform(stop: int, direction: int) -> void:
 	platform.figures = platform.figures_node.multimesh
 	# El borde exterior mantiene libre el lado junto a la vía.
 	platform.access_points = PackedVector2Array([
-		platform.to_global(Vector2(0, 5)),
-		platform.to_global(Vector2(-9, 5)),
-		platform.to_global(Vector2(9, 5)),
+		platform.to_global(Vector2(0, 5) * TRAM_SCALE),
+		platform.to_global(Vector2(-9, 5) * TRAM_SCALE),
+		platform.to_global(Vector2(9, 5) * TRAM_SCALE),
 	])
 	_platforms[Vector2i(stop, direction)] = platform
 
@@ -584,7 +585,8 @@ func _update_wagon_riders(train: Train, seat_index: int) -> void:
 					0.304 if upper_side else 0.667)
 			var center := CAR_BODY.position + CAR_BODY.size * uv
 			var rotation := 0.0 if upper_side else PI
-			riders.set_instance_transform_2d(seat, Transform2D(rotation, center))
+			riders.set_instance_transform_2d(seat,
+					Transform2D(rotation, Vector2.ONE * TRAM_SCALE, 0.0, center))
 			riders.set_instance_custom_data(seat, appearances[first_seat + seat])
 		riders.visible_instance_count = occupied
 
@@ -731,7 +733,7 @@ func _add_track_layer(points: PackedVector2Array, width: float, color: Color) ->
 func draw_shelter_shadows(layer: Node2D, texture: Texture2D, offset: Vector2) -> void:
 	for platform in _platforms.values():
 		var center := layer.to_local(platform.to_global(PLATFORM_SHELTER_CENTER)) + offset
-		layer.draw_set_transform(center, platform.global_rotation, Vector2(2.0, 2.0))
+		layer.draw_set_transform(center, platform.global_rotation, Vector2(2.0, 2.0) * TRAM_SCALE)
 		layer.draw_texture(texture, -texture.get_size() * 0.5)
 	layer.draw_set_transform(Vector2.ZERO)
 
@@ -863,8 +865,11 @@ func restore_state(state: Dictionary, residents: Dictionary) -> void:
 	_time = fposmod(float(state.time), _cycle_duration)
 	_departed_riders_today = int(state.past_riders)
 	for key in state.riders:
-		var resident: Node = residents[key]
-		_transported_today[resident.get_instance_id()] = true
+		var resident: Node = residents.get(key)
+		if resident == null:
+			_departed_riders_today += 1
+		else:
+			_transported_today[resident.get_instance_id()] = true
 	transported_yesterday = int(state.yesterday_riders)
 	_ticket_revenue_today = int(state.today_revenue)
 	ticket_revenue_yesterday = int(state.yesterday_revenue)

@@ -11,6 +11,7 @@ const WORKING_AGE := "working_age"
 const RETIREMENT_AGE := "retirement_age"
 const PUBLIC_PENSION := "public_pension"
 const SUSPEND_ARRIVALS := "suspend_arrivals"
+const BIRTH_CONTROL := "birth_control"
 const GOVERNMENT_TYPE := "government_type"
 const MINOR_RENT_EXEMPTION := "minor_rent_exemption"
 const FOOD_IMPORT_DUTY := "food_import_duty"
@@ -22,6 +23,8 @@ const DEATH_PENALTY := "death_penalty"
 const LEGACY_POLICE_FUNDING := "police_funding"
 const POLICE_PATROL_QUOTA := "police_patrol_quota"
 const POLICE_WAGE := "police_wage"
+const FUNERAL_WAGE := "funeral_wage"
+const DEFAULT_FUNERAL_WAGE := 5 * Currency.UNIT
 const DEFAULT_POLICE_PATROL_QUOTA := 2
 const DEFAULT_POLICE_WAGE := 5 * Currency.UNIT
 const MAX_POLICE_WAGE := 20 * Currency.UNIT
@@ -43,6 +46,7 @@ const BALANCE_LABELS := {
 	FOOD_SUBSIDY: "Bonificación de comida",
 	PUBLIC_PENSION: "Pensiones públicas",
 	POLICE_WAGE: "Sueldos de la policía",
+	FUNERAL_WAGE: "Sueldos funerarios",
 }
 const CATALOG := {
 	THEFT_PENALTY: {
@@ -71,6 +75,12 @@ const CATALOG := {
 		"title": "Sueldo policial por turno",
 		"description": "Sueldo bruto por turno completado. Se respeta el salario mínimo general. Si se deroga, se vuelve al sueldo base ajustado por inflación.",
 		"min": 0, "max": MAX_POLICE_WAGE, "step": 1, "format": "currency", "initial": DEFAULT_POLICE_WAGE,
+	},
+	FUNERAL_WAGE: {
+		"scope": "health",
+		"title": "Sueldo funerario",
+		"description": "Sueldo municipal por turno completado. Se respeta el salario mínimo general. Si se deroga, se usa la base de 5 ç ajustada por inflación.",
+		"min": 0, "max": 20 * Currency.UNIT, "step": 1, "format": "currency", "initial": DEFAULT_FUNERAL_WAGE,
 	},
 	MINOR_RENT_EXEMPTION: {
 		"scope": "rent",
@@ -118,6 +128,11 @@ const CATALOG := {
 		"title": "Suspensión de nuevas llegadas", "description": "Pausa las nuevas entradas. Quienes ya van de camino pueden ocupar su plaza reservada.",
 		"min": 1, "max": 1, "step": 1, "format": "Llegadas suspendidas", "initial": null,
 	},
+	BIRTH_CONTROL: {
+		"scope": "population",
+		"title": "Control natal", "description": "Control natal activo: no se producen nacimientos.",
+		"min": 1, "max": 1, "step": 1, "format": "Control natal activo", "initial": null,
+	},
 	HOUSING_RENT: {
 		"scope": "rent",
 		"title": "Alquiler de vivienda", "description": "Importe diario por habitante.",
@@ -135,7 +150,7 @@ const CATALOG := {
 	},
 	MINIMUM_WAGE: {
 		"scope": "work",
-		"title": "Salario mínimo", "description": "Importe mínimo por turno completado en industrias, comercios y comisarías.",
+		"title": "Salario mínimo", "description": "Importe mínimo por turno completado en industrias, comercios, comisarías y cementerios.",
 		"min": 0, "max": MAX_MINIMUM_WAGE, "step": 1, "format": "currency", "initial": null,
 	},
 }
@@ -188,7 +203,7 @@ static func saved_working_age(state: Dictionary) -> int:
 func save_state() -> Dictionary:
 	var state := _active.duplicate()
 	# El valor nulo distingue una derogación de una partida anterior a la ley.
-	for id in [WORKING_AGE, POLICE_PATROL_QUOTA, POLICE_WAGE]:
+	for id in [WORKING_AGE, POLICE_PATROL_QUOTA, POLICE_WAGE, FUNERAL_WAGE]:
 		if not state.has(id):
 			state[id] = null
 	return state
@@ -200,6 +215,7 @@ func restore_city(city: Dictionary) -> void:
 	_active[GOVERNMENT_TYPE] = DICTATORSHIP
 	_active[POLICE_PATROL_QUOTA] = DEFAULT_POLICE_PATROL_QUOTA
 	_active[POLICE_WAGE] = DEFAULT_POLICE_WAGE
+	_active[FUNERAL_WAGE] = DEFAULT_FUNERAL_WAGE
 	if city.has("laws"):
 		for id in city.laws:
 			if id == LEGACY_POLICE_FUNDING:
@@ -223,7 +239,7 @@ static func valid_state(state: Variant) -> bool:
 	if not state is Dictionary:
 		return false
 	for id in state:
-		if id in [WORKING_AGE, POLICE_PATROL_QUOTA, POLICE_WAGE, LEGACY_POLICE_FUNDING] and state[id] == null:
+		if id in [WORKING_AGE, POLICE_PATROL_QUOTA, POLICE_WAGE, FUNERAL_WAGE, LEGACY_POLICE_FUNDING] and state[id] == null:
 			continue
 		if id == LEGACY_POLICE_FUNDING:
 			var funding: Variant = state[id]

@@ -52,6 +52,33 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 18
 text = "Cargar partida"
 
+[node name="NewCityGuide" type="VBoxContainer" parent="Center/Panel/Options"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Goal" type="Label" parent="Center/Panel/Options/NewCityGuide"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+autowrap_mode = 2
+text = "Funda una ciudad y hazla crecer. Ofrece vivienda, empleo y alimentos a las familias mientras cuidas el presupuesto municipal."
+
+[node name="StepsTitle" type="Label" parent="Center/Panel/Options/NewCityGuide"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Primeros pasos"
+
+[node name="Steps" type="Label" parent="Center/Panel/Options/NewCityGuide"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+autowrap_mode = 2
+text = "1. En Edificios, construye una Casa cerca del paso fronterizo al norte del mapa. Deja libre el camino hasta la puerta.
+
+2. Construye cerca una Industria para dar empleo y un Comercio donde las familias puedan comprar comida. Deja libres sus entradas.
+
+3. Deja avanzar el reloj y consulta Notificaciones para ver si faltan viviendas, empleos o alimentos."
+
 [node name="CityName" type="LineEdit" parent="Center/Panel/Options" unique_id=1511800581]
 unique_name_in_owner = true
 visible = false

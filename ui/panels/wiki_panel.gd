@@ -15,7 +15,14 @@ En Servicios puedes colocar parques. Los módulos de parque que comparten un bor
 
 Pulsa el indicador de población para consultar el bienestar, los empleos disponibles y las familias con saldo negativo. El bienestar se calcula al cierre del día. Para que lleguen nuevos habitantes, la ciudad necesita un bienestar superior al 50 % y plazas libres a las que se pueda llegar desde la frontera.
 
-Pulsa una vivienda para consultar sus familias o un peatón para ver su situación individual. Si un destino queda inaccesible, revisa el paso hasta la puerta."""],
+En cada módulo de vivienda caben tres familias de hasta cuatro personas. Las familias que llegan comparten 50 ç y conservan la plaza reservada mientras viajan. Pulsa una vivienda para consultar a sus familias.
+
+Pulsa un peatón para ver su alimentación y su salud. Pasar un día sin comer reduce la salud. El panel de Población muestra el índice de natalidad y el balance de nacimientos y muertes de los últimos 360 días y del periodo anterior."""],
+	["Cementerios", """Construye un cementerio desde Salud y deja paso a su entrada. Cada módulo permite almacenar 100 cuerpos y ofrece dos puestos por turno.
+
+Los trabajadores recogen automáticamente los cuerpos accesibles, empezando por los más antiguos. Si una recogida sigue en curso al acabar el turno, el trabajador vuelve al cementerio antes de cobrar. El inspector muestra cuerpos almacenados, reservas, puestos y sueldos.
+
+Los cuerpos pendientes aparecen en Notificaciones. Para demoler un cementerio con cuerpos, hace falta otro destino accesible con espacio suficiente para los que queden desplazados."""],
 	["Trabajo, industria y comercio", """Las industrias y los comercios ofrecen puestos de trabajo. Cada trabajador cobra al completar su turno. Consulta los empleos y la hora de apertura en el inspector del edificio.
 
 La industria produce durante los turnos, abastece primero a los comercios y exporta el excedente al cierre del día. Las tiendas venden alimentos y reponen sus existencias al cierre con mercancía local o importada.
@@ -35,7 +42,7 @@ La inflación actualiza el índice de los precios automáticos cada 1 de enero. 
 
 Compara la propuesta con el valor vigente y pulsa Aplicar cambio para ponerla en vigor. Usa Derogar para eliminar la regla vigente. Si una nueva edad mínima deja a alguien por debajo del límite legal, pierde su puesto de trabajo. Quien alcanza la edad de jubilación libera el puesto tras terminar el turno que ya haya empezado.
 
-En Población puedes suspender las nuevas llegadas. Quienes ya van de camino pueden ocupar su plaza reservada.
+En Población puedes suspender las nuevas llegadas o activar Control natal para impedir los nacimientos. Las familias que ya van de camino conservan su reserva. En Salud puedes ajustar el sueldo funerario por turno.
 
 Antes de subir alquileres o salarios, revisa los saldos de familias y negocios. Si intentas salir de Leyes con cambios pendientes, puedes seguir editando o descartarlos."""],
 	["Tiempo y partidas guardadas", """Usa los controles junto a la fecha para pausar o cambiar la velocidad. Puedes planificar y construir en pausa. Reanuda el reloj para que avancen los trayectos, turnos y cierres diarios.

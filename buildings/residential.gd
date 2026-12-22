@@ -1,13 +1,13 @@
 extends "res://buildings/building.gd"
 
-signal vacancy_changed
 signal resident_count_changed(delta: int)
 
 const CAPACITY := 3
 
 enum Slot { FREE, RESERVED, OCCUPIED }
 
-var _slots: Array[Slot] = [Slot.FREE, Slot.FREE, Slot.FREE]
+var _slots: Dictionary[int, Slot] = {}
+var _residents := 0
 var _vacancy_warning: Node2D
 
 
@@ -20,7 +20,7 @@ func module_capacity() -> int:
 
 
 func resident_count() -> int:
-	return _slots.count(Slot.OCCUPIED)
+	return _residents
 
 
 func set_group_capacity(capacity: int, residents: int, jobs: int) -> void:
@@ -57,16 +57,15 @@ func _draw_vacancy_warning() -> void:
 
 
 func vacant_slot() -> int:
-	return _slots.find(Slot.FREE)
-
-
-func vacant_slot_count() -> int:
-	return _slots.count(Slot.FREE)
+	var slot := 0
+	while _slots.has(slot):
+		slot += 1
+	return slot
 
 
 func move_resident_here(inhabitant: Inhabitant) -> void:
 	var previous_home := inhabitant.get_parent() as Polygon2D
-	var previous_slot := roundi(inhabitant.parking_offset_y / 6.0) + 1
+	var previous_slot := inhabitant.home_slot
 	inhabitant.departed.disconnect(previous_home._release_slot.bind(previous_slot))
 	previous_home._release_slot(previous_slot)
 	_configure_resident(inhabitant, vacant_slot())
@@ -75,6 +74,10 @@ func move_resident_here(inhabitant: Inhabitant) -> void:
 
 func reserve_slot(slot: int) -> void:
 	_set_slot(slot, Slot.RESERVED)
+
+
+func release_reservation(slot: int) -> void:
+	_set_slot(slot, Slot.FREE)
 
 
 func settle_arrival(inhabitant: Inhabitant, slot: int) -> void:
@@ -100,7 +103,8 @@ func _configure_resident(inhabitant: Inhabitant, slot: int) -> void:
 	inhabitant.color = color
 	inhabitant.routes = routes
 	inhabitant.home_building = _entrance
-	inhabitant.parking_offset_y = (slot - 1) * 6.0
+	inhabitant.home_slot = slot
+	inhabitant.parking_offset_y = (posmod(slot, 3) - 1) * 6.0
 	inhabitant.departed.connect(_release_slot.bind(slot))
 	_set_slot(slot, Slot.OCCUPIED)
 
@@ -110,10 +114,11 @@ func _release_slot(slot: int) -> void:
 
 
 func _set_slot(slot: int, state: Slot) -> void:
-	var had_vacancy := vacant_slot() >= 0
-	var delta := int(state == Slot.OCCUPIED) - int(_slots[slot] == Slot.OCCUPIED)
-	_slots[slot] = state
+	var delta := int(state == Slot.OCCUPIED) - int(_slots.get(slot) == Slot.OCCUPIED)
+	if state == Slot.FREE:
+		_slots.erase(slot)
+	else:
+		_slots[slot] = state
 	if delta != 0:
+		_residents += delta
 		resident_count_changed.emit(delta)
-	if had_vacancy != (vacant_slot() >= 0):
-		vacancy_changed.emit()

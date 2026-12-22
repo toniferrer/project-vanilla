@@ -10,7 +10,7 @@ const Park := preload("res://buildings/park.gd")
 
 static func capture_entities(
 	buildings_root: Node, streets_root: Node, parks_root: Node, trams_root: Node,
-	arrivals_in_progress: Array, building_entrances: Dictionary[Building, Building], routes: Routes, crime: RefCounted,
+	arrivals_in_progress: Array, routes: Routes, crime: RefCounted, funerals: RefCounted,
 	negative_families: Array[Dictionary]
 ) -> Dictionary:
 	var tiles: Array[Building] = []
@@ -26,18 +26,23 @@ static func capture_entities(
 	for tile in tiles:
 		buildings.append(tile.save_state(indices, resident_keys, family_ids, route_ids))
 	for arrival in arrivals_in_progress:
-		resident_keys[arrival.inhabitant.get_instance_id()] = "%d/%d" % [indices[arrival.home], arrival.slot]
+		for member: Building.Inhabitant in arrival.members:
+			resident_keys[member.get_instance_id()] = member.save_id
 	var families: Array[int] = []
 	families.resize(family_ids.size())
+	var family_save_ids: Array[String] = []
+	family_save_ids.resize(family_ids.size())
 	var family_food_stocks: Array[int] = []
 	family_food_stocks.resize(family_ids.size())
 	for family: Building.Inhabitant.Family in family_ids:
 		families[family_ids[family]] = family.balance
+		family_save_ids[family_ids[family]] = family.save_id
 		family_food_stocks[family_ids[family]] = family.food_stock
 	var negative_families_yesterday: Array[Dictionary] = []
 	for entry in negative_families:
 		negative_families_yesterday.append({
 			"family": family_ids.get(entry.family, -1), "names": entry.names, "balance": entry.balance,
+			"family_id": entry.family.save_id if family_ids.has(entry.family) else "",
 		})
 	var streets: Array = []
 	for street: PedestrianStreet in streets_root.get_children():
@@ -59,25 +64,31 @@ static func capture_entities(
 		walked_trails.append(SaveGames.points_data(trail))
 	var arrivals: Array = []
 	for arrival in arrivals_in_progress:
-		arrival.inhabitant.update_inbound_entrance(building_entrances[arrival.home as Building])
+		var members: Array[Dictionary] = []
+		for member: Building.Inhabitant in arrival.members:
+			var state := {
+				"id": member.save_id, "age": member.age, "full_name": member.full_name,
+				"position": SaveGames.vector_data(member.global_position),
+				"prepaid_line": member.migration_prepaid_line(),
+			}
+			if not arrival.waiting.has(member):
+				state.motion = member.save_motion(indices, route_ids)
+			members.append(state)
 		arrivals.append({
 			"home": indices[arrival.home], "slot": arrival.slot,
-			"age": arrival.inhabitant.age,
-			"full_name": arrival.inhabitant.full_name,
-			"position": SaveGames.vector_data(arrival.inhabitant.global_position),
-			"balance": arrival.inhabitant.money,
-			"prepaid_line": arrival.inhabitant.migration_prepaid_line(),
-			"motion": arrival.inhabitant.save_motion(indices, route_ids),
+			"family_id": arrival.family.save_id, "balance": arrival.family.balance, "members": members,
 		})
 	var frequent_visits := routes.save_frequent_visits(SaveGames, indices, route_ids)
 	return {
 		"arrivals": arrivals, "families": families,
+		"family_ids": family_save_ids,
 		"family_food_stocks": family_food_stocks,
 		"negative_families_yesterday": negative_families_yesterday,
 		"walked_trails": walked_trails,
 		"frequent_visits": frequent_visits, "route_points": SaveGames.route_points_data(route_ids),
 		"buildings": buildings, "streets": streets, "trams": trams, "parks": parks,
 		"crime": crime.save_state(indices, park_indices, resident_keys),
+		"bodies": funerals.save_state(indices),
 	}
 
 

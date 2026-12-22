@@ -22,7 +22,7 @@ var revision := 0
 
 func register_module(module: Building, footprint: Rect2) -> void:
 	_footprints[module] = footprint
-	if module.kind() >= Building.Kind.SECURITY_CAMERA:
+	if Building.is_security_module(module.kind()):
 		var cell := _cell(footprint.get_center())
 		if not _module_cells.has(cell):
 			_module_cells[cell] = []
@@ -35,7 +35,7 @@ func register_module(module: Building, footprint: Rect2) -> void:
 
 
 func unregister_module(module: Building) -> void:
-	if module.kind() >= Building.Kind.SECURITY_CAMERA:
+	if Building.is_security_module(module.kind()):
 		var cell := _cell(_footprints[module].get_center())
 		_module_cells[cell].erase(module)
 		if _module_cells[cell].is_empty():

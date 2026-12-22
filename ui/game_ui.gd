@@ -34,10 +34,15 @@ const CitizenPanel := preload("res://ui/panels/citizen_panel.gd")
 const Industry := preload("res://buildings/industrial.gd")
 const Commerce := preload("res://buildings/commercial.gd")
 const Residential := preload("res://buildings/residential.gd")
+const Cemetery := preload("res://buildings/cemetery.gd")
 const PedestrianStreet := preload("res://world/transport/pedestrian_street.gd")
 const SecurityPanel := preload("res://ui/panels/security_panel.tscn")
 const CrimeSystem := preload("res://crime/crime_system.gd")
 const SecurityOverlay := preload("res://ui/security_overlay.gd")
+const BUILD_MENU_TRANSITION_SECONDS := 0.26
+
+var _build_menu_tween: Tween
+var _construction_mode_active := false
 var _build_button_titles: Array[String] = []
 var _economy: CityEconomy
 var _displayed_minute := -1
@@ -97,6 +102,7 @@ func _ready() -> void:
 	_add_security_build_button(build_tabs.get_node("Servicios"), Building.Kind.SECURITY_LIGHT, "Foco de seguridad")
 	_add_security_build_button(build_tabs.get_node("Gobierno"), Building.Kind.POLICE_STATION, "Comisaría")
 	_add_security_build_button(build_tabs.get_node("Gobierno"), Building.Kind.PRISON, "Cárcel")
+	_add_security_build_button(build_tabs.get_node("Salud"), Building.Kind.CEMETERY, "Cementerio")
 	%LawsButton.pressed.connect(_toggle_laws)
 	%WikiButton.pressed.connect(_toggle_wiki)
 	_wiki_panel.close_requested.connect(_close_wiki)
@@ -267,6 +273,16 @@ func pauses_on_crime_alert() -> bool:
 
 func restore_crime_alert_setting(enabled: bool) -> void:
 	_security_panel.get_node("%PauseAlerts").set_pressed_no_signal(enabled)
+
+
+func update_demography(index: float, factors: PackedFloat32Array, recent: int, previous: int) -> void:
+	%BirthIndex.text = "Índice anual de natalidad  %.2f %%" % index
+	%BirthFactors.text = "Vivienda %+.2f · Comida %+.2f · Saldo %+.2f\nBienestar %+.2f · Empleo %+.2f" % Array(factors)
+	%DemographicBalance.text = "Balance demográfico\nÚltimos 360 días  %+d\n360 días anteriores  %+d" % [recent, previous]
+
+
+func update_body_notifications(pending: int, cemeteries: int, inaccessible: int) -> void:
+	$Notifications.update_body_warnings(pending, cemeteries, inaccessible)
 
 
 func update_population(total: int) -> void:
@@ -672,7 +688,76 @@ func update_development_routes(routes: Routes) -> void:
 		meter.value = counts[index]
 
 
+func _input(event: InputEvent) -> void:
+	if not $BuildControls/Content.visible or $BuildMenuIdleTimer.is_stopped():
+		return
+	if event is InputEventMouseButton and $BuildControls.get_global_rect().has_point(event.position):
+		$BuildMenuIdleTimer.start()
+	elif event.is_action_pressed("ui_accept") or event.is_action_pressed("ui_focus_next") or event.is_action_pressed("ui_focus_prev"):
+		var focused := get_viewport().gui_get_focus_owner()
+		if focused != null and $BuildControls/Content.is_ancestor_of(focused):
+			$BuildMenuIdleTimer.start()
+
+
+func set_construction_mode_active(active: bool) -> void:
+	_construction_mode_active = active
+	if active:
+		$BuildMenuIdleTimer.stop()
+	elif $BuildControls/Content.visible:
+		$BuildMenuIdleTimer.start()
+
+
+func _open_build_menu() -> void:
+	var had_focus: bool = $BuildControls/ConstructionButton.has_focus()
+	_set_build_menu_expanded(true)
+	if not _construction_mode_active:
+		$BuildMenuIdleTimer.start()
+	if had_focus:
+		%BuildTabs.get_tab_bar().grab_focus()
+
+
+func _collapse_build_menu() -> void:
+	$BuildMenuIdleTimer.stop()
+	var focused := get_viewport().gui_get_focus_owner()
+	var had_focus: bool = focused != null and $BuildControls/Content.is_ancestor_of(focused)
+	_set_build_menu_expanded(false)
+	if had_focus:
+		$BuildControls/ConstructionButton.grab_focus()
+
+
+func _set_build_menu_expanded(expanded: bool) -> void:
+	var panel: PanelContainer = $BuildControls
+	var content: Control = $BuildControls/Content
+	var button: Button = $BuildControls/ConstructionButton
+	var previous_size := panel.size * panel.scale
+	var changed := content.visible != expanded
+	if _build_menu_tween != null:
+		_build_menu_tween.kill()
+	panel.scale = Vector2.ONE
+	content.modulate.a = 1.0
+	button.modulate.a = 1.0
+	if not changed:
+		return
+
+	content.visible = expanded
+	button.visible = not expanded
+	panel.reset_size()
+
+	var incoming: Control = content if expanded else button
+	panel.pivot_offset = Vector2(panel.size.x * 0.5, panel.size.y)
+	panel.scale = previous_size / panel.size
+	incoming.modulate.a = 0.0
+	_build_menu_tween = create_tween().set_parallel().set_ignore_time_scale(true)
+	_build_menu_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_build_menu_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	_build_menu_tween.tween_property(panel, "scale", Vector2.ONE, BUILD_MENU_TRANSITION_SECONDS)
+	_build_menu_tween.tween_property(incoming, "modulate:a", 1.0, BUILD_MENU_TRANSITION_SECONDS * 0.5) \
+		.set_delay(BUILD_MENU_TRANSITION_SECONDS * 0.5)
+
+
 func _on_build_tab_changed(tab: int) -> void:
+	if not $BuildMenuIdleTimer.is_stopped():
+		$BuildMenuIdleTimer.start()
 	build_tab_changed.emit(tab)
 
 func _request_build(kind_index: int) -> void:
@@ -708,12 +793,16 @@ func set_build_capacity_hint(placing: bool, kind: Building.Kind) -> void:
 	if placing:
 		match kind:
 			Building.Kind.RESIDENTIAL:
-				message = "En cada módulo de vivienda caben %d personas." % Residential.CAPACITY
+				message = "Cada módulo de vivienda admite %d familias." % Residential.CAPACITY
 			Building.Kind.INDUSTRIAL:
 				message = "Cada módulo de industria ofrece %d puestos de trabajo." % Industry.JOB_CAPACITY
 			Building.Kind.COMMERCIAL:
 				message = "Cada módulo de comercio admite %d clientes y ofrece %d puestos de trabajo." % [
 					Commerce.CUSTOMER_CAPACITY, Commerce.JOB_CAPACITY,
+				]
+			Building.Kind.CEMETERY:
+				message = "Cada módulo admite %d cuerpos y ofrece %d puestos por turno." % [
+					Cemetery.BODIES_PER_MODULE, Cemetery.WORKERS_PER_SHIFT,
 				]
 	if hint.text == message:
 		return

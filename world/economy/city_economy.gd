@@ -226,6 +226,10 @@ func close_day(tram_maintenance: int) -> void:
 	daily_income_changed.emit()
 
 
+func employment_balance_sign() -> int:
+	return signi(_jobs - _working_age_population)
+
+
 func change_jobs(change: int) -> void:
 	_jobs += change
 	available_jobs_changed.emit(_jobs - _working_age_population)

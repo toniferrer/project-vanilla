@@ -11,6 +11,28 @@
 
 - Actualiza el inventario de [README.md](README.md) en el mismo cambio si creas, mueves, renombras o eliminas un archivo, o si cambia su responsabilidad principal.
 
+## Asignación de arte isométrico a módulos
+
+- Cuando el usuario entregue un `.tscn` con arte isométrico y pida
+  asignarlo a un módulo, identifica el módulo en el catálogo del juego
+  y comprueba la escena con el formato descrito en README.md.
+- Lee las texturas, los anclajes y la escala de la escena entregada.
+  Comprueba que la huella y la orientación de la entrada coincidan con
+  el módulo de destino. Pregunta si hay una discrepancia o si falta un
+  dato necesario para colocar el recurso correctamente.
+- Registra el arte en la configuración visual del módulo indicado.
+  Usa un solo sprite visible por módulo, selecciona su textura según
+  la orientación y comparte las texturas entre instancias del modelo.
+- Usa la misma textura, escala y anclaje en la vista previa de
+  construcción y en el módulo colocado. Conserva la huella, la
+  entrada y las reglas de simulación del módulo.
+- Si la vista isométrica aún no está disponible, registra el recurso
+  solo si ya existe un punto de integración. Aclara cualquier ampliación
+  de alcance antes de implementar el renderizador isométrico.
+- En Godot, comprueba el encaje sobre la cuadrícula, la rotación,
+  la posición de la entrada y el solapamiento con módulos vecinos.
+  Actualiza el inventario de README.md cuando incorpores los recursos.
+
 ## Interfaz del juego
 
 - Mantén el estilo Liquid Glass en los cambios de interfaz. Usa paneles translúcidos de tono azul pizarra, bordes redondeados, reflejos suaves y texto claro que pueda leerse sobre el mapa y la cuadrícula.

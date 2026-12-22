@@ -1,12 +1,15 @@
 extends Node
 
 const Validation := preload("res://saves/save_validation.gd")
+const Building := preload("res://buildings/building.gd")
 
 const DIRECTORY := "user://saves"
 const BACKUP_SUFFIX := ".bak"
-const VERSION := 3
+const VERSION := 5
+const COMPACT_SECURITY_VERSION := 5
 const LEGACY_VERSION := 1
 const ROUTE_POINTS_VERSION := 2
+const CRIME_VERSION := 3
 const DAY_DURATION := 240.0
 const MAP_SCENE := "res://world/map.tscn"
 const MENU_SCENE := "res://ui/main_menu.tscn"
@@ -158,6 +161,8 @@ func load_slot(slot_id: String) -> String:
 		record = _read(_path(slot_id) + BACKUP_SUFFIX)
 		if not _valid_record(record, slot_id):
 			return "El archivo de la partida está dañado o no se pudo leer."
+	if int(record.version) < COMPACT_SECURITY_VERSION:
+		_migrate_security_modules(record.city.buildings)
 	if start_city(record.name, slot_id, record.city) != OK:
 		return "No se pudo abrir el mapa."
 	return ""
@@ -170,9 +175,60 @@ func _valid_record(record: Dictionary, slot_id: String, allow_excess_jobs := tru
 			or record.get("id") != slot_id or not Validation.valid_name(record.get("name")) \
 			or not Validation.timestamp(record.get("saved_at")) \
 			or (version >= ROUTE_POINTS_VERSION and not city.get("route_points") is Array) \
-			or (version == VERSION and not city.get("crime") is Dictionary):
+			or (version >= CRIME_VERSION and not city.get("crime") is Dictionary):
 		return false
-	return Validation.valid_city(city, allow_excess_jobs)
+	return Validation.valid_city(city, allow_excess_jobs, version >= 4, version >= COMPACT_SECURITY_VERSION)
+
+
+func _migrate_security_modules(buildings: Array) -> void:
+	var cells := {}
+	for building: Dictionary in buildings:
+		if Building.is_security_module(int(building.kind) as Building.Kind):
+			continue
+		var center := read_vector(building.position)
+		var cell := Vector2i((center / Building.MODULE_SIZE).floor())
+		if not cells.has(cell):
+			cells[cell] = []
+		cells[cell].append(Building.module_footprint(center, int(building.kind) as Building.Kind))
+	for index in buildings.size():
+		var building: Dictionary = buildings[index]
+		var kind := int(building.kind) as Building.Kind
+		if not Building.is_security_module(kind):
+			continue
+		var center := read_vector(building.position)
+		var previous := Building.module_footprint(center, Building.Kind.RESIDENTIAL)
+		var cell := Vector2i((center / Building.MODULE_SIZE).floor())
+		var neighbors: Array[Rect2] = []
+		for y in range(cell.y - 1, cell.y + 2):
+			for x in range(cell.x - 1, cell.x + 2):
+				for other: Rect2 in cells.get(Vector2i(x, y), []):
+					if Building.shares_edge(previous, other):
+						neighbors.append(other)
+		building.position = vector_data(_migrated_security_position(previous, kind, neighbors))
+		building.entrance = index
+
+
+func _migrated_security_position(previous: Rect2, kind: Building.Kind, neighbors: Array[Rect2]) -> Vector2:
+	var step := Vector2.ONE * Building.SECURITY_MODULE_SIZE
+	var first := Vector2i((previous.position / step).ceil())
+	var end := Vector2i((previous.end / step).floor())
+	var best := (Vector2(first) + Vector2(0.5, 0.5)) * step
+	var best_contacts := -1
+	var best_distance := INF
+	for y in range(first.y, end.y):
+		for x in range(first.x, end.x):
+			var center := (Vector2(x, y) + Vector2(0.5, 0.5)) * step
+			var footprint := Building.module_footprint(center, kind)
+			var contacts := 0
+			for neighbor in neighbors:
+				if Building.shares_edge(footprint, neighbor):
+					contacts += 1
+			var distance := center.distance_squared_to(previous.get_center())
+			if contacts > best_contacts or (contacts == best_contacts and distance < best_distance):
+				best = center
+				best_contacts = contacts
+				best_distance = distance
+	return best
 
 
 func _path(slot_id: String) -> String:

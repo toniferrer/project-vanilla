@@ -76,6 +76,36 @@ step = 1.0
 show_percentage = false
 accessibility_name = "Alimentación de hoy"
 
+[node name="Health" type="VBoxContainer" parent="Details"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="Caption" type="HBoxContainer" parent="Details/Health"]
+layout_mode = 2
+
+[node name="HealthLabel" type="Label" parent="Details/Health/Caption"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Salud"
+
+[node name="HealthStatus" type="Label" parent="Details/Health/Caption"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StatLabel"
+text = "100 / 100"
+
+[node name="HealthMeter" type="ProgressBar" parent="Details/Health"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 8)
+mouse_filter = 2
+theme_type_variation = &"HudWellbeingMeter"
+max_value = 100.0
+step = 1.0
+value = 100.0
+show_percentage = false
+accessibility_name = "Salud"
+
 [node name="Record" type="VBoxContainer" parent="Details"]
 unique_name_in_owner = true
 visible = false

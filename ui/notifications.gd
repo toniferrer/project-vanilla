@@ -4,6 +4,7 @@ var _housing_shortage := false
 var _missing_jobs := 0
 var _stock_warnings := PackedStringArray()
 var _crime_warnings: Array[Dictionary] = []
+var _body_warnings := PackedStringArray()
 
 @onready var _button: Button = $ToggleSurface/Toggle
 @onready var _warning: PanelContainer = $WarningSurface
@@ -28,6 +29,19 @@ func update_job_shortage(missing_jobs: int) -> void:
 		return
 	_missing_jobs = missing_jobs
 	_refresh_messages()
+
+
+func update_body_warnings(pending: int, cemeteries: int, inaccessible: int) -> void:
+	var warnings := PackedStringArray()
+	if pending > 0:
+		warnings.append("Cuerpos pendientes de recogida  %d" % pending)
+		if cemeteries == 0:
+			warnings.append("No hay ningún cementerio para recoger los cuerpos.")
+		elif inaccessible > 0:
+			warnings.append("Cuerpos inaccesibles  %d" % inaccessible)
+	if warnings != _body_warnings:
+		_body_warnings = warnings
+		_refresh_messages()
 
 
 func show_crime_alert(title: String, location: String, expires_at: int) -> void:
@@ -56,6 +70,7 @@ func _refresh_messages() -> void:
 	elif _missing_jobs > 1:
 		messages.append("Faltan %d puestos de trabajo en la ciudad." % _missing_jobs)
 	messages.append_array(_stock_warnings)
+	messages.append_array(_body_warnings)
 	for index in messages.size():
 		messages[index] = messages[index].replace("[", "[lb]")
 	for alert in _crime_warnings:

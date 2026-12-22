@@ -7,13 +7,15 @@ const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const ServiceQueue := preload("res://buildings/service_queue.gd")
 const Currency := preload("res://world/economy/currency.gd")
 const CONSTRUCTION_COST := 10 * Currency.UNIT
+const MODULE_SIZE := 48.0
+const SECURITY_MODULE_SIZE := 12.0
 
 # Los valores coinciden con los identificadores de las partidas guardadas.
 enum Kind { RESIDENTIAL = 0, INDUSTRIAL = 1, COMMERCIAL = 2, CENTRAL_BANK = 3,
-	POLICE_STATION = 4, PRISON = 5, SECURITY_CAMERA = 6, SECURITY_FENCE = 7, SECURITY_LIGHT = 8 }
+	POLICE_STATION = 4, PRISON = 5, SECURITY_CAMERA = 6, SECURITY_FENCE = 7, SECURITY_LIGHT = 8, CEMETERY = 9 }
 
 const COLORS := [Color.RED, Routes.WORK_COLOR, Routes.FOOD_COLOR, Color("#b99b62"),
-	Color("#6495bf"), Color("#7d768b"), Color("#8ab2ab"), Color("#9ca5af"), Color("#b3a873")]
+	Color("#6495bf"), Color("#7d768b"), Color("#8ab2ab"), Color("#9ca5af"), Color("#b3a873"), Color("#739c88")]
 const SECURITY_CONSTRUCTION_COSTS := [150, 200, 30, 10, 15]
 const SecurityUpgrades := preload("res://crime/security_upgrades.gd")
 const LEGACY_OPENING_RANGES := {
@@ -36,6 +38,8 @@ func kind() -> Kind:
 
 
 static func construction_cost(building_kind: Kind) -> int:
+	if building_kind == Kind.CEMETERY:
+		return 50 * Currency.UNIT
 	if building_kind >= Kind.POLICE_STATION:
 		return SECURITY_CONSTRUCTION_COSTS[building_kind - Kind.POLICE_STATION] * Currency.UNIT
 	return 200 * Currency.UNIT if building_kind == Kind.CENTRAL_BANK else CONSTRUCTION_COST
@@ -43,6 +47,15 @@ static func construction_cost(building_kind: Kind) -> int:
 
 static func is_business(building_kind: Kind) -> bool:
 	return building_kind == Kind.INDUSTRIAL or building_kind == Kind.COMMERCIAL
+
+
+static func is_security_module(building_kind: Kind) -> bool:
+	return building_kind in [Kind.SECURITY_CAMERA, Kind.SECURITY_FENCE, Kind.SECURITY_LIGHT]
+
+
+static func module_footprint(center: Vector2, building_kind: Kind) -> Rect2:
+	var size := Vector2.ONE * (SECURITY_MODULE_SIZE if is_security_module(building_kind) else MODULE_SIZE)
+	return Rect2(center - size * 0.5, size)
 
 
 func _enable_service(capacity: int) -> void:
@@ -71,7 +84,7 @@ static func employment_schedule(building_kind: Kind) -> Array[int]:
 	match building_kind:
 		Kind.COMMERCIAL:
 			return COMMERCIAL_SHIFTS
-		Kind.INDUSTRIAL, Kind.POLICE_STATION:
+		Kind.INDUSTRIAL, Kind.POLICE_STATION, Kind.CEMETERY:
 			return CONTINUOUS_SHIFTS
 	return []
 
@@ -157,7 +170,8 @@ func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dict
 			if child.family != null and not family_ids.has(child.family):
 				family_ids[child.family] = family_ids.size()
 			state["family"] = family_ids.get(child.family, -1)
-			resident_keys[child.get_instance_id()] = "%d/%d" % [indices[self], state.slot]
+			state["family_id"] = child.family.save_id if child.family != null else ""
+			resident_keys[child.get_instance_id()] = child.save_id
 			residents.append(state)
 	var state := {
 		"position": [position.x, position.y], "kind": kind(),

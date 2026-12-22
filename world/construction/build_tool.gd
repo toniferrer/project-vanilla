@@ -2,6 +2,11 @@ extends Polygon2D
 
 const Building := preload("res://buildings/building.gd")
 const Park := preload("res://buildings/park.gd")
+const MODULE_TEXTURES := {
+	Building.Kind.CEMETERY: preload("res://buildings/cemetery.png"),
+	Building.Kind.PRISON: preload("res://buildings/prison.png"),
+	Building.Kind.POLICE_STATION: preload("res://buildings/police_station.png"),
+}
 const GRID_SPACING := 24.0
 const GRID_SNAP_DISTANCE := 6.0
 const MODULE_SNAP_DISTANCE := GRID_SPACING * 0.5
@@ -50,11 +55,11 @@ func configure(
 
 func start(building_kind: Building.Kind) -> void:
 	dragging = false
-	polygon = _building_outline
 	placing_park = false
-	material = _building_material
-	_entrance.show()
 	kind = building_kind
+	polygon = _current_outline()
+	material = null if Building.is_security_module(kind) else _building_material
+	_entrance.visible = not Building.is_security_module(kind)
 	turns = 0
 	prefer_module_entrance = false
 	active = true
@@ -91,7 +96,8 @@ func cancel_drag() -> void:
 func drag_locations(pointer: Vector2, plan: Callable, refresh := false) -> Array[Vector2]:
 	var buildings := get_parent() as Node2D
 	var map_pointer := buildings.get_global_transform_with_canvas().affine_inverse() * pointer
-	var module_size := Park.SIZE if placing_park else _building_outline[2] - _building_outline[0]
+	var outline := _current_outline()
+	var module_size := outline[2] - outline[0]
 	var end := Vector2i(((map_pointer - drag_origin) / module_size).round())
 	if refresh or not _drag_plan_ready or end != _drag_end:
 		_drag_end = end
@@ -106,7 +112,8 @@ func pointer_is_on_map(pointer: Vector2) -> bool:
 
 
 func handle_rotation(event: InputEvent) -> bool:
-	if not active or placing_park or not event is InputEventKey or not event.pressed or event.echo or event.keycode != KEY_R:
+	if not active or placing_park or Building.is_security_module(kind) \
+			or not event is InputEventKey or not event.pressed or event.echo or event.keycode != KEY_R:
 		return false
 	turns = (turns + 1) % 4
 	prefer_module_entrance = true
@@ -128,20 +135,31 @@ func update_preview(pointer: Vector2) -> void:
 		_entrance.hide()
 		return
 	if polygon.is_empty():
-		polygon = PackedVector2Array(Park.OUTLINE) if placing_park else _building_outline
-		material = null if placing_park else _building_material
-	_entrance.visible = not placing_park
+		polygon = _current_outline()
+		material = null if placing_park or Building.is_security_module(kind) else _building_material
+	_entrance.visible = not placing_park and not Building.is_security_module(kind)
 	position = placement_position(pointer)
 	if not placing_park:
 		_entrance.rotation = turns * PI / 2.0
 	var module_color: Color = Park.COLOR if placing_park else Building.COLORS[kind]
-	color = Color(module_color, PREVIEW_OPACITY) if _can_place_at(position) else BLOCKED_COLOR
+	var can_place := _can_place_at(position)
+	var preview_texture: Texture2D = MODULE_TEXTURES.get(kind) if can_place and not placing_park else null
+	if texture != preview_texture:
+		texture = preview_texture
+		if texture != null:
+			var texture_size := texture.get_size()
+			uv = PackedVector2Array([Vector2.ZERO, Vector2(texture_size.x, 0.0),
+				texture_size, Vector2(0.0, texture_size.y)])
+	if not can_place:
+		color = BLOCKED_COLOR
+	else:
+		color = Color(Color.WHITE if texture != null else module_color, PREVIEW_OPACITY)
 
 
 func _draw() -> void:
 	if not dragging:
 		return
-	var outline := PackedVector2Array(Park.OUTLINE) if placing_park else _building_outline
+	var outline := _current_outline()
 	var module_color: Color = Park.COLOR if placing_park else Building.COLORS[kind]
 	if _drag_locations.is_empty():
 		draw_colored_polygon(outline, BLOCKED_COLOR)
@@ -154,6 +172,9 @@ func _draw() -> void:
 func placement_position(pointer: Vector2) -> Vector2:
 	var buildings := get_parent() as Node2D
 	var map_pointer := buildings.get_global_transform_with_canvas().affine_inverse() * pointer
+	if not placing_park and Building.is_security_module(kind):
+		var grid := Vector2.ONE * Building.SECURITY_MODULE_SIZE
+		return (map_pointer / grid).floor() * grid + grid * 0.5
 	var module_parent := _parks if placing_park else buildings
 	var module_size := Park.SIZE if placing_park else _building_outline[2] - _building_outline[0]
 	var nearest := snap_to_grid(map_pointer)
@@ -171,6 +192,15 @@ func placement_position(pointer: Vector2) -> Vector2:
 				nearest = candidate
 				best_distance = distance
 	return nearest
+
+
+func _current_outline() -> PackedVector2Array:
+	if placing_park:
+		return PackedVector2Array(Park.OUTLINE)
+	if Building.is_security_module(kind):
+		return Transform2D(0.0, Vector2.ONE * Building.SECURITY_MODULE_SIZE / Building.MODULE_SIZE,
+			0.0, Vector2.ZERO) * _building_outline
+	return _building_outline
 
 
 func _can_place_at(location: Vector2) -> bool:

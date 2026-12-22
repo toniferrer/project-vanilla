@@ -285,6 +285,7 @@ func _execute_crime(resident: Resident, event: Dictionary, map, now: int) -> voi
 		_restart_occasional_interval(crime.day)
 	if crime.success:
 		_apply_success(resident, event, map)
+		responders = responders.filter(func(officer: Resident) -> bool: return not officer.is_queued_for_deletion())
 		resident.criminal_profile.have_committed_crimes = true
 		resident.criminal_profile.crimes_committed += 1
 		resident.criminal_profile.skill = minf(200.0, resident.criminal_profile.skill + 5.0)
@@ -329,8 +330,7 @@ func _apply_success(resident: Resident, event: Dictionary, map) -> void:
 			for member: Resident in map._family_members().get(victim.family, []):
 				if member != victim:
 					_apply_wellbeing_loss(member, 50.0, map._day)
-			victim.remove_for_crime()
-			map._close_orphaned_families()
+			map._record_death(victim, map.DeathCause.MURDER)
 		Crime.Type.VANDALISM:
 			var park: Park = event.park
 			damaged_parks[park] = int(map._day) + 3
@@ -352,8 +352,7 @@ func _handle_pursuit(resident: Resident, event: Dictionary, map, now: int) -> vo
 	if resident.security_trip_arrived():
 		resident.money -= int(event.crime.loot_amount)
 		_finish_crime(resident)
-		resident.remove_for_crime()
-		map._close_orphaned_families()
+		map._record_death(resident, map.DeathCause.EXECUTION)
 		return
 	if now >= int(event.deadline):
 		_finish_crime(resident)
@@ -401,10 +400,13 @@ func remove_resident(resident: Resident) -> void:
 		_finish_crime(resident)
 	for suspect: Resident in active.keys():
 		var event := active[suspect]
-		if not event.get("resolved", false) and suspect.criminal_profile.state == Profile.State.ACTIVE \
-				and event.get("victim") == resident:
-			_finish_crime(suspect)
-		elif event.has("responders"):
+		if event.get("victim") == resident:
+			if not event.get("resolved", false) and suspect.criminal_profile.state == Profile.State.ACTIVE:
+				_finish_crime(suspect)
+				continue
+			event.erase("victim")
+			suspect.criminal_profile.target_inhabitant_id = -1
+		if event.has("responders"):
 			event.responders.erase(resident)
 	scheduled.erase(resident)
 	rehabilitating.erase(resident)
@@ -554,6 +556,8 @@ func close_day(residents: Array, day: int, hour: float, economy: CityEconomy, la
 		if resident.age < Resident.ADULT_AGE or resident.family == null or resident.is_leaving_city():
 			continue
 		var home := resident.home_building
+		if not is_instance_valid(home):
+			continue
 		if not home_adjustments.has(home):
 			var position := home.global_position
 			var adjustment := 0.0 if police_covers.call(position) else 10.0
@@ -743,10 +747,10 @@ func _valid_target(resident: Resident, crime_type: Crime.Type, target: Dictionar
 			return is_instance_valid(target.get("park"))
 		Crime.Type.ASSAULT, Crime.Type.MURDER:
 			if not is_instance_valid(victim) or victim.is_queued_for_deletion() or not victim.visible \
-					or victim.age < Resident.ADULT_AGE or victim.family == resident.family or victim == resident:
+					or victim.family == resident.family or victim == resident:
 				return false
 			if crime_type == Crime.Type.ASSAULT:
-				return resident.criminal_profile.criminal_index >= 85.0
+				return victim.age >= Resident.ADULT_AGE and resident.criminal_profile.criminal_index >= 85.0
 			return resident.criminal_profile.criminal_index >= 95.0 and resident.criminal_profile.skill >= 120.0 \
 				and victim in arresting_officers.get(resident, [])
 	return false

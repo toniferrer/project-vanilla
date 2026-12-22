@@ -57,7 +57,7 @@ const BASE_WAGE := 5 * Currency.UNIT
 const FOOD_PRICE := Currency.UNIT
 const FOOD_PURCHASE_UNITS := 15
 const FOOD_RESTOCK_THRESHOLD := 10
-const MAX_DAYS_WITHOUT_FOOD := 3
+const LEGACY_DEPARTURE_DAYS_WITHOUT_FOOD := 3
 const DEPARTURE_COLOR := Color("#343840")
 const PURCHASE_DURATION := 5.0
 const SERVICE_RETRY_DELAY := 2.0
@@ -67,12 +67,18 @@ enum Activity { WORK, RENT_HOME, FREE_TIME, BUY_FOOD, VISIT_NEIGHBOR, RETURN_HOM
 enum NeighborVisitDecision { PENDING, SKIP, VISIT }
 
 static var _identity_rng := RandomNumberGenerator.new()
+static var _save_id_generator := Crypto.new()
 
+var save_id := _save_id_generator.generate_random_bytes(16).hex_encode()
 var age := _identity_rng.randi_range(0, MAX_INITIAL_AGE)
+var health := 100
+var age_limit_day := 0
+var home_slot := -1
 var criminal_profile: CriminalProfile
 var crime_wellbeing_loss := 0.0
 var last_crime_impact_day := 0
 var _security_destination := Vector2.INF
+var _funeral_trip := false
 var _security_path := PackedVector2Array()
 var _security_waypoint := 0
 var _security_revision := -1
@@ -109,6 +115,7 @@ class Family extends RefCounted:
 	signal balance_changed
 	signal food_stock_changed
 
+	var save_id := Crypto.new().generate_random_bytes(16).hex_encode()
 	var food_stock := 0:
 		set(units):
 			if food_stock != units:
@@ -143,7 +150,7 @@ var _work_shift := -1
 var _legacy_police_shift := false
 var _legacy_business_commute := false
 var _ate_today := false
-var _days_without_food := 0
+var _leaving_city := false
 var _afforded_rent_today: Variant = null
 var _afforded_transport_today := true
 var _worked_today := false
@@ -297,7 +304,8 @@ func start_inbound(city_routes: Routes, entrance: Polygon2D, trip: Routes.Visit 
 	_arrival_activity = Activity.RETURN_HOME
 	_movement = Movement.TRAVELING
 	if trip != null:
-		_visit = trip
+		# Cada miembro cambia su trayecto al bajar del tranvía.
+		_visit = trip.copy_route()
 		_route_revision = routes.revision
 
 
@@ -330,6 +338,15 @@ func advance_inbound(delta: float) -> bool:
 	_prepaid_line = 0
 	_movement = Movement.EXITING
 	return true
+
+
+func wait_for_arriving_family() -> void:
+	_inbound = true
+	hide()
+
+
+func finish_inbound() -> void:
+	_inbound = false
 
 
 func has_completed_full_day() -> bool:
@@ -379,9 +396,38 @@ func is_in_prison() -> bool:
 	return _prison_confined
 
 
+func is_assigned_to(building: Polygon2D) -> bool:
+	return _workplace == building
+
+
+func has_funeral_trip() -> bool:
+	return _funeral_trip
+
+
+func begin_funeral_trip(destination: Vector2, path: PackedVector2Array) -> void:
+	_funeral_trip = true
+	start_security_trip(destination, path, true)
+
+
+func finish_funeral_trip(returned: bool) -> void:
+	if not _funeral_trip:
+		return
+	_funeral_trip = false
+	end_security_trip()
+	if _service == null:
+		return
+	if returned:
+		hide()
+		_movement = Movement.EXITING
+	if _wait_remaining <= 0.0:
+		_complete_service()
+	else:
+		_schedule_timed_wait()
+
+
 func is_available_for_security_trip() -> bool:
 	return not _inbound and not _prison_confined and not is_leaving_city() \
-		and not is_queued_for_deletion() and _movement != Movement.RIDING_TRAM
+		and not _funeral_trip and not is_queued_for_deletion() and _movement != Movement.RIDING_TRAM
 
 
 func security_trip_origin() -> Vector2:
@@ -462,7 +508,7 @@ func release_from_prison() -> void:
 	set_physics_process(true)
 
 
-func remove_for_crime() -> void:
+func remove_from_city() -> void:
 	_leave_city()
 
 
@@ -523,8 +569,8 @@ func begin_day(day: int) -> void:
 	if is_leaving_city():
 		return
 	# El turno y su trayecto pertenecen al día en que empezaron.
-	var continuing_work_shift := _trip_day == day - 1 and _arrival_activity == Activity.WORK \
-		and _service != null and (_wait_remaining > 0.0 or _work_shift_crosses_midnight())
+	var continuing_work_shift := _arrival_activity == Activity.WORK and _service != null \
+		and (_funeral_trip or (_trip_day == day - 1 and (_wait_remaining > 0.0 or _work_shift_crosses_midnight())))
 	if not continuing_work_shift:
 		_last_boarded_line = 0
 		_prepaid_line = 0
@@ -536,12 +582,6 @@ func begin_day(day: int) -> void:
 		_movement = Movement.TRAVELING
 	if _day == 0:
 		_birth_day = day
-	elif has_completed_full_day() and not _ate_today:
-		_days_without_food += 1
-		if is_leaving_city():
-			_start_departure()
-			return
-
 	_day = day
 	_ate_today = false
 	_eat_from_family_stock()
@@ -623,16 +663,24 @@ func on_tram_demolished(line: Routes.TramLine, replacement_number := 0) -> void:
 
 
 func is_leaving_city() -> bool:
-	return _days_without_food >= MAX_DAYS_WITHOUT_FOOD
+	return _leaving_city
+
+
+static func saved_leaving_city(state: Dictionary) -> bool:
+	return state.get("leaving_city", int(state.get("days_without_food", 0)) >= LEGACY_DEPARTURE_DAYS_WITHOUT_FOOD)
 
 
 func start_family_departure() -> void:
 	if not is_leaving_city():
-		_days_without_food = MAX_DAYS_WITHOUT_FOOD
+		_leaving_city = true
 		_start_departure()
 
 
 func _start_departure() -> void:
+	age_limit_day = 0
+	if _funeral_trip:
+		_funeral_trip = false
+		end_security_trip()
 	_cancel_route_request()
 	_set_workplace(null)
 	_release_service()
@@ -909,9 +957,11 @@ func _advance_security_trip(delta: float) -> void:
 	if _service != null and _wait_remaining > 0.0:
 		_wait_remaining -= delta
 		if _wait_remaining <= 0.0:
-			_complete_service()
-			end_security_trip()
-			return
+			if not _funeral_trip:
+				_complete_service()
+				end_security_trip()
+				return
+			_wait_remaining = 0.0
 	if _movement == Movement.EXITING:
 		if _move_to_access(Routes.access_point(_door_building), delta):
 			_movement = Movement.TRAVELING
@@ -1186,7 +1236,7 @@ func _queue_night_work_route() -> void:
 
 
 func queue_loading_trip(hour: float, upcoming_hour: float) -> void:
-	if _inbound or _door_building == null or _sleep_remaining > 0.0 or _wait_remaining > 0.0:
+	if _inbound or _funeral_trip or _door_building == null or _sleep_remaining > 0.0 or _wait_remaining > 0.0:
 		return
 	if _movement == Movement.TRAVELING and _route_revision != routes.revision:
 		if is_leaving_city():
@@ -1240,7 +1290,7 @@ func _warm_work_route(request: Routes.RouteRequest) -> void:
 
 
 func _job_review_due() -> bool:
-	return _day - _last_job_review_day >= JOB_REVIEW_INTERVAL_DAYS
+	return not _funeral_trip and _day - _last_job_review_day >= JOB_REVIEW_INTERVAL_DAYS
 
 
 func _review_job(request: Routes.RouteRequest, start: Vector2, budget: int) -> void:
@@ -1358,7 +1408,6 @@ func _food_price() -> int:
 func _eat_from_family_stock() -> void:
 	if not _ate_today and family != null and family.food_stock > 0:
 		_ate_today = true
-		_days_without_food = 0
 		family.food_stock -= 1
 
 
@@ -1471,7 +1520,7 @@ static func saved_shift_in_progress(motion: Variant) -> bool:
 			or motion.get("arrival_activity") != Activity.WORK:
 		return false
 	var waiting: Variant = motion.get("wait")
-	return (waiting is float or waiting is int) and waiting > 0
+	return motion.get("funeral_trip", false) == true or ((waiting is float or waiting is int) and waiting > 0)
 
 
 func release_excess_job(building: Polygon2D) -> void:
@@ -1783,12 +1832,15 @@ func visual_appearance() -> Color:
 
 func save_progress(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 	var state := {
-		"slot": roundi(parking_offset_y / 6.0) + 1,
+		"slot": home_slot,
+		"id": save_id,
 		"age": age,
+		"health": health,
+		"age_limit_day": age_limit_day,
 		"full_name": full_name,
 		"walking": transport_preferences.walking, "tram": transport_preferences.tram,
 		"activity": _activity, "birth": _birth_day, "ate": _ate_today,
-		"motion": save_motion(indices, route_ids), "days_without_food": _days_without_food,
+		"motion": save_motion(indices, route_ids), "leaving_city": _leaving_city,
 		"balance_before_joining_family": _balance_before_joining_family,
 		"workplace": indices.get(_workplace, -1),
 		"last_job_review_day": _last_job_review_day,
@@ -1838,6 +1890,8 @@ func save_motion(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 		"retry": maxf(0.0, _service_retry_remaining),
 		"service": _service != null, "route_current": _route_revision == routes.revision,
 	}
+	if _funeral_trip:
+		motion["funeral_trip"] = true
 	if _service != null:
 		var reserved_food := _service.food_reserved_by(get_instance_id())
 		if reserved_food > 0:
@@ -2003,10 +2057,13 @@ func restore_progress(state: Dictionary, day: int) -> void:
 	_day = day
 	_birth_day = int(state.birth)
 	age = int(state.get("age", age))
+	save_id = state.get("id", save_id)
+	health = int(state.get("health", 100))
+	age_limit_day = int(state.get("age_limit_day", 0))
 	full_name = state.get("full_name", full_name)
 	_activity = int(state.activity) as Activity
 	_ate_today = state.ate
-	_days_without_food = int(state.get("days_without_food", 0))
+	_leaving_city = saved_leaving_city(state)
 	_afforded_rent_today = state.get("afforded_rent", true)
 	_afforded_transport_today = state.get("afforded_transport", true)
 	_worked_today = state.worked
