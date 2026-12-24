@@ -35,14 +35,40 @@
 
 ## Interfaz del juego
 
-- Mantén el estilo Liquid Glass en los cambios de interfaz. Usa paneles translúcidos de tono azul pizarra, bordes redondeados, reflejos suaves y texto claro que pueda leerse sobre el mapa y la cuadrícula.
-- Usa `ui/glass_theme.tres` como tema compartido para paneles, botones, pestañas, deslizadores y ayudas emergentes. Reutiliza los estilos y las variantes existentes. Si un nuevo estilo es reutilizable, defínelo en ese tema.
-- Reutiliza `GlassMaterial` para los paneles con efecto de cristal. El shader `ui/glass_surface.gdshader` dibuja el fondo translúcido y los reflejos fijos sin capturar, desenfocar ni refractar el mapa.
-- Mantén visibles los estados de los controles, incluidos la selección, el foco de teclado y los botones deshabilitados. Conserva el tono rojizo de **Demoler** y los colores que identifican cada tipo de edificio.
+- Usa la paleta de colores definida en «Paleta de colores» (abajo) en todos los cambios de interfaz. Los paneles usan verde oliva apagado con bordes de carbón óxido, texto en hueso polvoriento y acentos en naranja óxido.
+- **Toda la UI debe ser totalmente opaca (alpha = 1.0).** No uses transparencias ni efectos de cristal translúcido en paneles, botones, fondos ni ninguno otro elemento de interfaz.
+- Usa `ui/glass_theme.tres` como tema compartido para paneles, botones, pestañas, deslizadores y ayudas emergentes. Reutiliza los estilos y las variantes existentes. Si un nuevo estilo es reutilizable, defínelo en ese tema. Todos los colores deben tener alpha = 1.0.
+- El shader `ui/glass_surface.gdshader` dibuja los fondos de panel opacos con reflejos fijos. No uses transparencia en las superficies de la UI.
+- Mantén visibles los estados de los controles, incluidos la selección, el foco de teclado y los botones deshabilitados. Conserva el tono rojizo de **Demoler** (usando rojo herrumbre `#A62C22`) y los colores que identifican cada tipo de edificio.
 - Mantén los textos de interfaz en español. Al añadir o mover un panel interactivo, revisa `covers_pointer()` en `ui/game_ui.gd` y comprueba que los clics sobre el panel no activen herramientas en el mapa.
 - Verifica los cambios visuales en Godot con el mapa y la cuadrícula de construcción de fondo. Revisa la legibilidad, los desplegables abiertos y los controles tanto en una ventana amplia como en una más pequeña.
 - En el panel de leyes cualquier ley tiene que ir dentro de un desplegable de su ambito, como actualmente se muestran las leyes sobre precio del alquiler.
-- En toda la UI los saldos de dinero en negativo se tienen que mostrar en rojo y los positivos en verde.
+- En toda la UI los saldos de dinero en negativo se tienen que mostrar en rojo herrumbre `#A62C22` y los positivos en verde musgo claro `#6F8F4E`.
+
+### Paleta de colores
+
+#### Colores base (fondos y paneles)
+
+- **Verde búnker** (fondo principal): `#2B3322` — El verde militar del icono, ligeramente más oscuro para no cansar la vista en pantallas completas y paneles de menú.
+- **Verde oliva apagado** (tarjetas / ventanas): `#3F4733` — Ideal para el fondo de inventarios, diálogos o barras laterales.
+- **Carbón óxido** (bordes y sombras UI): `#1C1F1A` — Para contornos pixelados, marcos de botones y sombras proyectadas (evita el negro puro `#000000` para que se integre mejor).
+
+#### Acentos primarios (identidad del logo)
+
+- **Naranja óxido** (acento principal): `#C85A17` — El tono medio de la D; perfecto para botones de acción principal (Jugar, Confirmar), barras de selección o pestañas activas.
+- **Naranja brasa** (hover / destacado): `#F28C33` — El brillo cálido del borde superior de las letras; úsalo cuando el cursor pasa por encima de un botón o para resaltar un objeto seleccionado.
+- **Cobre oscuro** (estado pulsado / bordes de botón): `#7A2E0E` — El sombreado más profundo del contorno; funciona bien para dar efecto de botón "hundido" o marcos internos.
+
+#### Tipografía y neutros
+
+- **Hueso polvoriento** (texto principal): `#E6DEC8` — Un blanco roto cálido que se lee muy bien sobre verde militar y naranja sin resultar tan clínico como el blanco puro.
+- **Ceniza cálida** (texto secundario / deshabilitado): `#9A9685` — Para etiquetas, descripciones cortas o botones bloqueados.
+
+#### Estados de juego (feedback en HUD)
+
+- **Ámbar radiación** (alerta / energía): `#E5A93C` — Combina con el naranja del logo para advertencias, munición o indicadores de batería/energía.
+- **Rojo herrumbre** (daño / peligro): `#A62C22` — Para vida baja, errores o acciones destructivas sin salirse de la gama tierra.
+- **Verde musgo claro** (salud / éxito): `#6F8F4E` — Para barras de vida, recursos estables o confirmaciones positivas, manteniendo la armonía con el fondo militar.
 
 ## Precios e inflación
 

@@ -10,7 +10,7 @@ signal monetary_state_changed
 const Building := preload("res://buildings/building.gd")
 const Currency := preload("res://world/economy/currency.gd")
 const CityLaws := preload("res://laws/city_laws.gd")
-const STARTING_MONEY := 10 * Building.CONSTRUCTION_COST
+const STARTING_MONEY := 500 * Currency.UNIT
 const DAYS_PER_YEAR := 360
 const GDP_WINDOW := 30
 const INITIAL_EUROS_PER_CROWN := 0.10
@@ -71,6 +71,10 @@ func food_import_duty(indexed_import_price: int) -> int:
 
 func wage_tax(gross_wage: int) -> int:
 	return _law_share(CityLaws.WAGE_TAX, gross_wage)
+
+
+func commercial_sales_tax(gross_revenue: int) -> int:
+	return _law_share(CityLaws.COMMERCIAL_SALES_TAX, gross_revenue)
 
 
 func food_subsidy_per_unit(indexed_food_price: int) -> int:
@@ -264,10 +268,11 @@ func remove_resident(resident: Building.Inhabitant) -> void:
 func _collect_rent(resident: Building.Inhabitant) -> void:
 	if resident.is_in_prison():
 		return
-	var rent := housing_rent_for(resident)
-	var exempt := housing_rent() - rent
-	if exempt > 0:
-		_record_law_balance(CityLaws.MINOR_RENT_EXEMPTION, -exempt)
+	var exemption := _housing_rent_exemption_for(resident)
+	var rent := housing_rent()
+	if not exemption.is_empty():
+		_record_law_balance(exemption, -rent)
+		rent = 0
 	resident.record_rent_payment(resident.money >= rent or rent == 0)
 	resident.money -= rent
 	collect_rent(rent, CityLaws.HOUSING_RENT)
@@ -313,6 +318,16 @@ func housing_rent() -> int:
 
 
 func housing_rent_for(resident: Building.Inhabitant) -> int:
-	if resident.age < Building.Inhabitant.ADULT_AGE and _laws.active_value(CityLaws.MINOR_RENT_EXEMPTION) != null:
+	if not _housing_rent_exemption_for(resident).is_empty():
 		return 0
 	return housing_rent()
+
+
+func _housing_rent_exemption_for(resident: Building.Inhabitant) -> String:
+	if housing_rent() == 0:
+		return ""
+	if resident.age < Building.Inhabitant.ADULT_AGE and _laws.active_value(CityLaws.MINOR_RENT_EXEMPTION) != null:
+		return CityLaws.MINOR_RENT_EXEMPTION
+	if resident.money < 0 and _laws.active_value(CityLaws.SOCIAL_RENT_EXEMPTION) != null:
+		return CityLaws.SOCIAL_RENT_EXEMPTION
+	return ""

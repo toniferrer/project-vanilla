@@ -540,14 +540,12 @@ func close_day(residents: Array, day: int, hour: float, economy: CityEconomy, la
 	var counted_residents := 0
 	var home_adjustments: Dictionary[Polygon2D, float] = {}
 	var theft_law_repealed := laws.active_value(CityLaws.THEFT_PENALTY) == null
-	var no_housing_rent := economy.housing_rent() == 0
-	var minors_exempt := laws.active_value(CityLaws.MINOR_RENT_EXEMPTION) != null
 	for resident: Resident in residents:
 		if resident.is_queued_for_deletion():
 			continue
 		if resident.crime_wellbeing_loss > 0.0 and resident.last_crime_impact_day < day:
 			resident.crime_wellbeing_loss = maxf(0.0, resident.crime_wellbeing_loss - 5.0)
-		var rent_free := no_housing_rent or (minors_exempt and resident.age < Resident.ADULT_AGE) or resident.is_in_prison()
+		var rent_free := economy.housing_rent_for(resident) == 0 or resident.is_in_prison()
 		var wellbeing := maxf(0.0, resident.needs_met(rent_free) * (100.0 / 3.0)
 			- resident.crime_wellbeing_loss)
 		if resident.has_completed_full_day():
@@ -620,7 +618,7 @@ func plan_crime(resident: Resident, map, occasional := false) -> void:
 		if kind != Building.Kind.CENTRAL_BANK and origin.distance_squared_to(building.global_position) > TARGET_RADIUS ** 2:
 			continue
 		match kind:
-			Building.Kind.RESIDENTIAL:
+			Building.Kind.RESIDENTIAL, Building.Kind.LOW_DENSITY_RESIDENTIAL:
 				for victim: Resident in map._residents_at_home(building):
 					if victim.family == null or families_checked.has(victim.family):
 						continue

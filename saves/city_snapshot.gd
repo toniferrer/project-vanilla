@@ -4,7 +4,7 @@ const CityEconomy := preload("res://world/economy/city_economy.gd")
 const Building := preload("res://buildings/building.gd")
 const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const TramLine := preload("res://world/transport/tram_line.gd")
-const PedestrianStreet := preload("res://world/transport/pedestrian_street.gd")
+const CobblestoneStreet := preload("res://world/transport/cobblestone_street.gd")
 const Park := preload("res://buildings/park.gd")
 
 
@@ -45,9 +45,12 @@ static func capture_entities(
 			"family_id": entry.family.save_id if family_ids.has(entry.family) else "",
 		})
 	var streets: Array = []
-	for street: PedestrianStreet in streets_root.get_children():
-		if not street.is_queued_for_deletion():
-			streets.append(SaveGames.points_data(street.segments()))
+	for module: CobblestoneStreet in streets_root.get_children():
+		if not module.is_queued_for_deletion():
+			streets.append({
+				"position": SaveGames.vector_data(module.position),
+				"turns": module.turns,
+			})
 	var parks: Array = []
 	var park_indices := {}
 	for park: Park in parks_root.get_children():
@@ -108,7 +111,7 @@ static func restore_accounts(city: Dictionary, economy: CityEconomy) -> void:
 
 static func restore_routes(
 	city: Dictionary, tiles: Array[Building], trams: Array[TramLine], routes: Routes,
-	residents: Dictionary, commutes: Dictionary, movements: Dictionary
+	residents: Dictionary, commutes: Dictionary, movements: Dictionary, parks: Array = []
 ) -> void:
 	for index in trams.size():
 		trams[index].restore_state(city.trams[index], residents)
@@ -120,4 +123,4 @@ static func restore_routes(
 	for resident in commutes:
 		resident.restore_commute(commutes[resident], trams_by_number, restored_paths)
 	for resident in movements:
-		resident.restore_motion(movements[resident], tiles, trams_by_number, restored_paths)
+		resident.restore_motion(movements[resident], tiles, trams_by_number, restored_paths, parks)

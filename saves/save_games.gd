@@ -5,7 +5,12 @@ const Building := preload("res://buildings/building.gd")
 
 const DIRECTORY := "user://saves"
 const BACKUP_SUFFIX := ".bak"
-const VERSION := 5
+const VERSION := 11
+const LEISURE_VERSION := 8
+const ENERGY_VERSION := 9
+const HOME_WAIT_VERSION := 11
+const LOW_DENSITY_VERSION := 6
+const COBBLESTONE_STREET_VERSION := 7
 const COMPACT_SECURITY_VERSION := 5
 const LEGACY_VERSION := 1
 const ROUTE_POINTS_VERSION := 2
@@ -104,8 +109,25 @@ func _slot_summary(slot_id: String, record: Dictionary, modified_at: int) -> Dic
 		"id": slot_id,
 		"name": city_name if Validation.valid_name(city_name) else "Partida sin identificar (%s)" % slot_id,
 		"day": int(day) if Validation.integer(day, 1) else 0,
+		"population": _saved_population(city),
 		"saved_at": float(saved_at) if Validation.timestamp(saved_at) else float(modified_at),
 	}
+
+
+func _saved_population(city: Variant) -> int:
+	if not city is Dictionary:
+		return 0
+	var buildings: Variant = city.get("buildings")
+	if not buildings is Array:
+		return 0
+	var total := 0
+	for building in buildings:
+		if not building is Dictionary:
+			continue
+		var residents: Variant = building.get("residents")
+		if residents is Array:
+			total += residents.size()
+	return total
 
 
 func _read_slot_summary(slot_id: String) -> Dictionary:
@@ -117,7 +139,9 @@ func _read_slot_summary(slot_id: String) -> Dictionary:
 	var summary: Variant = cached.get("summary")
 	if size >= 0 and cached.get("modified_at") == modified_at and cached.get("size") == size \
 			and summary is Dictionary and summary.get("id") == slot_id and summary.get("name") is String \
-			and Validation.integer(summary.get("day"), 0) and Validation.timestamp(summary.get("saved_at")):
+			and Validation.integer(summary.get("day"), 0) \
+			and Validation.integer(summary.get("population"), 0) \
+			and Validation.timestamp(summary.get("saved_at")):
 		return summary
 	# Las partidas anteriores obtienen su ficha en el primer listado.
 	var record := _read(path)
@@ -150,6 +174,30 @@ func _write_slot_summary(path: String, summary: Dictionary) -> void:
 		DirAccess.rename_absolute(temporary, cache_path)
 
 
+func delete_slot(slot_id: String) -> String:
+	if slot_id.get_file() != slot_id or slot_id.is_empty():
+		return "No se pudo eliminar la partida."
+	var path := _path(slot_id)
+	var backup := path + BACKUP_SUFFIX
+	var meta := path + ".meta"
+	var existed := FileAccess.file_exists(path) or FileAccess.file_exists(backup)
+	if not existed:
+		return "La partida ya no existe."
+	if FileAccess.file_exists(path) and DirAccess.remove_absolute(path) != OK:
+		return "No se pudo eliminar la partida."
+	if FileAccess.file_exists(backup) and DirAccess.remove_absolute(backup) != OK:
+		return "No se pudo eliminar la copia de seguridad."
+	if FileAccess.file_exists(meta):
+		DirAccess.remove_absolute(meta)
+	for temp in [path + ".tmp", backup + ".tmp", meta + ".tmp"]:
+		if FileAccess.file_exists(temp):
+			DirAccess.remove_absolute(temp)
+	if active_id == slot_id:
+		active_id = ""
+		active_name = ""
+	return ""
+
+
 func load_slot(slot_id: String) -> String:
 	if slot_id.get_file() != slot_id or slot_id.is_empty():
 		return "No se pudo leer la partida."
@@ -177,7 +225,9 @@ func _valid_record(record: Dictionary, slot_id: String, allow_excess_jobs := tru
 			or (version >= ROUTE_POINTS_VERSION and not city.get("route_points") is Array) \
 			or (version >= CRIME_VERSION and not city.get("crime") is Dictionary):
 		return false
-	return Validation.valid_city(city, allow_excess_jobs, version >= 4, version >= COMPACT_SECURITY_VERSION)
+	return Validation.valid_city(city, allow_excess_jobs, version >= 4, version >= COMPACT_SECURITY_VERSION,
+		version >= LOW_DENSITY_VERSION, version >= COBBLESTONE_STREET_VERSION, version >= ENERGY_VERSION,
+		version >= HOME_WAIT_VERSION)
 
 
 func _migrate_security_modules(buildings: Array) -> void:

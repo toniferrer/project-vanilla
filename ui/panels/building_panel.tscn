@@ -54,7 +54,7 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 22
-text = "Vivienda"
+text = "Vivienda de densidad media"
 
 [node name="Close" type="Button" parent="Details/Header" unique_id=695658265]
 custom_minimum_size = Vector2(36, 36)
@@ -151,19 +151,13 @@ bbcode_enabled = true
 fit_content = true
 scroll_active = false
 
-[node name="BusinessToday" type="RichTextLabel" parent="Details/Scroll/Body" unique_id=1809794852]
+[node name="BusinessDetails" type="VBoxContainer" parent="Details/Scroll/Body"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
-mouse_filter = 2
-theme_type_variation = &"BalanceText"
-bbcode_enabled = true
-fit_content = true
-scroll_active = false
 
-[node name="BusinessYesterday" type="RichTextLabel" parent="Details/Scroll/Body" unique_id=443307819]
+[node name="BusinessBalance" type="RichTextLabel" parent="Details/Scroll/Body/BusinessDetails"]
 unique_name_in_owner = true
-visible = false
 layout_mode = 2
 mouse_filter = 2
 theme_type_variation = &"BalanceText"

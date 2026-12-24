@@ -49,10 +49,14 @@ const MINUTES_PER_DAY := 1440
 const MINUTES_PER_SECOND := WORK_SHIFT_MINUTES / WORK_DURATION
 const JOB_REVIEW_INTERVAL_DAYS := 7
 const WORK_ROUTE_NIGHT_MINUTES := 360
-const EARLIEST_BEDTIME := 22.5
-const LATEST_BEDTIME := 23.5
 const NEIGHBOR_VISIT_PERCENT := 30  # Probabilidad diaria, de 0 a 100.
-const HOME_DURATION := 80.0  # Segundos de sueño.
+const LEISURE_DECAY_PER_HOUR := 2.0
+const LEISURE_GAIN_PER_HOUR := 20.0
+const LEISURE_SEEK_THRESHOLD := 80.0
+const ENERGY_DECAY_PER_HOUR := 4.0
+const ENERGY_GAIN_PER_HOUR := 10.0
+const ENERGY_SEEK_THRESHOLD := 30.0
+const LEGACY_SLEEP_DURATION := 80.0  # Solo para migrar partidas anteriores.
 const BASE_WAGE := 5 * Currency.UNIT
 const FOOD_PRICE := Currency.UNIT
 const FOOD_PURCHASE_UNITS := 15
@@ -63,11 +67,12 @@ const PURCHASE_DURATION := 5.0
 const SERVICE_RETRY_DELAY := 2.0
 
 enum Movement { EXITING, TRAVELING, ENTERING, PARKING, WAITING_FOR_TRAM, RIDING_TRAM }
-enum Activity { WORK, RENT_HOME, FREE_TIME, BUY_FOOD, VISIT_NEIGHBOR, RETURN_HOME, SLEEP_HOME, REST_HOME, LEGACY_STROLL = 8 }
+enum Activity { WORK, RENT_HOME, FREE_TIME, BUY_FOOD, VISIT_NEIGHBOR, RETURN_HOME, SLEEP_HOME, REST_HOME, LEGACY_STROLL = 8, PARK = 9 }
 enum NeighborVisitDecision { PENDING, SKIP, VISIT }
 
 static var _identity_rng := RandomNumberGenerator.new()
 static var _save_id_generator := Crypto.new()
+static var _park_rng := RandomNumberGenerator.new()
 
 var save_id := _save_id_generator.generate_random_bytes(16).hex_encode()
 var age := _identity_rng.randi_range(0, MAX_INITIAL_AGE)
@@ -105,6 +110,7 @@ var remaining_wait: Callable
 var _deferred_visit: Routes.Visit
 var _resumed_physics_frame := -1
 var city_exit: Vector2
+var city_door := Vector2.INF
 const CityLaws := preload("res://laws/city_laws.gd")
 var minimum_working_age := CityLaws.DEFAULT_WORKING_AGE
 var retirement_age := CityLaws.NO_RETIREMENT_AGE
@@ -151,6 +157,7 @@ var _legacy_police_shift := false
 var _legacy_business_commute := false
 var _ate_today := false
 var _leaving_city := false
+var _crossing_border := false
 var _afforded_rent_today: Variant = null
 var _afforded_transport_today := true
 var _worked_today := false
@@ -164,6 +171,12 @@ var _commute_revision := -1
 var _commute_network_revision := -1
 var _visited_neighbor_today := false
 var _neighbor_visit_decision := NeighborVisitDecision.PENDING
+var leisure := 100.0
+var energy := 100.0
+var _park_module: Polygon2D = null
+var _park_offset := Vector2.ZERO
+var _park_arrival_day := 0
+var _pending_park_position := Vector2.INF
 var _movement := Movement.EXITING:
 	set(next_movement):
 		if _movement == next_movement:
@@ -201,14 +214,17 @@ var _waypoint := 0:  # Índice del siguiente punto del camino.
 var _route_revision := -1  # Versión del mapa con la que se calculó la ruta.
 var _wait_remaining := 0.0
 var _service_retry_remaining := 0.0
-var _sleep_day := 0
-var _sleep_remaining := 0.0
-var _pending_sleep := 0.0  # Sueño interrumpido en partidas antiguas.
-var _bedtime := randf_range(EARLIEST_BEDTIME, LATEST_BEDTIME)
+var _sleeping := false
+var _waiting_at_home := false
+var _exiting_tree := false
 var _inbound := false
 var _visual_previous := Vector2.ZERO
 var _visual_current := Vector2.ZERO
 var _visual_tick := -1
+
+
+func _enter_tree() -> void:
+	_exiting_tree = false
 
 
 func _ready() -> void:
@@ -260,7 +276,7 @@ func visual_position(tick: int, fraction: float) -> Vector2:
 
 func _sync_pedestrian() -> void:
 	if routes != null:
-		var occupies_space := is_visible_in_tree() and _tram == null
+		var occupies_space := is_visible_in_tree() and _tram == null and not _crossing_border
 		routes.update_pedestrian(get_instance_id(), global_position if occupies_space else Vector2.INF)
 
 
@@ -273,6 +289,8 @@ func settle_at_home() -> void:
 
 func resettle_at_home(new_module: Polygon2D = null) -> void:
 	var workplace := _workplace
+	var was_waiting_at_home := _waiting_at_home or _activity == Activity.REST_HOME
+	_clear_park_state()
 	_cancel_route_request()
 	_release_service()
 	_release_tram_seat()
@@ -284,7 +302,11 @@ func resettle_at_home(new_module: Polygon2D = null) -> void:
 		reparent(new_module)
 		_set_workplace(workplace)
 	settle_at_home()
-	_schedule_timed_wait()
+	if _sleeping or was_waiting_at_home:
+		_waiting_at_home = was_waiting_at_home and not _sleeping
+		_refresh_home_wake()
+	else:
+		_schedule_timed_wait()
 
 
 func leave_displaced_home() -> void:
@@ -309,6 +331,12 @@ func start_inbound(city_routes: Routes, entrance: Polygon2D, trip: Routes.Visit 
 		_route_revision = routes.revision
 
 
+func start_border_arrival() -> void:
+	_crossing_border = true
+	global_position = city_door
+	_sync_pedestrian()
+
+
 func migration_prepaid_line() -> int:
 	return _prepaid_line
 
@@ -327,6 +355,11 @@ func update_inbound_entrance(entrance: Polygon2D) -> void:
 
 
 func advance_inbound(delta: float) -> bool:
+	if _crossing_border:
+		if _walk_border_segment(city_exit, delta):
+			_crossing_border = false
+			_sync_pedestrian()
+		return false
 	var overlapping := _overlap_remaining > 0.0
 	var arrived := _advance_migration(Routes.access_point(_door_building), _door_building, delta)
 	_finish_pedestrian_step(delta, overlapping)
@@ -376,6 +409,10 @@ func has_job() -> bool:
 
 func has_eaten_today() -> bool:
 	return _ate_today
+
+
+func is_sleeping() -> bool:
+	return _sleeping
 
 
 func duty_workplace() -> Polygon2D:
@@ -438,6 +475,12 @@ func security_trip_origin() -> Vector2:
 
 func start_security_trip(destination: Vector2, path: PackedVector2Array, keep_shift := false,
 		planner: Routes = null) -> void:
+	if _activity == Activity.PARK:
+		# Abandona el parque para atender el viaje de seguridad.
+		_clear_park_state()
+		_activity = Activity.RETURN_HOME
+		_arrival_activity = Activity.RETURN_HOME
+	_waiting_at_home = false
 	if cancel_wait.is_valid():
 		_wait_remaining = _saved_wait_remaining(_wait_remaining)
 		cancel_wait.call(self)
@@ -446,8 +489,7 @@ func start_security_trip(destination: Vector2, path: PackedVector2Array, keep_sh
 	if not keep_shift:
 		_release_service()
 		_wait_remaining = 0.0
-	_sleep_remaining = 0.0
-	_pending_sleep = 0.0
+	_sleeping = false
 	_visit = null
 	_route_revision = -1
 	_movement = Movement.EXITING if security_trip_origin() != global_position else Movement.TRAVELING
@@ -484,16 +526,18 @@ func end_security_trip() -> void:
 
 func confine_for_crime() -> void:
 	end_security_trip()
+	_clear_park_state()
 	_cancel_route_request()
+	_waiting_at_home = false
 	if cancel_wait.is_valid():
 		cancel_wait.call(self)
 	_release_service()
-	_set_workplace(null)
 	_prison_confined = true
+	_sleeping = false
+	_set_workplace(null)
 	_afforded_rent_today = null
 	_movement = Movement.EXITING
 	_wait_remaining = 0.0
-	_sleep_remaining = 0.0
 	settle_at_home()
 	_sync_pedestrian()
 	set_physics_process(false)
@@ -521,12 +565,52 @@ func update_working_ages(minimum_age: int, maximum_age: int) -> void:
 	minimum_working_age = minimum_age
 	retirement_age = maximum_age
 	_refresh_work_eligibility(could_work)
+	_refresh_home_wake()
 
 
 func grow_older() -> void:
 	var could_work := can_work()
 	age += 1
 	_refresh_work_eligibility(could_work)
+	_refresh_home_wake()
+
+
+func tick_needs() -> void:
+	if _prison_confined or is_leaving_city() or _inbound:
+		return
+	if _sleeping:
+		energy = minf(100.0, energy + ENERGY_GAIN_PER_HOUR)
+		if energy >= 100.0:
+			_wake_up()
+		return
+	if _prioritize_work_over_leisure():
+		return
+	if _activity == Activity.PARK and is_instance_valid(_park_module):
+		leisure = minf(100.0, leisure + LEISURE_GAIN_PER_HOUR)
+		if leisure >= 100.0:
+			_leave_park()
+	else:
+		leisure = maxf(0.0, leisure - LEISURE_DECAY_PER_HOUR)
+	energy = maxf(0.0, energy - ENERGY_DECAY_PER_HOUR)
+	if energy <= ENERGY_SEEK_THRESHOLD:
+		_check_sleep_need()
+
+
+func _clear_park_state() -> void:
+	if is_instance_valid(_park_module):
+		_park_module.remove_occupant(get_instance_id())
+		_park_module = null
+
+
+func _leave_park() -> void:
+	_clear_park_state()
+	_activity = Activity.RETURN_HOME
+	_arrival_activity = Activity.RETURN_HOME
+	_visit = null
+	_route_revision = -1
+	_movement = Movement.TRAVELING
+	show()
+	set_physics_process(true)
 
 
 func _refresh_work_eligibility(could_work: bool) -> void:
@@ -536,7 +620,7 @@ func _refresh_work_eligibility(could_work: bool) -> void:
 		if could_work:
 			return
 		if not _worked_today and _activity in [Activity.FREE_TIME, Activity.REST_HOME]:
-			if _activity == Activity.REST_HOME and _wait_remaining <= 0.0:
+			if _waiting_at_home or _activity == Activity.REST_HOME:
 				_clear_service_wait()
 			_activity = Activity.WORK
 			if _visit == null and _service == null:
@@ -568,17 +652,21 @@ func begin_day(day: int) -> void:
 		return
 	if is_leaving_city():
 		return
-	# El turno y su trayecto pertenecen al día en que empezaron.
+	# Los turnos y los viajes al parque en curso conservan su trayecto al cambiar de día.
 	var continuing_work_shift := _arrival_activity == Activity.WORK and _service != null \
 		and (_funeral_trip or (_trip_day == day - 1 and (_wait_remaining > 0.0 or _work_shift_crosses_midnight())))
-	if not continuing_work_shift:
+	var continuing_park_trip := _activity == Activity.FREE_TIME \
+		and _arrival_activity == Activity.PARK \
+		and _visit != null and _trip_day == day - 1
+	var continuing_trip := continuing_work_shift or continuing_park_trip
+	if not continuing_trip:
 		_last_boarded_line = 0
 		_prepaid_line = 0
 		_release_service()
 	_cancel_route_request()
 	if is_retired() and not continuing_work_shift:
 		_set_workplace(null)
-	if _movement == Movement.WAITING_FOR_TRAM and not continuing_work_shift:
+	if _movement == Movement.WAITING_FOR_TRAM and not continuing_trip:
 		_movement = Movement.TRAVELING
 	if _day == 0:
 		_birth_day = day
@@ -590,7 +678,10 @@ func begin_day(day: int) -> void:
 	_worked_today = false
 	_visited_neighbor_today = false
 	_neighbor_visit_decision = NeighborVisitDecision.PENDING
-	if continuing_work_shift or _pending_sleep > 0.0:
+	if continuing_trip or _sleeping:
+		return
+	if _activity == Activity.PARK:
+		# Quien está en el parque conserva su actividad y su física suspendida.
 		return
 	if not _is_returning_home():
 		_clear_service_wait()
@@ -604,6 +695,19 @@ func on_building_demolished(building: Polygon2D) -> void:
 		_leave_city()
 		return
 	on_building_entrance_closed(building, building)
+
+
+func on_park_demolished() -> void:
+	if _activity != Activity.PARK:
+		return
+	_park_module = null
+	_activity = Activity.RETURN_HOME
+	_arrival_activity = Activity.RETURN_HOME
+	_visit = null
+	_route_revision = -1
+	_movement = Movement.TRAVELING
+	show()
+	set_physics_process(true)
 
 
 func on_building_entrance_closed(building: Polygon2D, exit_building: Polygon2D) -> void:
@@ -678,17 +782,21 @@ func start_family_departure() -> void:
 
 func _start_departure() -> void:
 	age_limit_day = 0
+	if _activity == Activity.PARK:
+		# Reactiva la física suspendida en el parque y libera la plaza.
+		_clear_park_state()
+		set_physics_process(true)
 	if _funeral_trip:
 		_funeral_trip = false
 		end_security_trip()
 	_cancel_route_request()
+	_sleeping = false
+	_waiting_at_home = false
 	_set_workplace(null)
 	_release_service()
 	_wait_remaining = 0.0
-	_sleep_remaining = 0.0
 	if cancel_wait.is_valid() and cancel_wait.call(self):
 		set_physics_process(true)
-	_pending_sleep = 0.0
 	if _movement == Movement.ENTERING:
 		_movement = Movement.EXITING
 	elif _movement != Movement.EXITING and _movement != Movement.RIDING_TRAM:
@@ -701,6 +809,10 @@ func _start_departure() -> void:
 
 
 func _walk_to_city_exit(delta: float) -> void:
+	if _crossing_border:
+		if _walk_border_segment(city_door, delta):
+			_leave_city()
+		return
 	if _movement == Movement.EXITING:
 		var access := Routes.access_point(_door_building)
 		# Prepara el trayecto antes de ocupar el acceso.
@@ -715,7 +827,19 @@ func _walk_to_city_exit(delta: float) -> void:
 			and global_position.distance_squared_to(Routes.access_point(_door_building)) <= DOOR_YIELD_DISTANCE * DOOR_YIELD_DISTANCE:
 		routes.mark_door_exit(_door_building)
 	if _advance_migration(city_exit, home_building, delta):
-		_leave_city()
+		if not city_door.is_finite():
+			_leave_city()
+			return
+		_crossing_border = true
+		_visit = null
+		_departure_blocked_time = 0.0
+		_sync_pedestrian()
+
+
+func _walk_border_segment(destination: Vector2, delta: float) -> bool:
+	# El umbral es un tramo visual. El planificador sigue usando city_exit.
+	global_position = global_position.move_toward(destination, Routes.WALK_SPEED * delta)
+	return global_position == destination
 
 
 func _check_departure_progress(delta: float) -> void:
@@ -779,6 +903,7 @@ func _leave_city() -> void:
 	_release_service()
 	_release_tram_wait()
 	_release_tram_seat()
+	_waiting_at_home = false
 	if cancel_wait.is_valid():
 		cancel_wait.call(self)
 	set_physics_process(false)
@@ -813,41 +938,44 @@ func _move_for_activity(delta: float) -> void:
 		if not _departure_progress_position.is_finite():
 			_departure_progress_position = global_position
 		_walk_to_city_exit(delta)
-		if not is_queued_for_deletion():
+		if not is_queued_for_deletion() and not _crossing_border:
 			_check_departure_progress(delta)
 		return
-
+	if _sleeping:
+		return
 
 	# Godot llama a esta función en cada actualización de física.
 	# Si el habitante está de visita, espera antes de buscar otro destino.
 	if _door_building == null:
 		return
 	_queue_night_work_route()
-	if _sleep_remaining > 0.0:
-		_sleep_remaining = maxf(0.0, _sleep_remaining - delta)
-		return
 	if _wait_remaining > 0.0:
 		_wait_remaining -= delta
 		if _wait_remaining <= 0.0 and _service != null:
 			_complete_service()
 		return
+	_prioritize_work_over_leisure()
 
 	if _is_inside_home():
 		_eat_from_family_stock()
 
 	if _movement in [Movement.EXITING, Movement.TRAVELING, Movement.PARKING]:
-		_check_bedtime()
-		if _sleep_remaining > 0.0:
+		_check_sleep_need()
+		if _sleeping:
 			return
 		if _activity == Activity.REST_HOME and _is_inside_home():
-			_schedule_home_rest()
+			_activity = _daytime_activity()
+			_wait_at_home()
 			return
-		if _activity == Activity.FREE_TIME and _finished_daily_activities():
+		if _waiting_at_home:
+			_schedule_home_wake()
+			return
+		if _activity == Activity.FREE_TIME and _finished_daily_activities() \
+				and leisure >= LEISURE_SEEK_THRESHOLD:
 			if _is_inside_home():
 				if not can_work():
 					_pay_rent_if_due()
-				_activity = Activity.REST_HOME
-				_schedule_home_rest()
+				_wait_at_home()
 				return
 			_activity = Activity.RETURN_HOME
 			_cancel_route_request()
@@ -857,13 +985,24 @@ func _move_for_activity(delta: float) -> void:
 	if _activity == Activity.WORK and (_visit == null or _arrival_activity == Activity.WORK) \
 			and (leaving_home or _movement == Movement.TRAVELING) \
 			and current_hour.is_valid() and float(current_hour.call()) < _work_departure_hour() \
+			and not _work_is_due() \
 			and not (_work_shift_crosses_midnight() and _trip_day == _day - 1 and _visit != null):
-		if _visit == null and not _is_inside_home():
+		if _visit == null and _is_inside_home() \
+				and (leisure < LEISURE_SEEK_THRESHOLD or _can_shop_for_family()):
+			_activity = Activity.FREE_TIME
+			_arrival_activity = Activity.FREE_TIME
+			_route_revision = -1
+		elif _visit == null and not _is_inside_home():
 			_cancel_route_request()
 			_activity = Activity.REST_HOME
 			_route_revision = -1
 			_movement = Movement.TRAVELING
-		return
+			return
+		elif _visit == null:
+			_wait_at_home()
+			return
+		else:
+			return
 	if leaving_home and (_activity == Activity.WORK or _is_inside_home()) and not _is_returning_home():
 		if _route_revision != routes.revision:
 			if _activity == Activity.WORK and _route_revision >= 0 and _visit != null \
@@ -879,6 +1018,8 @@ func _move_for_activity(delta: float) -> void:
 				_activity = Activity.REST_HOME
 				_route_revision = -1
 				_movement = Movement.TRAVELING
+			elif _activity == Activity.FREE_TIME:
+				_wait_at_home()
 			return
 
 	# Dentro del cuadrado, cruza únicamente el acceso asignado.
@@ -910,15 +1051,18 @@ func _move_for_activity(delta: float) -> void:
 			return
 	if _visit == null:
 		if _activity in [Activity.WORK, Activity.FREE_TIME]:
-			_activity = Activity.REST_HOME
-			_route_revision = -1
+			if _activity == Activity.FREE_TIME and _is_inside_home():
+				_wait_at_home()
+			else:
+				_activity = Activity.REST_HOME
+				_route_revision = -1
 		elif _is_returning_home():
 			_retry_service_trip(delta)
 		return
 
 	if _overlap_remaining <= 0.0 and defer_walking.is_valid() and _waypoint < _visit.points.size() \
 			and _visit.tram == null and not _near_arrival_door(_visit.points.point_at(_waypoint)) \
-			and defer_walking.call(self, _visit.points.point_at(_waypoint), delta, _daily_bedtime()):
+			and defer_walking.call(self, _visit.points.point_at(_waypoint), delta):
 		_deferred_visit = _visit
 		set_physics_process(false)
 		return
@@ -941,6 +1085,9 @@ func _move_for_activity(delta: float) -> void:
 		return
 
 	# La ruta exterior termina en la entrada del cuadrado.
+	if _arrival_activity == Activity.PARK:
+		_arrive_at_park()
+		return
 	if _arrival_activity == Activity.WORK and _service != null and _workplace != null:
 		if _workplace != _visit.building or not _service.admit_employee(get_instance_id()):
 			_cancel_work_trip()
@@ -951,6 +1098,30 @@ func _move_for_activity(delta: float) -> void:
 	_movement = Movement.ENTERING
 	_visit = null
 	_route_revision = -1
+
+
+func _arrive_at_park() -> void:
+	var park := _visit.building
+	if park == null or not park.has_method("try_add_occupant") or not park.try_add_occupant(get_instance_id()):
+		# El parque se llenó mientras viajábamos; volvemos a casa.
+		_visit = null
+		_route_revision = -1
+		_activity = Activity.RETURN_HOME
+		_arrival_activity = Activity.RETURN_HOME
+		return
+	_park_module = park
+	_park_offset = park.random_point_inside(_park_rng) - park.global_position
+	global_position = park.global_position + _park_offset
+	reset_physics_interpolation()
+	_visit = null
+	_route_revision = -1
+	_activity = Activity.PARK
+	_arrival_activity = Activity.PARK
+	_movement = Movement.TRAVELING
+	show()
+	_sync_pedestrian()
+	# Física suspendida: el mapa actualiza sus necesidades cada hora con tick_needs().
+	set_physics_process(false)
 
 
 func _advance_security_trip(delta: float) -> void:
@@ -1117,6 +1288,7 @@ func _is_inside_home() -> bool:
 func _finished_daily_activities() -> bool:
 	var finished_visiting := _visited_neighbor_today or _neighbor_visit_decision == NeighborVisitDecision.SKIP
 	return _ate_today and not _can_shop_for_family() \
+		and leisure > 50.0 \
 		and (not can_work() or (_worked_today and finished_visiting))
 
 
@@ -1129,86 +1301,193 @@ func _wants_to_visit_neighbor() -> bool:
 	return _neighbor_visit_decision == NeighborVisitDecision.VISIT
 
 
-func _check_bedtime() -> void:
-	if _activity != Activity.SLEEP_HOME and _activity != Activity.RENT_HOME \
-			and _pending_sleep == 0.0 and _sleep_day < _day \
-			and current_hour.is_valid() and float(current_hour.call()) >= _daily_bedtime() \
-			and (not _work_shift_ends_at_midnight() or float(current_hour.call()) < 8.0) \
-			and not (_work_shift >= 0 and _activity == Activity.WORK and _service != null
-				and float(current_hour.call()) >= _work_departure_hour()):
-		_sleep_day = _day
+func _work_is_due() -> bool:
+	if not can_work() or _worked_today or not current_hour.is_valid():
+		return false
+	var minute := float(current_hour.call()) * 60.0
+	var departure := _work_departure_hour() * 60.0
+	var start := work_start_minute()
+	var end := (float(start) if start >= 0 else departure) + WORK_SHIFT_MINUTES
+	var elapsed := posmod(minute - departure, MINUTES_PER_DAY)
+	var until_end := end - departure
+	return elapsed < until_end
+
+
+func _prioritize_work_over_leisure() -> bool:
+	if not _work_is_due() or _wait_remaining > 0.0:
+		return false
+	if _activity != Activity.PARK and (_activity not in [
+		Activity.FREE_TIME, Activity.RETURN_HOME, Activity.REST_HOME,
+	] or _movement not in [Movement.EXITING, Movement.TRAVELING, Movement.PARKING]):
+		return false
+	if _waiting_at_home and cancel_wait.is_valid():
+		cancel_wait.call(self)
+	if _activity == Activity.PARK:
+		_leave_park()
+	_cancel_route_request()
+	_release_service()
+	_deferred_visit = null
+	_visit = null
+	_waiting_at_home = false
+	_activity = Activity.WORK
+	_arrival_activity = Activity.WORK
+	_route_revision = -1
+	_movement = Movement.EXITING if _is_inside_home() else Movement.TRAVELING
+	set_physics_process(true)
+	return true
+
+
+func _check_sleep_need() -> void:
+	if _sleeping or _prison_confined or is_leaving_city() or _inbound or _funeral_trip \
+			or _security_destination.is_finite() or _wait_remaining > 0.0 \
+			or _movement in [Movement.ENTERING, Movement.WAITING_FOR_TRAM, Movement.RIDING_TRAM]:
+		return
+	var work_due := _work_is_due()
+	if (_waiting_at_home or _activity == Activity.REST_HOME) and _is_inside_home() and work_due:
+		_wake_up()
+		return
+	if _activity == Activity.SLEEP_HOME:
+		if work_due and not _is_inside_home():
+			_cancel_route_request()
+			_release_service()
+			_visit = null
+			_activity = Activity.WORK
+			_arrival_activity = Activity.WORK
+			_route_revision = -1
+			return
+		if _is_inside_home():
+			if work_due:
+				_activity = _daytime_activity()
+				_arrival_activity = _activity
+			else:
+				_start_sleep()
+		return
+	if energy > ENERGY_SEEK_THRESHOLD or _activity == Activity.RENT_HOME or work_due:
+		return
+	if _waiting_at_home or _activity in [Activity.RETURN_HOME, Activity.REST_HOME]:
+		_activity = Activity.SLEEP_HOME
+		_arrival_activity = Activity.SLEEP_HOME
+	elif _activity == Activity.PARK:
+		_leave_park()
+		_activity = Activity.SLEEP_HOME
+		_arrival_activity = Activity.SLEEP_HOME
+	else:
 		_cancel_route_request()
 		_release_service()
 		_visit = null
 		_route_revision = -1
 		_activity = Activity.SLEEP_HOME
-	if _activity == Activity.SLEEP_HOME and _is_inside_home():
+		_arrival_activity = Activity.SLEEP_HOME
+	if _is_inside_home():
 		_start_sleep()
 
 
-func _daily_bedtime() -> float:
-	match work_start_minute():
-		360:
-			return _bedtime - 3.0
-		960:
-			return _bedtime - 21.0
-		1320:
-			return _bedtime - 12.0
-	return _bedtime
+func _wait_at_home() -> void:
+	if not _is_inside_home():
+		return
+	_cancel_route_request()
+	_visit = null
+	_arrival_activity = _activity
+	_route_revision = -1
+	_movement = Movement.EXITING
+	_waiting_at_home = true
+	_schedule_home_wake()
 
 
 func _start_sleep() -> void:
+	if not _is_inside_home():
+		return
+	_waiting_at_home = false
+	if cancel_wait.is_valid():
+		cancel_wait.call(self)
 	if not can_work():
 		_pay_rent_if_due()
-	if _pending_sleep > 0.0:
-		_sleep_remaining = _pending_sleep
-		_pending_sleep = 0.0
-	else:
-		_sleep_remaining = HOME_DURATION
+	_sleeping = true
 	_activity = _daytime_activity()
+	_arrival_activity = _activity
 	hide()
-	_schedule_timed_wait()
+	_schedule_home_wake()
+
+
+func _wake_up() -> void:
+	var waking_rest := _waiting_at_home or (_activity == Activity.REST_HOME and _is_inside_home())
+	if not _sleeping and not waking_rest:
+		return
+	_sleeping = false
+	_waiting_at_home = false
+	if cancel_wait.is_valid():
+		cancel_wait.call(self)
+	_activity = _daytime_activity()
+	_arrival_activity = _activity
+	_route_revision = -1
+	set_physics_process(true)
+
+
+func _schedule_home_wake() -> void:
+	if _exiting_tree or not _is_inside_home() \
+			or not (_sleeping or _waiting_at_home or _activity == Activity.REST_HOME):
+		return
+	if is_leaving_city() or _inbound:
+		return
+	if not _sleeping:
+		_waiting_at_home = true
+	if can_work() and current_hour.is_valid() and schedule_wait.is_valid():
+		var duration := 0.0
+		if not _work_is_due():
+			var minute := float(current_hour.call()) * 60.0
+			var departure := _work_departure_hour() * 60.0
+			if _worked_today or departure <= minute:
+				departure += MINUTES_PER_DAY
+			duration = maxf(0.0, (departure - minute) / MINUTES_PER_SECOND)
+		if schedule_wait.call(self, duration, true):
+			set_physics_process(false)
+			return
+	set_physics_process(false)
+
+
+func _refresh_home_wake() -> void:
+	if _exiting_tree or _prison_confined or is_leaving_city() or _inbound:
+		return
+	if not _is_inside_home() or not (_sleeping or _waiting_at_home or _activity == Activity.REST_HOME):
+		return
+	if cancel_wait.is_valid():
+		cancel_wait.call(self)
+	_schedule_home_wake()
 
 
 func _schedule_timed_wait() -> void:
 	if not schedule_wait.is_valid() or is_leaving_city() or _inbound or _overlap_remaining > 0.0:
 		return
-	var sleeping := _sleep_remaining > 0.0
-	if sleeping or (_wait_remaining > 0.0 and _arrival_activity in [
+	if _wait_remaining > 0.0 and _arrival_activity in [
 		Activity.WORK, Activity.BUY_FOOD, Activity.VISIT_NEIGHBOR,
-	]):
-		var duration := _sleep_remaining if sleeping else _wait_remaining
-		if schedule_wait.call(self, duration, sleeping):
+	]:
+		if schedule_wait.call(self, _wait_remaining, false):
 			set_physics_process(false)
-
-
-func _schedule_home_rest() -> void:
-	if not schedule_wait.is_valid() or _overlap_remaining > 0.0:
-		return
-	var wake_hour := _daily_bedtime() if _sleep_day < _day else 24.0
-	if schedule_wait.call(self, 0.0, true, wake_hour):
-		set_physics_process(false)
 
 
 func finish_timed_wait() -> void:
 	set_physics_process(true)
-	if _sleep_remaining <= 0.0 and _wait_remaining <= 0.0:
-		return
 	# El mapa vence la espera antes de que los habitantes procesen este paso.
 	_resumed_physics_frame = Engine.get_physics_frames()
-	if _sleep_remaining > 0.0:
-		_sleep_remaining = 0.0
-		_schedule_timed_wait()
-	else:
-		_wait_remaining = 0.0
-		if _service != null:
-			_complete_service()
+	if _sleeping or _waiting_at_home or (_activity == Activity.REST_HOME and _is_inside_home()):
+		_wake_up()
+		return
+	if _wait_remaining <= 0.0:
+		return
+	_wait_remaining = 0.0
+	if _service != null:
+		_complete_service()
 
 
 func _clear_service_wait() -> void:
-	if (_wait_remaining > 0.0 or _activity == Activity.REST_HOME) \
-			and _sleep_remaining <= 0.0 and cancel_wait.is_valid():
+	var clearing_home_wait := _waiting_at_home or _activity == Activity.REST_HOME
+	if (_wait_remaining > 0.0 or clearing_home_wait) \
+			and not _sleeping and cancel_wait.is_valid():
 		if cancel_wait.call(self):
+			set_physics_process(true)
+	if clearing_home_wait:
+		_waiting_at_home = false
+		if not _sleeping:
 			set_physics_process(true)
 	_wait_remaining = 0.0
 
@@ -1236,7 +1515,7 @@ func _queue_night_work_route() -> void:
 
 
 func queue_loading_trip(hour: float, upcoming_hour: float) -> void:
-	if _inbound or _funeral_trip or _door_building == null or _sleep_remaining > 0.0 or _wait_remaining > 0.0:
+	if _inbound or _crossing_border or _funeral_trip or _door_building == null or _sleeping or _wait_remaining > 0.0:
 		return
 	if _movement == Movement.TRAVELING and _route_revision != routes.revision:
 		if is_leaving_city():
@@ -1252,7 +1531,7 @@ func queue_loading_trip(hour: float, upcoming_hour: float) -> void:
 
 
 func queue_loading_arrival(entrance: Polygon2D) -> void:
-	if _movement == Movement.TRAVELING and _route_revision != routes.revision:
+	if not _crossing_border and _movement == Movement.TRAVELING and _route_revision != routes.revision:
 		routes.queue_route_request(get_instance_id(), _plan_migration.bind(Routes.access_point(entrance), entrance))
 
 
@@ -1312,6 +1591,7 @@ func _store_commute(commute: Routes.Visit) -> void:
 	_work_commute = commute
 	_commute_revision = routes.revision
 	_commute_network_revision = routes.commute_network_revision
+	_refresh_home_wake()
 
 
 func _has_current_commute() -> bool:
@@ -1340,7 +1620,7 @@ func _can_pay_commute() -> bool:
 
 
 func _plan_route(request: Routes.RouteRequest, start: Vector2) -> void:
-	var budget := -1 if _pending_sleep > 0.0 else maxi(0, money)
+	var budget := maxi(0, money)
 	if _visit != null:
 		# Si cambia el mapa, intenta conservar el destino del trayecto actual.
 		var updated_visit := await routes.find_requested_visit(start, _visit.building, transport_preferences, budget, request)
@@ -1371,6 +1651,8 @@ func _plan_route(request: Routes.RouteRequest, start: Vector2) -> void:
 				_visit = visit
 		Activity.FREE_TIME:
 			await _plan_food_trip(request, start)
+			if _visit == null and routes.request_is_current(request) and leisure < LEISURE_SEEK_THRESHOLD:
+				await _plan_park_trip(request, start)
 			if _visit == null and routes.request_is_current(request) and _wants_to_visit_neighbor():
 				_arrival_activity = Activity.VISIT_NEIGHBOR
 				var visit := await routes.find_random_visit(start, color, home_building, transport_preferences, maxi(0, money), request)
@@ -1432,6 +1714,16 @@ func _plan_food_trip(request: Routes.RouteRequest, start: Vector2) -> void:
 		_release_family_shopping()
 
 
+func _plan_park_trip(request: Routes.RouteRequest, start: Vector2) -> void:
+	var visit := await routes.find_park_visit(start, home_building, transport_preferences,
+		maxi(0, money), request)
+	if not routes.request_is_current(request):
+		return
+	_visit = visit
+	if _visit != null:
+		_arrival_activity = Activity.PARK
+
+
 func _work_departure_hour() -> float:
 	var start_minute := work_start_minute()
 	if _work_shift >= 0:
@@ -1442,10 +1734,6 @@ func _work_departure_hour() -> float:
 	if start_minute >= 0:
 		return float(start_minute) / 60.0
 	return JOB_SEARCH_START_HOUR
-
-
-func _work_shift_ends_at_midnight() -> bool:
-	return _work_shift >= 0 and work_start_minute() + WORK_SHIFT_MINUTES == MINUTES_PER_DAY
 
 
 func _work_shift_crosses_midnight() -> bool:
@@ -1503,6 +1791,7 @@ func _set_workplace(building: Polygon2D, finishing_shift := false, preferred_shi
 	_workplace = building
 	_work_shift = shift if building != null and building.employment_shift_count() > 1 else -1
 	_work_commute = null
+	_refresh_home_wake()
 
 
 func restore_workplace(building: Polygon2D, motion: Variant, preferred_shift := -1) -> void:
@@ -1530,7 +1819,7 @@ func release_excess_job(building: Polygon2D) -> void:
 
 
 func _check_transport_affordability(start: Vector2, request: Routes.RouteRequest) -> void:
-	if not _afforded_transport_today or _visit == null or _pending_sleep > 0.0:
+	if not _afforded_transport_today or _visit == null:
 		return
 	var budget := maxi(0, money)
 	if budget >= Routes.TramLine.MAX_FARE:
@@ -1547,17 +1836,28 @@ func _complete_arrival() -> void:
 	_last_boarded_line = 0
 	_prepaid_line = 0
 	if _arrival_activity == Activity.SLEEP_HOME:
-		_start_sleep()
+		if _work_is_due():
+			_activity = Activity.WORK
+			_arrival_activity = Activity.WORK
+		else:
+			_start_sleep()
 		return
 	if _arrival_activity == Activity.RETURN_HOME:
 		if not can_work():
 			_pay_rent_if_due()
+		if energy <= ENERGY_SEEK_THRESHOLD and not _work_is_due():
+			_start_sleep()
+			return
 		_activity = _daytime_activity()
-		if _finished_daily_activities():
-			_activity = Activity.REST_HOME
+		if _finished_daily_activities() and leisure >= LEISURE_SEEK_THRESHOLD:
+			_wait_at_home()
 		return
 	if _arrival_activity == Activity.REST_HOME:
-		_activity = Activity.REST_HOME if _finished_daily_activities() else _daytime_activity()
+		if energy <= ENERGY_SEEK_THRESHOLD and not _work_is_due():
+			_start_sleep()
+		else:
+			_activity = _daytime_activity()
+			_wait_at_home()
 		return
 	if _trip_day != _day and not (_arrival_activity == Activity.WORK and _work_shift_crosses_midnight()
 			and _trip_day == _day - 1):
@@ -1576,7 +1876,10 @@ func _complete_arrival() -> void:
 			_schedule_timed_wait()
 		Activity.RENT_HOME:
 			_pay_rent_if_due()
-			_activity = Activity.FREE_TIME
+			if energy <= ENERGY_SEEK_THRESHOLD and not _work_is_due():
+				_start_sleep()
+			else:
+				_activity = Activity.FREE_TIME
 		Activity.BUY_FOOD:
 			_wait_remaining = PURCHASE_DURATION
 			_schedule_timed_wait()
@@ -1634,9 +1937,8 @@ func _release_tram_seat() -> void:
 
 
 func _exit_tree() -> void:
+	_exiting_tree = true
 	if cancel_wait.is_valid():
-		if _sleep_remaining > 0.0:
-			_sleep_remaining = _saved_wait_remaining(_sleep_remaining)
 		if cancel_wait.call(self):
 			set_physics_process(true)
 	_cancel_route_request()
@@ -1644,6 +1946,7 @@ func _exit_tree() -> void:
 	_release_service()
 	_release_tram_wait()
 	_release_tram_seat()
+	_clear_park_state()
 	if routes != null:
 		routes.update_pedestrian(get_instance_id(), Vector2.INF)
 
@@ -1669,7 +1972,8 @@ func _travel_target() -> Vector2:
 func _near_arrival_door(target: Vector2) -> bool:
 	return _visit.tram == null and _waypoint == _visit.points.size() - 1 \
 			and global_position.distance_squared_to(target) <= DOOR_YIELD_DISTANCE * DOOR_YIELD_DISTANCE \
-			and is_instance_valid(_visit.building) and target == Routes.access_point(_visit.building)
+			and is_instance_valid(_visit.building) and _visit.building.has_node("Entrance") \
+			and target == Routes.access_point(_visit.building)
 
 
 func _step_to_travel_target(target: Vector2, distance: float, duration: float) -> bool:
@@ -1813,7 +2117,10 @@ func _finish_pedestrian_step(delta: float, overlapping: bool) -> void:
 	if overlapping:
 		_overlap_remaining = maxf(0.0, _overlap_remaining - delta)
 		if _overlap_remaining == 0.0:
-			_schedule_timed_wait()
+			if _sleeping or _waiting_at_home or (_activity == Activity.REST_HOME and _is_inside_home()):
+				_refresh_home_wake()
+			else:
+				_schedule_timed_wait()
 
 
 func _walk_to(target: Vector2, duration: float) -> void:
@@ -1847,10 +2154,13 @@ func save_progress(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 		"afforded_rent": _afforded_rent_today, "afforded_transport": _afforded_transport_today,
 		"worked": _worked_today, "visited": _visited_neighbor_today,
 		"neighbor_visit_decision": _neighbor_visit_decision,
-		"sleep_day": _sleep_day, "sleep_remaining": _saved_wait_remaining(_sleep_remaining), "bedtime": _bedtime,
-		"sleep_after_stroll": _pending_sleep,
+		"energy": energy, "sleeping": _sleeping, "waiting_at_home": _waiting_at_home,
 		"prepaid_line": _prepaid_line,
+		"leisure": leisure,
 	}
+	if _activity == Activity.PARK and is_instance_valid(_park_module):
+		state["park_offset"] = [_park_offset.x, _park_offset.y]
+		state["park_position"] = [_park_module.global_position.x, _park_module.global_position.y]
 	if _work_shift >= 0:
 		state["work_shift"] = _work_shift
 	if criminal_profile != null:
@@ -1881,7 +2191,7 @@ func restore_commute(state: Dictionary, trams: Dictionary, restored_paths: Dicti
 
 func save_motion(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 	var save_games := get_node("/root/SaveGames")
-	var waiting := _saved_wait_remaining(_wait_remaining) if _sleep_remaining <= 0.0 else maxf(0.0, _wait_remaining)
+	var waiting := _saved_wait_remaining(_wait_remaining)
 	var motion := {
 		"position": save_games.vector_data(global_position), "visible": visible,
 		"movement": _movement, "door": indices[_door_building],
@@ -1892,6 +2202,8 @@ func save_motion(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 	}
 	if _funeral_trip:
 		motion["funeral_trip"] = true
+	if _crossing_border:
+		motion["crossing_border"] = true
 	if _service != null:
 		var reserved_food := _service.food_reserved_by(get_instance_id())
 		if reserved_food > 0:
@@ -1909,11 +2221,14 @@ func save_motion(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 			"time": _departure_blocked_time,
 		}
 	if _visit != null:
+		var destination: int = indices.get(_visit.building, -1)
 		var trip := {
-			"destination": indices[_visit.building],
+			"destination": destination,
 			"points": save_games.route_points_ref(_visit.points, route_ids),
 			"waypoint": mini(_waypoint, _visit.points.size()),
 		}
+		if destination == -1 and _arrival_activity == Activity.PARK:
+			trip["park_position"] = save_games.vector_data(_visit.building.position)
 		if _visit.tram != null:
 			trip["line"] = _visit.tram.line_number
 			trip["boarding"] = _visit.boarding_stop
@@ -1928,11 +2243,20 @@ func save_motion(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 	return motion
 
 
-func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, restored_paths: Dictionary) -> void:
+func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, restored_paths: Dictionary,
+		parks: Array = []) -> void:
 	var save_games := get_node("/root/SaveGames")
+	var restore_route_current: bool = motion.route_current
+	_crossing_border = motion.get("crossing_border", false)
 	global_position = save_games.read_vector(motion.position)
 	reset_physics_interpolation()
 	_door_building = buildings[int(motion.door)]
+	if _waiting_at_home and not _is_inside_home():
+		# El registro previo suele crear una espera provisional antes de restaurar la posición.
+		_waiting_at_home = false
+		if cancel_wait.is_valid():
+			cancel_wait.call(self)
+		set_physics_process(true)
 	_arrival_activity = int(motion.arrival_activity) as Activity
 	_trip_day = int(motion.trip_day)
 	_wait_remaining = float(motion.wait)
@@ -1944,15 +2268,31 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 	_service_retry_remaining = float(motion.retry)
 	if motion.has("visit"):
 		var trip: Dictionary = motion.visit
-		_visit = Routes.Visit.new()
-		_visit.building = buildings[int(trip.destination)]
-		_visit.points = save_games.read_route_points(trip.points, restored_paths)
-		_waypoint = int(trip.get("waypoint", 0))
-		if trip.has("line"):
-			_visit.tram = trams[int(trip.line)]
-			_visit.boarding_stop = int(trip.boarding)
-			_visit.alighting_stop = int(trip.alighting)
-			_visit.after_tram = save_games.read_route_points(trip.after_tram, restored_paths)
+		var destination: Polygon2D = null
+		if trip.has("park_position"):
+			var park_position: Vector2 = save_games.read_vector(trip.park_position)
+			for park in parks:
+				if park.position.is_equal_approx(park_position):
+					destination = park
+					break
+		else:
+			destination = buildings[int(trip.destination)]
+		if destination == null:
+			_visit = null
+			_activity = Activity.RETURN_HOME
+			_arrival_activity = Activity.RETURN_HOME
+			_route_revision = -1
+			restore_route_current = false
+		else:
+			_visit = Routes.Visit.new()
+			_visit.building = destination
+			_visit.points = save_games.read_route_points(trip.points, restored_paths)
+			_waypoint = int(trip.get("waypoint", 0))
+			if trip.has("line"):
+				_visit.tram = trams[int(trip.line)]
+				_visit.boarding_stop = int(trip.boarding)
+				_visit.alighting_stop = int(trip.alighting)
+				_visit.after_tram = save_games.read_route_points(trip.after_tram, restored_paths)
 	var finishing_shift := is_retired() and age >= minimum_working_age and saved_shift_in_progress(motion)
 	if motion.service and (_arrival_activity != Activity.WORK or can_work() or finishing_shift):
 		var destination := _visit.building if _visit != null else _door_building
@@ -1966,19 +2306,26 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 				_service.reserve_food(get_instance_id(), int(motion.reserved_food))
 			if _can_shop_for_family():
 				family.shopper_id = get_instance_id()
-	if motion.route_current:
+	if restore_route_current:
 		_route_revision = routes.revision
 	if is_leaving_city() and _visit == null:
 		_route_revision = -1
 	_movement = int(motion.movement) as Movement
 	visible = motion.visible
-	if not is_leaving_city() and (_activity == Activity.LEGACY_STROLL or _pending_sleep > 0.0):
-		_activity = Activity.SLEEP_HOME if _pending_sleep > 0.0 else Activity.REST_HOME
-		# Descarta el destino intermedio y recalcula el regreso a casa.
-		if _visit != null and _movement == Movement.TRAVELING:
-			_release_service()
-			_visit = null
-			_route_revision = -1
+	if not is_leaving_city() and _activity == Activity.LEGACY_STROLL:
+		_activity = Activity.REST_HOME
+	if not is_leaving_city() and not _sleeping and _activity in [Activity.SLEEP_HOME, Activity.REST_HOME] \
+			and _visit != null and _movement == Movement.TRAVELING and _visit.building != home_building:
+		# Descarta destinos intermedios antiguos y recalcula el regreso a casa.
+		_release_service()
+		_visit = null
+		_route_revision = -1
+		_arrival_activity = _activity
+	if _sleeping:
+		_visit = null
+		_route_revision = -1
+		_arrival_activity = _activity
+		hide()
 	_restore_entrance_alignment()
 	if _movement == Movement.PARKING:
 		_movement = Movement.TRAVELING
@@ -2002,7 +2349,9 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 	if (not can_work() and not finishing_shift) or _legacy_business_commute:
 		_cancel_work_trip()
 	_legacy_business_commute = false
-	if _sleep_remaining <= 0.0:
+	if _sleeping or _waiting_at_home or (_activity == Activity.REST_HOME and _is_inside_home()):
+		_refresh_home_wake()
+	else:
 		_schedule_timed_wait()
 
 
@@ -2070,15 +2419,59 @@ func restore_progress(state: Dictionary, day: int) -> void:
 	_last_job_review_day = int(state.get("last_job_review_day", day))
 	_visited_neighbor_today = state.visited
 	_neighbor_visit_decision = int(state.get("neighbor_visit_decision", NeighborVisitDecision.PENDING)) as NeighborVisitDecision
-	_sleep_day = int(state.get("sleep_day", 0))
-	_sleep_remaining = float(state.get("sleep_remaining", 0.0))
-	_pending_sleep = float(state.get("sleep_after_stroll", 0.0))
-	_bedtime = float(state.get("bedtime", _bedtime))
+	if state.has("energy"):
+		energy = clampf(float(state.energy), 0.0, 100.0)
+		_sleeping = state.get("sleeping", false)
+	else:
+		# Con estas tasas, un segundo del antiguo sueño equivale a un punto de energía.
+		var legacy_remaining := clampf(float(state.get("sleep_remaining", 0.0)), 0.0, LEGACY_SLEEP_DURATION)
+		var legacy_pending := clampf(float(state.get("sleep_after_stroll", 0.0)), 0.0, LEGACY_SLEEP_DURATION)
+		var legacy_sleep := maxf(legacy_remaining, legacy_pending)
+		energy = clampf(100.0 - legacy_sleep * ENERGY_GAIN_PER_HOUR * MINUTES_PER_SECOND / 60.0, 0.0, 100.0)
+		_sleeping = legacy_remaining > 0.0
+		if legacy_pending > 0.0:
+			_activity = Activity.SLEEP_HOME
+			_arrival_activity = Activity.SLEEP_HOME
+	_waiting_at_home = state.get("waiting_at_home", false) and not _sleeping
 	_prepaid_line = int(state.prepaid_line)
+	leisure = float(state.get("leisure", 100.0))
+	if _activity == Activity.PARK and state.has("park_position"):
+		_pending_park_position = Vector2(state.park_position[0], state.park_position[1])
+		var offset_data: Array = state.get("park_offset", [0.0, 0.0])
+		_park_offset = Vector2(offset_data[0], offset_data[1])
 	if not state.has("motion"):
 		if _activity == Activity.LEGACY_STROLL:
-			_activity = Activity.SLEEP_HOME if _pending_sleep > 0.0 else Activity.REST_HOME
+			_activity = Activity.REST_HOME
 		elif _activity == Activity.WORK and _worked_today:
 			_activity = Activity.RENT_HOME
 	if not can_work() and _activity == Activity.WORK:
 		_activity = Activity.FREE_TIME
+	if _sleeping:
+		_activity = _daytime_activity()
+		_arrival_activity = _activity
+
+
+func resolve_park_after_load(parks: Array) -> void:
+	if _pending_park_position == Vector2.INF:
+		return
+	for node in parks:
+		if not node.has_method("try_add_occupant"):
+			continue
+		if node.global_position.is_equal_approx(_pending_park_position):
+			if node.try_add_occupant(get_instance_id()):
+				_park_module = node
+				global_position = node.global_position + _park_offset
+				reset_physics_interpolation()
+				show()
+				_sync_pedestrian()
+				set_physics_process(false)
+			else:
+				# El parque está lleno; volvemos a casa.
+				_activity = Activity.RETURN_HOME
+				_arrival_activity = Activity.RETURN_HOME
+			_pending_park_position = Vector2.INF
+			return
+	# No se encontró el parque; volvemos a casa.
+	_activity = Activity.RETURN_HOME
+	_arrival_activity = Activity.RETURN_HOME
+	_pending_park_position = Vector2.INF

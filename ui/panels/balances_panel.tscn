@@ -55,6 +55,38 @@ theme_override_font_sizes/font_size = 16
 text = "Ayer"
 horizontal_alignment = 2
 
+[node name="TotalLabel" type="Label" parent="Details/DailyBalances/Table"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 28)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"BalanceTotal"
+text = "Total"
+
+[node name="TotalToday" type="RichTextLabel" parent="Details/DailyBalances/Table"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(96, 28)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_type_variation = &"BalanceTotalText"
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+horizontal_alignment = 2
+
+[node name="TotalYesterday" type="RichTextLabel" parent="Details/DailyBalances/Table"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(96, 28)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_type_variation = &"BalanceTotalText"
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+horizontal_alignment = 2
+
 [node name="Transport" type="Label" parent="Details/DailyBalances/Table" unique_id=1797077631]
 layout_mode = 2
 size_flags_horizontal = 3

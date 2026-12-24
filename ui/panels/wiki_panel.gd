@@ -3,7 +3,7 @@ extends PanelContainer
 signal close_requested
 
 const TOPICS := [
-	["Primeros pasos", """1. Abre Edificios en la barra inferior y coloca una Casa cerca del paso fronterizo, al norte del mapa. Deja libre el camino hasta la entrada para que puedan llegar familias.
+	["Primeros pasos", """1. Abre Edificios en la barra inferior y coloca una Vivienda de baja densidad cerca del paso fronterizo, al norte del mapa. Deja libre el camino hasta la entrada para que puedan llegar familias.
 2. Construye cerca una Industria para ofrecer empleo y un Comercio donde las familias puedan comprar comida. Deja accesibles las puertas de ambos edificios.
 3. Deja correr el reloj unos días. Si aparecen avisos en Notificaciones, revisa si faltan viviendas, empleos o alimentos. Pulsa un edificio para consultar sus plazas, ocupación o existencias antes de ampliar."""],
 	["Mapa, construcción y parques", """Mueve la cámara con WASD o arrastra con el botón derecho fuera de las herramientas. Acerca o aleja la vista con la rueda.
@@ -15,7 +15,7 @@ En Servicios puedes colocar parques. Los módulos de parque que comparten un bor
 
 Pulsa el indicador de población para consultar el bienestar, los empleos disponibles y las familias con saldo negativo. El bienestar se calcula al cierre del día. Para que lleguen nuevos habitantes, la ciudad necesita un bienestar superior al 50 % y plazas libres a las que se pueda llegar desde la frontera.
 
-En cada módulo de vivienda caben tres familias de hasta cuatro personas. Las familias que llegan comparten 50 ç y conservan la plaza reservada mientras viajan. Pulsa una vivienda para consultar a sus familias.
+La Vivienda de densidad media solo se puede construir con al menos 200 habitantes; si la población baja de esa cifra, vuelve a bloquearse, pero los módulos ya construidos se conservan. Cada módulo de Vivienda de densidad media admite tres familias. Una Vivienda de baja densidad admite una sola familia y tiene su propio acceso. Cada familia puede tener hasta cuatro personas. Las familias que llegan comparten 50 ç y conservan la plaza reservada mientras viajan. Pulsa una vivienda para consultar a sus familias.
 
 Pulsa un peatón para ver su alimentación y su salud. Pasar un día sin comer reduce la salud. El panel de Población muestra el índice de natalidad y el balance de nacimientos y muertes de los últimos 360 días y del periodo anterior."""],
 	["Cementerios", """Construye un cementerio desde Salud y deja paso a su entrada. Cada módulo permite almacenar 100 cuerpos y ofrece dos puestos por turno.
@@ -28,7 +28,7 @@ Los cuerpos pendientes aparecen en Notificaciones. Para demoler un cementerio co
 La industria produce durante los turnos, abastece primero a los comercios y exporta el excedente al cierre del día. Las tiendas venden alimentos y reponen sus existencias al cierre con mercancía local o importada.
 
 Si un comercio se queda sin comida, revisa sus existencias y si hay otras tiendas accesibles. Si faltan empleos, amplía la industria o el comercio y deja paso a sus entradas."""],
-	["Calles peatonales y tranvías", """En Transporte, elige Calle peatonal y marca con clics el origen y los puntos del trazado. Pulsa Intro o Finalizar calle para construirla. Los habitantes caminan el doble de rápido por estas calles.
+	["Calles adoquinadas y tranvías", """En Transporte, elige Calle adoquinada y coloca sus módulos de una casilla con un clic o arrastrando para alinear varios. Los tramos que comparten un lateral se conectan y forman esquinas y cruces automáticamente. Los habitantes caminan un 20 % más rápido por estas calles.
 
 Para un tranvía, marca el origen y al menos otra parada. Pulsa Intro o Finalizar línea. Coloca las paradas cerca de viviendas, empleos o tiendas, con acceso a pie. Pulsa la línea en el mapa para ajustar el precio del billete, el número de tranvías y los vagones.
 

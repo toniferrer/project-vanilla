@@ -10,6 +10,7 @@
 [ext_resource type="Script" uid="uid://duxn4s8dd7axf" path="res://world/construction/demolition_tool.gd" id="11_demolition_tool"]
 [ext_resource type="Theme" uid="uid://bclxm4b5hufbs" path="res://ui/glass_theme.tres" id="12_glass_theme"]
 [ext_resource type="Shader" uid="uid://d1jmfb1psf7on" path="res://ui/glass_surface.gdshader" id="13_glass"]
+[ext_resource type="Script" uid="uid://cn40o4ynsk3i0" path="res://world/isometric_buildings.gd" id="14_isometric"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_ground"]
 shader = ExtResource("9_ground")
@@ -30,6 +31,11 @@ z_index = -2
 material = SubResource("ShaderMaterial_ground")
 polygon = PackedVector2Array(-6144, -6144, 6144, -6144, 6144, 6144, -6144, 6144)
 
+[node name="ExternalConnectionGround" type="Polygon2D" parent="." unique_id=837000709]
+z_index = -2
+material = SubResource("ShaderMaterial_ground")
+polygon = PackedVector2Array(-108, -6144, -108, -6220, -84, -6244, 72, -6244, 96, -6220, 96, -6144)
+
 [node name="Courtyards" type="Node2D" parent="." unique_id=1575654787]
 z_index = -2
 material = SubResource("ShaderMaterial_ground")
@@ -46,14 +52,16 @@ process_mode = 1
 z_index = -2
 script = ExtResource("5_trails")
 
-[node name="PedestrianStreets" type="Node2D" parent="." unique_id=424869938]
+[node name="CobblestoneStreets" type="Node2D" parent="." unique_id=424869938]
 
 [node name="TramLines" type="Node2D" parent="." unique_id=693124222]
 process_mode = 1
 
-[node name="CityShadows" type="Node2D" parent="." unique_id=1934981109]
-
 [node name="CourtyardTrees" type="Node2D" parent="." unique_id=529588898]
+
+[node name="ExternalConnection" type="Node2D" parent="." unique_id=553230584]
+position = Vector2(0, -6144)
+script = ExtResource("8_connection")
 
 [node name="LineDraft" type="Line2D" parent="." unique_id=355124785]
 z_index = 1
@@ -80,20 +88,14 @@ visible = false
 z_index = 1
 script = ExtResource("10_build_tool")
 
+[node name="IsometricBuildings" type="Node2D" parent="." unique_id=928803922]
+script = ExtResource("14_isometric")
+
 [node name="LineSnapMarker" type="Node2D" parent="." unique_id=435116805]
 visible = false
 z_index = 2
 
-[node name="ExternalConnection" type="Node2D" parent="." unique_id=553230584]
-z_index = 2
-position = Vector2(0, -6144)
-script = ExtResource("8_connection")
-
-[node name="Camera2D" type="Camera2D" parent="." unique_id=1005976658]
-limit_left = -6144
-limit_top = -6144
-limit_right = 6144
-limit_bottom = 6144
+[node name="MapCamera" type="Node2D" parent="." unique_id=1005976658]
 script = ExtResource("1_camera")
 
 [node name="CitizenHighlight" type="Node2D" parent="." unique_id=1592053988]
@@ -132,6 +134,7 @@ theme = ExtResource("12_glass_theme")
 material = SubResource("GlassMaterial")
 custom_minimum_size = Vector2(392, 0)
 layout_mode = 2
+theme_type_variation = &"PixelSurface"
 
 [node name="Padding" type="MarginContainer" parent="LoadingScreen/Center/Panel" unique_id=877324838]
 layout_mode = 2
@@ -158,6 +161,6 @@ horizontal_alignment = 1
 
 [connection signal="build_requested" from="GameUI" to="." method="_select_build_kind"]
 [connection signal="bulldozer_toggled" from="GameUI" to="." method="_set_bulldozer_mode"]
+[connection signal="cobblestone_street_requested" from="GameUI" to="." method="_select_cobblestone_street"]
 [connection signal="park_requested" from="GameUI" to="." method="_select_park"]
-[connection signal="street_toggled" from="GameUI" to="." method="_on_street_tool_toggled"]
 [connection signal="tram_toggled" from="GameUI" to="." method="_on_tram_tool_toggled"]

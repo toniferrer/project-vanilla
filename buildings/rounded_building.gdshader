@@ -2,23 +2,9 @@ shader_type canvas_item;
 
 uniform float night_window_light = 0.0;
 uniform bool map_overview = false;
-uniform bool use_roof_textures = false;
-uniform sampler2D residential_roof : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D residential_roof_aged : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D residential_roof_damaged : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D residential_roof_overgrown : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D industrial_roof : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D commercial_roof : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D central_bank_roof : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D cemetery_texture : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D prison_texture : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D police_station_texture : source_color, filter_linear_mipmap, repeat_disable;
 
 const float HALF_SIZE = 24.0;
 const float CORNER_RADIUS = 5.0;
-const int POLICE_STATION_KIND = 4;
-const int PRISON_KIND = 5;
-const int CEMETERY_KIND = 9;
 
 // Superior, derecha, inferior, izquierda para los intervalos de cada lado.
 instance uniform vec4 join_start = vec4(24.0);
@@ -46,19 +32,6 @@ float box_mask(vec2 point, vec2 center, vec2 half_size, float edge_width) {
 	return 1.0 - smoothstep(-edge_width, edge_width, max(edge.x, edge.y));
 }
 
-vec4 residential_roof_texel(vec2 tile_uv, float building_variant) {
-	if (building_variant < 0.25) {
-		return texture(residential_roof, (vec2(143.0, 100.0) + tile_uv * vec2(969.0, 986.0)) / 1254.0);
-	}
-	if (building_variant < 0.5) {
-		return texture(residential_roof_aged, (vec2(42.0, 28.0) + tile_uv * vec2(300.0, 305.0)) / 384.0);
-	}
-	if (building_variant < 0.75) {
-		return texture(residential_roof_damaged, (vec2(37.0, 27.0) + tile_uv * vec2(309.0, 309.0)) / 384.0);
-	}
-	return texture(residential_roof_overgrown, (vec2(41.0, 29.0) + tile_uv * vec2(303.0, 306.0)) / 384.0);
-}
-
 void fragment() {
 	vec2 point = local_position;
 	vec2 corner = abs(point) - vec2(HALF_SIZE - CORNER_RADIUS);
@@ -75,19 +48,6 @@ void fragment() {
 			float outline = smoothstep(-3.0 - edge_width, -3.0 + edge_width, distance_to_edge);
 			COLOR.rgb = mix(COLOR.rgb * 1.15, vec3(0.66, 0.88, 1.0), outline);
 		}
-	} else if (use_roof_textures && (roof_kind == CEMETERY_KIND || roof_kind == PRISON_KIND || roof_kind == POLICE_STATION_KIND)) {
-		vec2 tile_uv = (point + HALF_SIZE) / (2.0 * HALF_SIZE);
-		vec4 texel;
-		if (roof_kind == POLICE_STATION_KIND) {
-			texel = texture(police_station_texture, tile_uv);
-		} else if (roof_kind == PRISON_KIND) {
-			texel = texture(prison_texture, tile_uv);
-		} else {
-			texel = texture(cemetery_texture, tile_uv);
-		}
-		float outline = highlighted ? smoothstep(-3.0 - edge_width, -3.0 + edge_width, distance_to_edge) : 0.0;
-		COLOR.rgb = mix(texel.rgb, vec3(0.66, 0.88, 1.0), outline);
-		COLOR.a *= max(texel.a, outline);
 	} else if (roof_kind >= 0) {
 		float detail = 1.0 - smoothstep(0.65, 1.5, pixel);
 		vec2 roof = point + roof_offset;
@@ -95,8 +55,6 @@ void fragment() {
 		float aa = max(pixel * 0.5, 0.01);
 		vec3 accent = COLOR.rgb;
 		vec3 surface;
-		// Recortar los márgenes y los toldos impresos. La entrada se dibuja según su orientación real.
-		vec2 tile_uv = (point + HALF_SIZE) / (2.0 * HALF_SIZE);
 		if (roof_kind == 0) {
 			// Los faldones comparten dirección y fase en todo el conjunto.
 			if (roof_variant > 0.5) {
@@ -128,22 +86,13 @@ void fragment() {
 				surface = mix(surface, vec3(0.30, 0.47, 0.51),
 					box_mask(terrace, vec2(-5.0, 5.0), vec2(6.5, 3.5), aa));
 			}
-			if (use_roof_textures) {
-				vec4 texel = residential_roof_texel(tile_uv, roof_variant);
-				surface = mix(surface, texel.rgb, texel.a);
-			}
 		} else if (roof_kind == 1) {
 			float bay = mod(roof.y + 24.0, 16.0);
 			surface = mix(vec3(0.35, 0.40, 0.37), vec3(0.58, 0.64, 0.59), bay / 16.0);
 			float row = floor(roof.y / 4.0);
 			float tile_joint = min(mod(roof.x + mod(row, 2.0) * 3.0, 6.0), mod(roof.y, 4.0));
 			surface *= 1.0 - 0.16 * detail * (1.0 - smoothstep(0.0, 0.9, tile_joint));
-			if (use_roof_textures) {
-				vec4 texel = texture(industrial_roof, (vec2(120.0, 116.0) + tile_uv * vec2(1011.0, 949.0)) / 1254.0);
-				surface = mix(surface, texel.rgb, texel.a);
-			}
-			// Las aspas se superponen al extractor del PNG durante los turnos.
-			vec2 fan_center = use_roof_textures ? vec2(14.0, -14.0) : vec2(11.0, -13.0);
+			vec2 fan_center = vec2(11.0, -13.0);
 			vec2 fan = point - fan_center;
 			float radius = length(fan);
 			float angle = atan(fan.y, fan.x + 0.0001);
@@ -152,11 +101,9 @@ void fragment() {
 			float housing = 1.0 - smoothstep(5.8 - aa, 5.8 + aa, radius);
 			float opening = 1.0 - smoothstep(4.6 - aa, 4.6 + aa, radius);
 			float hub = 1.0 - smoothstep(1.0, 1.0 + aa, radius);
-			if (!use_roof_textures || industrial_roof_active) {
-				surface = mix(surface, vec3(0.69, 0.73, 0.65), housing * detail);
-				vec3 rotor = mix(vec3(0.19, 0.24, 0.22), vec3(0.76, 0.81, 0.72), max(blades, hub));
-				surface = mix(surface, rotor, opening * detail);
-			}
+			surface = mix(surface, vec3(0.69, 0.73, 0.65), housing * detail);
+			vec3 rotor = mix(vec3(0.19, 0.24, 0.22), vec3(0.76, 0.81, 0.72), max(blades, hub));
+			surface = mix(surface, rotor, opening * detail);
 		} else {
 			surface = vec3(0.36, 0.43, 0.49);
 			vec2 equipment = mod(roof + vec2(32.0, 30.0), vec2(48.0)) - vec2(24.0);
@@ -177,13 +124,6 @@ void fragment() {
 				float planter = box_mask(vec2(abs(garden.x), garden.y), vec2(9.0, 6.0), vec2(4.0, 8.5), aa);
 				surface = mix(surface, vec3(0.36, 0.53, 0.34), planter);
 			}
-		}
-		if (use_roof_textures && roof_kind == 2) {
-			vec4 texel = texture(commercial_roof, (vec2(142.0, 129.0) + tile_uv * vec2(969.0, 985.0)) / 1254.0);
-			surface = mix(surface, texel.rgb, texel.a);
-		} else if (use_roof_textures && roof_kind == 3) {
-			vec4 texel = texture(central_bank_roof, (vec2(95.0, 108.0) + tile_uv * vec2(1065.0, 963.0)) / 1254.0);
-			surface = mix(surface, texel.rgb, texel.a);
 		}
 		surface *= mix(0.90, 1.10, roof_variant);
 

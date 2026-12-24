@@ -3,7 +3,7 @@ extends CanvasLayer
 signal build_requested(kind: Building.Kind)
 signal park_requested
 signal tram_toggled(enabled: bool)
-signal street_toggled(enabled: bool)
+signal cobblestone_street_requested
 signal bulldozer_toggled(enabled: bool)
 signal build_tab_changed(tab: int)
 signal session_menu_changed(open: bool)
@@ -14,6 +14,7 @@ signal leave_requested(save_first: bool)
 signal building_panel_closed
 signal building_residents_requested
 signal citizen_changed(citizen: Building.Inhabitant)
+signal citizen_building_requested(building: Building, family: Building.Inhabitant.Family)
 signal negative_family_selected(family: Building.Inhabitant.Family)
 
 const Routes := preload("res://world/transport/navigation/resident_routes.gd")
@@ -35,21 +36,48 @@ const Industry := preload("res://buildings/industrial.gd")
 const Commerce := preload("res://buildings/commercial.gd")
 const Residential := preload("res://buildings/residential.gd")
 const Cemetery := preload("res://buildings/cemetery.gd")
-const PedestrianStreet := preload("res://world/transport/pedestrian_street.gd")
+const CobblestoneStreet := preload("res://world/transport/cobblestone_street.gd")
 const SecurityPanel := preload("res://ui/panels/security_panel.tscn")
 const CrimeSystem := preload("res://crime/crime_system.gd")
 const SecurityOverlay := preload("res://ui/security_overlay.gd")
-const BUILD_MENU_TRANSITION_SECONDS := 0.26
+enum CatalogTool { STREET = -3, TRAM = -2, PARK = -1 }
 
-var _build_menu_tween: Tween
+const BUILD_CATALOG := {
+	"Edificios": {
+		Building.Kind.RESIDENTIAL: ["Vivienda de densidad media", preload("res://buildings/residential_isometric/view_01.png")],
+		Building.Kind.LOW_DENSITY_RESIDENTIAL: ["Vivienda de baja densidad", preload("res://buildings/low_density_residential_isometric/view_01.png")],
+		Building.Kind.INDUSTRIAL: ["Industria", preload("res://buildings/industrial_isometric/view_01.png")],
+		Building.Kind.COMMERCIAL: ["Comercio", preload("res://buildings/commercial_isometric/view_01.png")],
+	},
+	"Transporte": {
+		CatalogTool.STREET: ["Calle adoquinada", preload("res://ui/cobblestone_street_thumbnail.png")],
+		CatalogTool.TRAM: ["Tranvía", preload("res://world/transport/tram_wagon.png")],
+	},
+	"Servicios": {
+		CatalogTool.PARK: ["Parque", preload("res://buildings/park_tree/view_01.png")],
+		Building.Kind.SECURITY_CAMERA: ["Cámara de vigilancia", preload("res://buildings/security_camera_isometric/view_01.png")],
+		Building.Kind.SECURITY_FENCE: ["Valla", preload("res://buildings/security_fence_isometric/view_01.png")],
+		Building.Kind.SECURITY_LIGHT: ["Farola", preload("res://buildings/security_light_isometric/view_01.png")],
+	},
+	"Gobierno": {
+		Building.Kind.CENTRAL_BANK: ["Banco Central", preload("res://buildings/central_bank_isometric/view_01.png")],
+		Building.Kind.POLICE_STATION: ["Comisaría", preload("res://buildings/police_station_isometric/view_01.png")],
+		Building.Kind.PRISON: ["Cárcel", preload("res://buildings/prison_isometric/view_01.png")],
+	},
+	"Salud": {
+		Building.Kind.CEMETERY: ["Cementerio", preload("res://buildings/cemetery_isometric/view_01.png")],
+	},
+}
+
 var _construction_mode_active := false
-var _build_button_titles: Array[String] = []
+var _build_category := 0
+var _build_categories: Array[Button] = []
+var _build_cards: Dictionary[int, Button] = {}
 var _economy: CityEconomy
 var _displayed_minute := -1
 var _simulation_minute := -1
 var _has_central_bank := false
-var _security_build_buttons: Dictionary[Building.Kind, Button] = {}
-var _security_build_titles: Dictionary[Building.Kind, String] = {}
+var _population := 0
 var _security_panel: PanelContainer
 var _security_legend: PanelContainer
 var _security_button: Button
@@ -72,7 +100,6 @@ var _negative_families: Array[Dictionary] = []
 @onready var _day_count: Label = %DayCount
 @onready var _clock: Label = %Clock
 @onready var _game_speed: OptionButton = %GameSpeed
-@onready var _build_buttons: Array[Button] = [%Red, %Green, %Blue]
 @onready var _tram_panel: TramPanel = $TramPanel
 @onready var _building_panel: BuildingPanel = $BuildingPanel
 @onready var _citizen_panel: CitizenPanel = $CitizenPanel
@@ -88,21 +115,8 @@ func _ready() -> void:
 	%SaveAndLeave.pressed.connect(func() -> void: leave_requested.emit(true))
 	%DiscardCity.pressed.connect(func() -> void: leave_requested.emit(false))
 	%CancelLeave.pressed.connect(_show_leave_confirmation.bind(false))
-	for index in _build_buttons.size():
-		var button := _build_buttons[index]
-		_build_button_titles.append(button.text)
-		button.icon = _make_swatch(Building.COLORS[index].lightened(0.25))
-	%TramTool.icon = _make_swatch(Routes.TramLine.TRACK_COLOR)
-	%StreetTool.icon = _make_swatch(PedestrianStreet.STREET_COLOR)
-	%ParkTool.icon = _make_swatch(Park.COLOR)
-	%CentralBankTool.icon = _make_swatch(Building.COLORS[Building.Kind.CENTRAL_BANK])
-	var build_tabs := $BuildControls/Content/Tools/BuildTabs
-	_add_security_build_button(build_tabs.get_node("Servicios"), Building.Kind.SECURITY_CAMERA, "Cámara de vigilancia")
-	_add_security_build_button(build_tabs.get_node("Servicios"), Building.Kind.SECURITY_FENCE, "Valla de seguridad")
-	_add_security_build_button(build_tabs.get_node("Servicios"), Building.Kind.SECURITY_LIGHT, "Foco de seguridad")
-	_add_security_build_button(build_tabs.get_node("Gobierno"), Building.Kind.POLICE_STATION, "Comisaría")
-	_add_security_build_button(build_tabs.get_node("Gobierno"), Building.Kind.PRISON, "Cárcel")
-	_add_security_build_button(build_tabs.get_node("Salud"), Building.Kind.CEMETERY, "Cementerio")
+	_create_build_catalog()
+	get_viewport().size_changed.connect(_resize_build_menu)
 	%LawsButton.pressed.connect(_toggle_laws)
 	%WikiButton.pressed.connect(_toggle_wiki)
 	_wiki_panel.close_requested.connect(_close_wiki)
@@ -112,6 +126,7 @@ func _ready() -> void:
 	_building_panel.residents_requested.connect(building_residents_requested.emit)
 	_building_panel.resident_selected.connect(open_citizen_panel)
 	_citizen_panel.citizen_changed.connect(citizen_changed.emit)
+	_citizen_panel.building_requested.connect(citizen_building_requested.emit)
 	%PopulationAgeToggle.toggled.connect(_toggle_population_ages)
 	%NegativeBalancesToggle.toggled.connect(_toggle_negative_families)
 	_laws_panel.close_requested.connect(close_laws)
@@ -140,13 +155,12 @@ func _on_game_speed_selected(index: int) -> void:
 
 func _make_swatch(color: Color) -> ImageTexture:
 	var image := Image.create_empty(12, 12, false, Image.FORMAT_RGBA8)
-	image.fill_rect(Rect2i(1, 0, 10, 12), color)
-	image.fill_rect(Rect2i(0, 1, 12, 10), color)
+	image.fill(color)
 	return ImageTexture.create_from_image(image)
 
 
-func update_city_notifications(housing_shortage: bool, stock_warnings: PackedStringArray) -> void:
-	$Notifications.update_city_warnings(housing_shortage, stock_warnings)
+func update_city_notifications(stock_warnings: PackedStringArray) -> void:
+	$Notifications.update_city_warnings(stock_warnings)
 
 
 func show_crime_approach(crime_type: int, minute: int, destination: Vector2) -> void:
@@ -177,9 +191,11 @@ func bind_security(city: Node2D, overlay: SecurityOverlay) -> void:
 	var glass: Material = $PolicyButtons/LawsButtonPanel.material
 	_security_panel = SecurityPanel.instantiate()
 	_security_panel.material = glass
+	_security_panel.theme_type_variation = &"PixelSurface"
 	add_child(_security_panel)
 	var surface := PanelContainer.new()
 	surface.material = glass
+	surface.theme_type_variation = &"PixelSurface"
 	$SecurityButtons.add_child(surface)
 	_security_button = Button.new()
 	_security_button.text = "Seguridad"
@@ -192,6 +208,7 @@ func bind_security(city: Node2D, overlay: SecurityOverlay) -> void:
 	_security_legend = PanelContainer.new()
 	_security_legend.theme = $SecurityButtons.theme
 	_security_legend.material = glass
+	_security_legend.theme_type_variation = &"PixelSurface"
 	add_child(_security_legend)
 	var content := VBoxContainer.new()
 	_security_legend.add_child(content)
@@ -210,10 +227,10 @@ func bind_security(city: Node2D, overlay: SecurityOverlay) -> void:
 	legend.fit_content = true
 	legend.scroll_active = false
 	legend.custom_minimum_size.x = 275.0
-	legend.text = "[color=#65dc77]● Seguro[/color]   [color=#e9df64]● Medio[/color]\n" \
-		+ "[color=#ffa450]● Vulnerable[/color]   [color=#ff6868]● En riesgo[/color]\n[color=#81a9ff]● Cobertura policial[/color]"
+	legend.text = "[color=#6F8F4E]● Seguro[/color]   [color=#E5A93C]● Medio[/color]\n" \
+		+ "[color=#F28C33]● Vulnerable[/color]   [color=#A62C22]● En riesgo[/color]\n[color=#C85A17]● Cobertura policial[/color]"
 	content.add_child(legend)
-	for item in [["Radios de cámaras y focos", "show_modules"], ["Cobertura de comisarías", "show_police"],
+	for item in [["Radios de cámaras y farolas", "show_modules"], ["Cobertura de comisarías", "show_police"],
 			["Delincuentes activos", "show_criminals"]]:
 		var check := CheckBox.new()
 		check.text = item[0]
@@ -275,10 +292,10 @@ func restore_crime_alert_setting(enabled: bool) -> void:
 	_security_panel.get_node("%PauseAlerts").set_pressed_no_signal(enabled)
 
 
-func update_demography(index: float, factors: PackedFloat32Array, recent: int, previous: int) -> void:
+func update_demography(index: float, factors: PackedFloat32Array, recent: int) -> void:
 	%BirthIndex.text = "Índice anual de natalidad  %.2f %%" % index
 	%BirthFactors.text = "Vivienda %+.2f · Comida %+.2f · Saldo %+.2f\nBienestar %+.2f · Empleo %+.2f" % Array(factors)
-	%DemographicBalance.text = "Balance demográfico\nÚltimos 360 días  %+d\n360 días anteriores  %+d" % [recent, previous]
+	%DemographicBalance.text = "%+d último año" % recent
 
 
 func update_body_notifications(pending: int, cemeteries: int, inaccessible: int) -> void:
@@ -286,7 +303,10 @@ func update_body_notifications(pending: int, cemeteries: int, inaccessible: int)
 
 
 func update_population(total: int) -> void:
+	_population = total
 	%PopulationValue.text = Currency.format_whole(total)
+	if _economy != null:
+		update_money(_economy.money)
 
 
 func update_population_age_counts(counts: PackedInt32Array) -> void:
@@ -311,7 +331,19 @@ func update_wellbeing(percent: int) -> void:
 
 func update_unemployment(total: int) -> void:
 	_unemployment_stat.text = str(total)
-	$Notifications.update_job_shortage(maxi(0, -total))
+	var jobs_label: Label = %JobsBadgeValue
+	jobs_label.text = str(total)
+	if total < 0:
+		jobs_label.add_theme_color_override(&"font_color", Color("#A62C22"))
+		jobs_label.add_theme_constant_override(&"outline_size", 3)
+	else:
+		jobs_label.remove_theme_color_override(&"font_color")
+		jobs_label.remove_theme_constant_override(&"outline_size")
+
+
+func update_housing_vacancies(total: int) -> void:
+	%HousingBadge.visible = total > 0
+	%HousingBadgeValue.text = str(total)
 
 
 func update_negative_balances_yesterday(total: int, families: Array[Dictionary]) -> void:
@@ -380,38 +412,153 @@ func _toggle_population_ages(expanded: bool) -> void:
 
 func update_money(amount: int) -> void:
 	%MoneyValue.text = BalanceText.format_balance(_hud, amount, true)
-	for button in _build_buttons:
-		button.disabled = amount < _economy.indexed_price(Building.CONSTRUCTION_COST)
-	%ParkTool.disabled = amount < _economy.indexed_price(Park.CONSTRUCTION_COST)
-	for kind in _security_build_buttons:
-		var button := _security_build_buttons[kind]
-		var cost := _economy.indexed_price(Building.construction_cost(kind))
-		var title := _security_build_titles[kind]
-		button.disabled = amount < cost
-		button.text = "%s  %s" % [title, Currency.format_amount(cost)]
-		button.tooltip_text = "Saldo insuficiente para construir." if button.disabled else "Pulsa R para girar el módulo."
-	%CentralBankTool.disabled = _has_central_bank or amount < _central_bank_cost()
-	if _has_central_bank:
-		%CentralBankTool.tooltip_text = "Ya hay un Banco Central en la ciudad."
-	elif %CentralBankTool.disabled:
-		%CentralBankTool.tooltip_text = "Saldo insuficiente para construir el Banco Central."
-	else:
-		%CentralBankTool.tooltip_text = "Desbloquea Economía. Pulsa R para girar el módulo."
+	for id in _build_cards:
+		if id == CatalogTool.TRAM:
+			continue
+		var card: Button = _build_cards[id]
+		var cost := _economy.indexed_price(card.get_meta("base_cost"))
+		var title: String = card.get_meta("title")
+		var detail: String = card.get_meta("detail")
+		var already_built: bool = id == Building.Kind.CENTRAL_BANK and _has_central_bank
+		var population_locked: bool = id == Building.Kind.RESIDENTIAL \
+			and _population < Building.MEDIUM_DENSITY_MIN_POPULATION
+		if population_locked:
+			detail = "Bloqueada · %d/%d hab." % [_population, Building.MEDIUM_DENSITY_MIN_POPULATION]
+		card.text = "%s\n%s · %s" % [title, detail, Currency.format_amount(cost)]
+		card.disabled = already_built or population_locked or amount < cost
+		var description: String = card.get_meta("description")
+		if already_built:
+			description = "Ya hay un Banco Central en la ciudad."
+		elif population_locked:
+			description = "Requiere al menos %d habitantes. Población actual: %d/%d." % [
+				Building.MEDIUM_DENSITY_MIN_POPULATION, _population, Building.MEDIUM_DENSITY_MIN_POPULATION,
+			]
+		elif card.disabled:
+			description = "Saldo insuficiente para construir."
+		card.tooltip_text = "%s · %s\n%s" % [title, Currency.format_amount(cost), description]
 
 
-func _central_bank_cost() -> int:
-	return _economy.indexed_price(Building.construction_cost(Building.Kind.CENTRAL_BANK))
+func _create_build_catalog() -> void:
+	for category in BUILD_CATALOG:
+		var button := Button.new()
+		button.text = category
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.custom_minimum_size.y = 34
+		button.add_theme_font_size_override("font_size", 16)
+		button.theme_type_variation = &"BuildSelectionButton"
+		button.toggle_mode = true
+		button.pressed.connect(_select_build_category.bind(_build_categories.size()))
+		%BuildCategories.add_child(button)
+		_build_categories.append(button)
+		for id in BUILD_CATALOG[category]:
+			var entry: Array = BUILD_CATALOG[category][id]
+			_add_build_card(id, entry[0], entry[1])
+	%BuildSearch.text_changed.connect(_filter_build_cards)
+	%BuildSearch.text_submitted.connect(_focus_first_build_result)
+	_filter_build_cards("")
 
 
-func _add_security_build_button(tab: Control, kind: Building.Kind, title: String) -> void:
-	var button := Button.new()
-	button.text = title
-	button.custom_minimum_size.y = 44
-	button.icon = _make_swatch(Building.COLORS[kind])
-	button.pressed.connect(build_requested.emit.bind(kind))
-	tab.add_child(button)
-	_security_build_buttons[kind] = button
-	_security_build_titles[kind] = title
+func _add_build_card(id: int, title: String, thumbnail: Texture2D) -> void:
+	var card := Button.new()
+	card.theme_type_variation = &"BuildSelectionButton"
+	card.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	card.custom_minimum_size.y = 58
+	card.add_theme_font_size_override("font_size", 17)
+	card.clip_text = true
+	card.toggle_mode = true
+	card.icon = thumbnail
+	card.expand_icon = true
+	card.add_theme_constant_override("icon_max_width", 52)
+	card.add_theme_constant_override("h_separation", 12)
+	var detail := "1 casilla"
+	var description := "Pulsa R para girar el módulo."
+	var base_cost := 0
+	var color := Color.WHITE
+	match id:
+		CatalogTool.TRAM:
+			detail = "Trazar una línea"
+			description = "Marca el origen y las paradas con clics. Pulsa Finalizar línea o Intro para confirmar. Esc para cancelar."
+			color = TramLine.TRACK_COLOR
+			card.toggled.connect(_on_tram_toggled)
+		CatalogTool.STREET:
+			base_cost = CobblestoneStreet.CONSTRUCTION_COST
+			description = "Los tramos vecinos se conectan automáticamente. Los peatones caminan un 20 % más rápido."
+			color = CobblestoneStreet.COLOR
+			card.pressed.connect(cobblestone_street_requested.emit)
+		CatalogTool.PARK:
+			base_cost = Park.CONSTRUCTION_COST
+			description = "Coloca un parque con césped, árboles y flores."
+			color = Park.COLOR
+			card.pressed.connect(park_requested.emit)
+		_:
+			var kind := id as Building.Kind
+			base_cost = Building.construction_cost(kind)
+			color = Building.COLORS[kind]
+			if Building.is_security_module(kind):
+				detail = "Módulo de seguridad"
+			if kind == Building.Kind.CENTRAL_BANK:
+				description = "Desbloquea Economía. Pulsa R para girar el módulo."
+			card.pressed.connect(build_requested.emit.bind(kind))
+	card.text = "%s\n%s" % [title, detail]
+	card.tooltip_text = description
+	card.set_meta("title", title)
+	card.set_meta("base_cost", base_cost)
+	card.set_meta("detail", detail)
+	card.set_meta("description", description)
+	var swatch := TextureRect.new()
+	card.add_child(swatch)
+	swatch.texture = _make_swatch(color)
+	swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	swatch.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	swatch.offset_left = -27.0
+	swatch.offset_right = -11.0
+	swatch.offset_top = -8.0
+	swatch.offset_bottom = 8.0
+	%BuildEntries.add_child(card)
+	_build_cards[id] = card
+
+
+func _select_build_category(index: int) -> void:
+	var changed := _build_category != index
+	_build_category = index
+	%BuildSearch.clear()
+	_filter_build_cards("")
+	if changed:
+		build_tab_changed.emit(index)
+
+
+func _focus_first_build_result(_query: String) -> void:
+	for card: Button in _build_cards.values():
+		if card.visible and not card.disabled:
+			card.grab_focus()
+			return
+
+
+func _filter_build_cards(query: String) -> void:
+	var terms := _normalize_build_query(query).split(" ", false)
+	var count := 0
+	var index := 0
+	for category in BUILD_CATALOG:
+		_build_categories[index].set_pressed_no_signal(terms.is_empty() and index == _build_category)
+		for id in BUILD_CATALOG[category]:
+			var card: Button = _build_cards[id]
+			var searchable := _normalize_build_query("%s %s" % [card.get_meta("title"), category])
+			var matches := index == _build_category if terms.is_empty() else true
+			for term in terms:
+				if not searchable.contains(term):
+					matches = false
+					break
+			card.visible = matches
+			count += int(matches)
+		index += 1
+	%BuildNoResults.visible = count == 0
+	%EntryScroll.scroll_vertical = 0
+	if not $BuildMenuIdleTimer.is_stopped():
+		$BuildMenuIdleTimer.start()
+
+
+func _normalize_build_query(value: String) -> String:
+	return value.strip_edges().to_lower().replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u").replace("ü", "u")
 
 
 func update_day(day: int, month: int, year: int) -> void:
@@ -539,11 +686,6 @@ func bind_economy(economy: CityEconomy) -> void:
 
 
 func refresh_economy() -> void:
-	var cost := _economy.indexed_price(Building.CONSTRUCTION_COST)
-	for index in _build_buttons.size():
-		_build_buttons[index].text = "%s  %s" % [_build_button_titles[index], Currency.format_amount(cost)]
-	%ParkTool.text = "Parque  %s" % Currency.format_amount(_economy.indexed_price(Park.CONSTRUCTION_COST))
-	%CentralBankTool.text = "Banco Central  %s" % Currency.format_amount(_central_bank_cost())
 	update_money(_economy.money)
 	_economy_panel.refresh()
 	_tram_panel.refresh()
@@ -628,6 +770,10 @@ func refresh_citizen_panel() -> void:
 	_citizen_panel.refresh()
 
 
+func configure_citizen_panel(read_household: Callable) -> void:
+	_citizen_panel.configure(read_household, $BuildControls)
+
+
 func refresh_building_residents() -> void:
 	_building_panel.refresh_residents()
 
@@ -641,6 +787,10 @@ func update_building_details(building: Building, rent_rate: int, wage: int) -> v
 
 
 func covers_pointer(viewport_position: Vector2) -> bool:
+	var badge: Control = %PopulationBadge
+	var badge_position := badge.get_global_transform().affine_inverse() * viewport_position
+	if badge.is_visible_in_tree() and Rect2(Vector2.ZERO, badge.size).has_point(badge_position):
+		return true
 	for index in _hud_buttons.size():
 		if _hud_card_rect(index).has_point(viewport_position):
 			return true
@@ -713,7 +863,7 @@ func _open_build_menu() -> void:
 	if not _construction_mode_active:
 		$BuildMenuIdleTimer.start()
 	if had_focus:
-		%BuildTabs.get_tab_bar().grab_focus()
+		_build_categories[_build_category].grab_focus()
 
 
 func _collapse_build_menu() -> void:
@@ -726,46 +876,15 @@ func _collapse_build_menu() -> void:
 
 
 func _set_build_menu_expanded(expanded: bool) -> void:
+	$BuildControls/Content.visible = expanded
+	$BuildControls/ConstructionButton.visible = not expanded
+	_resize_build_menu()
+
+
+func _resize_build_menu() -> void:
 	var panel: PanelContainer = $BuildControls
-	var content: Control = $BuildControls/Content
-	var button: Button = $BuildControls/ConstructionButton
-	var previous_size := panel.size * panel.scale
-	var changed := content.visible != expanded
-	if _build_menu_tween != null:
-		_build_menu_tween.kill()
-	panel.scale = Vector2.ONE
-	content.modulate.a = 1.0
-	button.modulate.a = 1.0
-	if not changed:
-		return
-
-	content.visible = expanded
-	button.visible = not expanded
+	panel.custom_minimum_size.x = minf(760.0, get_viewport().get_visible_rect().size.x - 32.0) if $BuildControls/Content.visible else 0.0
 	panel.reset_size()
-
-	var incoming: Control = content if expanded else button
-	panel.pivot_offset = Vector2(panel.size.x * 0.5, panel.size.y)
-	panel.scale = previous_size / panel.size
-	incoming.modulate.a = 0.0
-	_build_menu_tween = create_tween().set_parallel().set_ignore_time_scale(true)
-	_build_menu_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-	_build_menu_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	_build_menu_tween.tween_property(panel, "scale", Vector2.ONE, BUILD_MENU_TRANSITION_SECONDS)
-	_build_menu_tween.tween_property(incoming, "modulate:a", 1.0, BUILD_MENU_TRANSITION_SECONDS * 0.5) \
-		.set_delay(BUILD_MENU_TRANSITION_SECONDS * 0.5)
-
-
-func _on_build_tab_changed(tab: int) -> void:
-	if not $BuildMenuIdleTimer.is_stopped():
-		$BuildMenuIdleTimer.start()
-	build_tab_changed.emit(tab)
-
-func _request_build(kind_index: int) -> void:
-	build_requested.emit(kind_index as Building.Kind)
-
-
-func _request_park() -> void:
-	park_requested.emit()
 
 
 func set_build_cost_preview(pointer: Vector2, cost: int) -> void:
@@ -787,13 +906,17 @@ func set_build_cost_preview(pointer: Vector2, cost: int) -> void:
 	panel.position = (pointer + offset).clamp(Vector2.ZERO, (viewport_size - panel.size).max(Vector2.ZERO))
 
 
-func set_build_capacity_hint(placing: bool, kind: Building.Kind) -> void:
+func set_build_capacity_hint(placing: bool, kind: Building.Kind, placing_street := false, placing_park := false) -> void:
 	var hint: Label = %BuildCapacityHint
 	var message := ""
-	if placing:
+	if placing_street:
+		message = "Arrastra desde una calle existente para ampliarla. Los tramos se conectan automáticamente."
+	elif placing:
 		match kind:
 			Building.Kind.RESIDENTIAL:
-				message = "Cada módulo de vivienda admite %d familias." % Residential.CAPACITY
+				message = "Cada módulo de vivienda de densidad media admite %d familias." % Residential.CAPACITY
+			Building.Kind.LOW_DENSITY_RESIDENTIAL:
+				message = "Cada vivienda de baja densidad admite una familia."
 			Building.Kind.INDUSTRIAL:
 				message = "Cada módulo de industria ofrece %d puestos de trabajo." % Industry.JOB_CAPACITY
 			Building.Kind.COMMERCIAL:
@@ -804,37 +927,34 @@ func set_build_capacity_hint(placing: bool, kind: Building.Kind) -> void:
 				message = "Cada módulo admite %d cuerpos y ofrece %d puestos por turno." % [
 					Cemetery.BODIES_PER_MODULE, Cemetery.WORKERS_PER_SHIFT,
 				]
+	for id in _build_cards:
+		if id == CatalogTool.TRAM:
+			continue
+		var card: Button = _build_cards[id]
+		card.set_pressed_no_signal(
+			(placing_street and id == CatalogTool.STREET)
+			or (placing and not placing_street and id == kind)
+			or (placing_park and id == CatalogTool.PARK)
+		)
 	if hint.text == message:
 		return
 	hint.text = message
+	hint.tooltip_text = message
 	hint.visible = not message.is_empty()
 	$BuildControls.reset_size.call_deferred()
 
 
 func set_tram_active(active: bool) -> void:
-	%TramTool.set_pressed_no_signal(active)
+	_build_cards[CatalogTool.TRAM].set_pressed_no_signal(active)
 	set_tram_prompt("Elige el origen" if active else "Tranvía")
 
 
 func set_tram_prompt(prompt: String) -> void:
-	%TramTool.text = prompt
+	_build_cards[CatalogTool.TRAM].text = "Tranvía\n%s" % ("Trazar una línea" if prompt == "Tranvía" else prompt)
 
 
 func _on_tram_toggled(enabled: bool) -> void:
 	tram_toggled.emit(enabled)
-
-
-func set_street_active(active: bool) -> void:
-	%StreetTool.set_pressed_no_signal(active)
-	set_street_prompt("Elige el origen" if active else "Calle peatonal")
-
-
-func set_street_prompt(prompt: String) -> void:
-	%StreetTool.text = prompt
-
-
-func _on_street_toggled(enabled: bool) -> void:
-	street_toggled.emit(enabled)
 
 
 func set_bulldozer_active(active: bool) -> void:

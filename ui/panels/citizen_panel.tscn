@@ -9,6 +9,7 @@ region = Rect2(144, 0, 24, 24)
 
 [node name="CitizenPanel" type="PanelContainer"]
 visible = false
+custom_minimum_size = Vector2(344, 0)
 mouse_force_pass_scroll_events = false
 script = ExtResource("1_panel")
 
@@ -39,7 +40,12 @@ theme_type_variation = &"HUDButton"
 icon = SubResource("InspectorClose")
 icon_alignment = 1
 
-[node name="CitizenDetails" type="RichTextLabel" parent="Details"]
+[node name="CitizenActivity" type="Label" parent="Details"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+
+[node name="CitizenBalance" type="RichTextLabel" parent="Details"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
@@ -48,53 +54,70 @@ bbcode_enabled = true
 fit_content = true
 scroll_active = false
 
-[node name="Food" type="VBoxContainer" parent="Details"]
+[node name="Scroll" type="ScrollContainer" parent="Details"]
+unique_name_in_owner = true
 layout_mode = 2
-theme_override_constants/separation = 5
+mouse_force_pass_scroll_events = false
+horizontal_scroll_mode = 0
 
-[node name="Caption" type="HBoxContainer" parent="Details/Food"]
+[node name="Body" type="VBoxContainer" parent="Details/Scroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Wellbeing" type="PanelContainer" parent="Details/Scroll/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"CompactPanelGroup"
+
+[node name="Rows" type="VBoxContainer" parent="Details/Scroll/Body/Wellbeing"]
 layout_mode = 2
 
-[node name="FoodLabel" type="Label" parent="Details/Food/Caption"]
+[node name="WellbeingToggle" type="Button" parent="Details/Scroll/Body/Wellbeing/Rows"]
+unique_name_in_owner = true
+layout_mode = 2
+toggle_mode = true
+text_overrun_behavior = 3
+text = "▸ Bienestar"
+alignment = 0
+
+[node name="WellbeingContent" type="VBoxContainer" parent="Details/Scroll/Body/Wellbeing/Rows"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="Food" type="HBoxContainer" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent"]
+layout_mode = 2
+
+[node name="FoodLabel" type="Label" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent/Food"]
 layout_mode = 2
 size_flags_horizontal = 3
 text = "Alimentación de hoy"
 
-[node name="FoodStatus" type="Label" parent="Details/Food/Caption"]
+[node name="FoodStatus" type="Label" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent/Food"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"StatLabel"
 
-[node name="FoodMeter" type="ProgressBar" parent="Details/Food"]
-unique_name_in_owner = true
-layout_mode = 2
-custom_minimum_size = Vector2(0, 8)
-mouse_filter = 2
-theme_type_variation = &"HudWellbeingMeter"
-max_value = 1.0
-step = 1.0
-show_percentage = false
-accessibility_name = "Alimentación de hoy"
-
-[node name="Health" type="VBoxContainer" parent="Details"]
+[node name="Health" type="VBoxContainer" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent"]
 layout_mode = 2
 theme_override_constants/separation = 5
 
-[node name="Caption" type="HBoxContainer" parent="Details/Health"]
+[node name="Caption" type="HBoxContainer" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent/Health"]
 layout_mode = 2
 
-[node name="HealthLabel" type="Label" parent="Details/Health/Caption"]
+[node name="HealthLabel" type="Label" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent/Health/Caption"]
 layout_mode = 2
 size_flags_horizontal = 3
 text = "Salud"
 
-[node name="HealthStatus" type="Label" parent="Details/Health/Caption"]
+[node name="HealthStatus" type="Label" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent/Health/Caption"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"StatLabel"
 text = "100 / 100"
 
-[node name="HealthMeter" type="ProgressBar" parent="Details/Health"]
+[node name="HealthMeter" type="ProgressBar" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent/Health"]
 unique_name_in_owner = true
 layout_mode = 2
 custom_minimum_size = Vector2(0, 8)
@@ -106,20 +129,155 @@ value = 100.0
 show_percentage = false
 accessibility_name = "Salud"
 
-[node name="Record" type="VBoxContainer" parent="Details"]
+[node name="Leisure" type="VBoxContainer" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="Caption" type="HBoxContainer" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent/Leisure"]
+layout_mode = 2
+
+[node name="LeisureLabel" type="Label" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent/Leisure/Caption"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Ocio"
+
+[node name="LeisureStatus" type="Label" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent/Leisure/Caption"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StatLabel"
+text = "100 / 100"
+
+[node name="LeisureMeter" type="ProgressBar" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent/Leisure"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 8)
+mouse_filter = 2
+theme_type_variation = &"HudWellbeingMeter"
+max_value = 100.0
+step = 1.0
+value = 100.0
+show_percentage = false
+accessibility_name = "Ocio"
+
+[node name="Energy" type="VBoxContainer" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="Caption" type="HBoxContainer" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent/Energy"]
+layout_mode = 2
+
+[node name="EnergyLabel" type="Label" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent/Energy/Caption"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Energía"
+
+[node name="EnergyStatus" type="Label" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent/Energy/Caption"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StatLabel"
+text = "100 / 100"
+
+[node name="EnergyMeter" type="ProgressBar" parent="Details/Scroll/Body/Wellbeing/Rows/WellbeingContent/Energy"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 8)
+mouse_filter = 2
+theme_type_variation = &"HudWellbeingMeter"
+max_value = 100.0
+step = 1.0
+value = 100.0
+show_percentage = false
+accessibility_name = "Energía"
+
+[node name="Work" type="PanelContainer" parent="Details/Scroll/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"CompactPanelGroup"
+
+[node name="Rows" type="VBoxContainer" parent="Details/Scroll/Body/Work"]
+layout_mode = 2
+
+[node name="WorkToggle" type="Button" parent="Details/Scroll/Body/Work/Rows"]
+unique_name_in_owner = true
+layout_mode = 2
+toggle_mode = true
+text_overrun_behavior = 3
+text = "▸ Trabajo"
+alignment = 0
+
+[node name="WorkContent" type="VBoxContainer" parent="Details/Scroll/Body/Work/Rows"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
 
-[node name="Title" type="Label" parent="Details/Record"]
-layout_mode = 2
-text = "Antecedentes"
-
-[node name="RecordDetails" type="Label" parent="Details/Record"]
+[node name="WorkDetails" type="Label" parent="Details/Scroll/Body/Work/Rows/WorkContent"]
 unique_name_in_owner = true
 layout_mode = 2
+autowrap_mode = 3
 
-[node name="RecordMeter" type="ProgressBar" parent="Details/Record"]
+[node name="WorkLink" type="Button" parent="Details/Scroll/Body/Work/Rows/WorkContent"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Ver lugar de trabajo"
+
+[node name="Household" type="PanelContainer" parent="Details/Scroll/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"CompactPanelGroup"
+
+[node name="Rows" type="VBoxContainer" parent="Details/Scroll/Body/Household"]
+layout_mode = 2
+
+[node name="HouseholdToggle" type="Button" parent="Details/Scroll/Body/Household/Rows"]
+unique_name_in_owner = true
+layout_mode = 2
+toggle_mode = true
+text_overrun_behavior = 3
+text = "▸ Hogar y familia"
+alignment = 0
+
+[node name="HouseholdContent" type="VBoxContainer" parent="Details/Scroll/Body/Household/Rows"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="HouseholdDetails" type="Label" parent="Details/Scroll/Body/Household/Rows/HouseholdContent"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+
+[node name="HouseholdLink" type="Button" parent="Details/Scroll/Body/Household/Rows/HouseholdContent"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Ver vivienda"
+
+[node name="Record" type="PanelContainer" parent="Details/Scroll/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"CompactPanelGroup"
+
+[node name="Rows" type="VBoxContainer" parent="Details/Scroll/Body/Record"]
+layout_mode = 2
+
+[node name="RecordToggle" type="Button" parent="Details/Scroll/Body/Record/Rows"]
+unique_name_in_owner = true
+layout_mode = 2
+toggle_mode = true
+text_overrun_behavior = 3
+text = "▸ Antecedentes"
+alignment = 0
+
+[node name="RecordContent" type="VBoxContainer" parent="Details/Scroll/Body/Record/Rows"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="RecordDetails" type="Label" parent="Details/Scroll/Body/Record/Rows/RecordContent"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+
+[node name="RecordMeter" type="ProgressBar" parent="Details/Scroll/Body/Record/Rows/RecordContent"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 8)
 layout_mode = 2

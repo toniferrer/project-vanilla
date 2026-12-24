@@ -2,9 +2,23 @@ extends PanelContainer
 
 const BalanceText := preload("res://ui/balance_text.gd")
 const CityLaws := preload("res://laws/city_laws.gd")
+const INFORMATIONAL_BALANCE_IDS := [
+	CityLaws.MINOR_RENT_EXEMPTION,
+	CityLaws.SOCIAL_RENT_EXEMPTION,
+]
 
 var _balance_laws: CityLaws
 var _law_balance_rows: Dictionary = {}
+
+
+static func net_cash_total(transport: int, rent: int, law_balances: Dictionary) -> int:
+	var total := transport + rent
+	for id in law_balances:
+		# Los alquileres ya están en `rent` y las exenciones no movieron caja.
+		if id in CityLaws.RENT_LAWS or id in INFORMATIONAL_BALANCE_IDS:
+			continue
+		total += int(law_balances[id])
+	return total
 
 
 func bind_laws(laws: CityLaws) -> void:
@@ -19,7 +33,7 @@ func bind_laws(laws: CityLaws) -> void:
 			table.add_child(cell)
 			cell.hide()
 		title.text = CityLaws.BALANCE_LABELS[id]
-		if id == CityLaws.MINOR_RENT_EXEMPTION:
+		if id in [CityLaws.MINOR_RENT_EXEMPTION, CityLaws.SOCIAL_RENT_EXEMPTION]:
 			title.mouse_filter = Control.MOUSE_FILTER_PASS
 			title.tooltip_text = "Importe que la ciudad dejó de cobrar. Ya está descontado del alquiler de vivienda."
 		_law_balance_rows[id] = [title, today, yesterday]
@@ -27,6 +41,10 @@ func bind_laws(laws: CityLaws) -> void:
 
 func update_daily_balances(transport: int, rent: int, transport_yesterday: int, rent_yesterday: int,
 		laws_today: Dictionary, laws_yesterday: Dictionary) -> void:
+	var total_today := net_cash_total(transport, rent, laws_today)
+	var total_yesterday := net_cash_total(transport_yesterday, rent_yesterday, laws_yesterday)
+	%TotalToday.text = "[b]%s[/b]" % BalanceText.format_balance(self, total_today, true, true)
+	%TotalYesterday.text = "[b]%s[/b]" % BalanceText.format_balance(self, total_yesterday, true, true)
 	%TransportToday.text = BalanceText.format_balance(self, transport, true, true)
 	%TransportYesterday.text = BalanceText.format_balance(self, transport_yesterday, true, true)
 	for id in _law_balance_rows:

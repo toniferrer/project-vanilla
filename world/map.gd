@@ -29,6 +29,7 @@ const BUILDING_SCRIPTS := [
 	preload("res://buildings/security_fence.gd"),
 	preload("res://buildings/security_light.gd"),
 	Cemetery,
+	preload("res://buildings/low_density_residential.gd"),
 ]
 const PedestrianShader := preload("res://inhabitants/pedestrian.gdshader")
 const PedestrianAtlas := preload("res://inhabitants/pedestrian_atlas.png")
@@ -38,13 +39,15 @@ const CITIZEN_HIGHLIGHT_COLOR := Color("#8de9ff")
 const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const Trails := preload("res://world/transport/walking_trails.gd")
 const TramLine := preload("res://world/transport/tram_line.gd")
-const PedestrianStreet := preload("res://world/transport/pedestrian_street.gd")
+const CobblestoneStreet := preload("res://world/transport/cobblestone_street.gd")
 const CityEconomy := preload("res://world/economy/city_economy.gd")
 const Currency := preload("res://world/economy/currency.gd")
 const GlassTheme := preload("res://ui/glass_theme.tres")
 const CityLaws := preload("res://laws/city_laws.gd")
 const Park := preload("res://buildings/park.gd")
 const BuildTool := preload("res://world/construction/build_tool.gd")
+const MapCamera := preload("res://world/map_camera.gd")
+const IsometricBuildings := preload("res://world/isometric_buildings.gd")
 const DemolitionTool := preload("res://world/construction/demolition_tool.gd")
 const DAY_DURATION := SaveGames.DAY_DURATION
 const DAYS_PER_MONTH := 30
@@ -63,8 +66,6 @@ const TRAIL_SAMPLE_BACKLOG := 2048
 const NIGHT_LIGHT := Color(0.38, 0.46, 0.68)
 const DAWN_LIGHT := Color(0.98, 0.80, 0.65)
 const DUSK_LIGHT := Color(1.0, 0.73, 0.53)
-const SHADOW_DIRECTION := Vector2(0.65, 0.76)
-const SHADOW_FEATHER := 3
 const MIN_LINE_LENGTH := 20.0
 const MAX_TRAM_TURN := PI / 6.0
 const COURTYARD_TREE_SPACING := 24.0
@@ -72,8 +73,9 @@ const COURTYARD_TREE_MARGIN := 8.0
 const LINE_NODE_SNAP_RADIUS := 16.0
 const LINE_NODE_CELL_SIZE := 64.0
 const BUILD_GRID_COLOR := Color(0.24, 0.31, 0.40, 0.28)
+const CONSTRUCTION_BORDER := 2.0 * BuildTool.GRID_SPACING
 
-enum LineTool { NONE, TRAM, STREET }
+enum LineTool { NONE, TRAM }
 
 enum DeathCause { NATURAL, AGE_LIMIT, HEALTH, MURDER, EXECUTION }
 
@@ -107,9 +109,13 @@ class PedestrianBatch:
 		if count == mesh.instance_count:
 			var capacity := maxi(INITIAL_CAPACITY, count * 2)
 			buffer.resize(capacity * STRIDE)
+			var basis := MapCamera.UNPROJECT
 			for index in range(count, capacity):
-				buffer[index * STRIDE] = 1.0
-				buffer[index * STRIDE + 5] = 1.0
+				var start := index * STRIDE
+				buffer[start] = basis.x.x
+				buffer[start + 1] = basis.y.x
+				buffer[start + 4] = basis.x.y
+				buffer[start + 5] = basis.y.y
 			mesh.instance_count = capacity
 		var offset := count * STRIDE
 		buffer[offset + 3] = point.x
@@ -129,6 +135,7 @@ class PedestrianBatch:
 
 
 var _line_tool := LineTool.NONE
+var _construction_bounds: Rect2
 var _line_points := PackedVector2Array()
 var _line_markers := PackedInt32Array()
 var _line_preview_destination := Vector2.ZERO
@@ -140,19 +147,13 @@ var _factory_entrances: Array[Industry] = []
 var _shop_entrances: Array[Commerce] = []
 var _line_node_cells: Dictionary[LineTool, Dictionary] = {}
 var _has_central_bank := false
+var _population := 0
 var _courtyard_lawn: Array[Rect2] = []
 var _courtyard_geometry_dirty := true
-var _courtyard_canopies := PackedVector2Array()
-var _shadow_minute := -1
 var _headlight_daylight := -1.0
 var _overview := false
 var _pedestrian_material: ShaderMaterial
-var _resident_batch: PedestrianBatch
-var _arrival_batch: PedestrianBatch
-var _shadow_offset := Vector2.ZERO
-var _building_shadow: Texture2D
-var _tree_shadow: Texture2D
-var _shelter_shadow: Texture2D
+var _pedestrian_batch: PedestrianBatch
 var _selected_building: Building
 var _selected_citizen: Building.Inhabitant
 var _day := 1
@@ -179,7 +180,7 @@ var _walking_tick := 0
 var _resident_wait_deadlines: Dictionary[Building.Inhabitant, float] = {}
 var _resident_wait_batches: Dictionary[int, Dictionary] = {}
 var _residents_waiting_at_home: Dictionary[Building.Inhabitant, bool] = {}
-var _last_sleep_route_minute := -1
+var _last_home_route_minute := -1
 var _walking_step := 0.0
 var _walking_batches: Dictionary[int, Dictionary] = {}
 var _physics_frame_start := 0
@@ -191,22 +192,21 @@ var _economy := CityEconomy.new(_laws)
 var _tram_maintenance_today := 0
 var _routes := Routes.new(Building.Inhabitant.RADIUS, 0.1, 8.0 * BuildTool.GRID_SPACING)
 var _track_routes := Routes.new(TramLine.CLEARANCE)
-var _street_routes := Routes.new(PedestrianStreet.STREET_WIDTH / 2.0, 0.0)
 
 @onready var _buildings: Node2D = $Buildings
+@onready var _isometric: IsometricBuildings = $IsometricBuildings
 @onready var _ui := $GameUI
 @onready var _citizen_highlight: Node2D = $CitizenHighlight
 @onready var _ground: Polygon2D = $Ground
 @onready var _courtyards: Node2D = $Courtyards
 @onready var _parks: Node2D = $Courtyards/Parks
 @onready var _courtyard_trees: Node2D = $CourtyardTrees
-@onready var _city_shadows: Node2D = $CityShadows
 @onready var _build_grid: Node2D = $BuildGrid
 @onready var _demolition_tool: DemolitionTool = $DemolitionPreview
 @onready var _daylight: CanvasModulate = $Daylight
 @onready var _trails: Trails = $WalkingTrails
 @onready var _tram_lines: Node2D = $TramLines
-@onready var _pedestrian_streets: Node2D = $PedestrianStreets
+@onready var _cobblestone_streets: Node2D = $CobblestoneStreets
 @onready var _line_draft: Line2D = $LineDraft
 @onready var _line_preview: Line2D = $LinePreview
 @onready var _line_origin: Polygon2D = $LineOrigin
@@ -225,25 +225,24 @@ func _ready() -> void:
 	var building_template := BuildingScene.instantiate() as Building
 	_square = building_template.polygon
 	_building_material = building_template.material
-	_demolition_tool.configure([_buildings, _parks], _pedestrian_streets, _tram_lines, $Camera2D,
-		_demolishable_module_at, _routes.street_near, _ui.covers_pointer)
+	_demolition_tool.configure([_buildings, _parks], _isometric.streets.modules_in_area, _tram_lines, $MapCamera,
+		_demolishable_module_at, _ui.covers_pointer)
+	_demolition_tool.targets_changed.connect(_isometric.set_demolition_targets)
 	var ground_corners := _ground.polygon
 	var grid_bounds := Rect2(ground_corners[0], ground_corners[2] - ground_corners[0])
-	_setup_pedestrian_batches(grid_bounds)
-	_build_grid.draw.connect(_draw_build_grid.bind(grid_bounds))
+	_construction_bounds = grid_bounds.grow(-CONSTRUCTION_BORDER)
+	_isometric.add_boundary_fence(grid_bounds, _external_connection.position.x)
+	_setup_pedestrian_batch(grid_bounds)
+	_build_grid.draw.connect(_draw_build_grid.bind(_construction_bounds))
 	_courtyards.draw.connect(_draw_courtyards.bind(grid_bounds))
 	_courtyard_trees.draw.connect(_draw_courtyard_trees)
-	_building_shadow = _make_shadow_texture(Vector2i(_square[2] - _square[0]), 3.0)
-	_tree_shadow = _make_shadow_texture(Vector2i(12, 12), 6.0)
-	_shelter_shadow = _make_shadow_texture(Vector2i(22, 6), 2.0)
-	_city_shadows.draw.connect(_draw_city_shadows)
 	_line_snap_marker.draw.connect(_draw_line_snap_marker)
 	_routes.bounds = Rect2(_ground.to_global(ground_corners[0]), ground_corners[2] - ground_corners[0]).grow(-Building.Inhabitant.RADIUS)
 	_police.routes.bounds = _routes.bounds
 	_trails.bounds = Rect2(_trails.to_local(_ground.to_global(ground_corners[0])), ground_corners[2] - ground_corners[0])
 	_trails.lifetime = DAY_DURATION * Trails.LIFETIME_DAYS
-	_track_routes.bounds = Rect2(_ground.to_global(ground_corners[0]), ground_corners[2] - ground_corners[0]).grow(-TramLine.CLEARANCE)
-	_street_routes.bounds = Rect2(_ground.to_global(ground_corners[0]), ground_corners[2] - ground_corners[0]).grow(-PedestrianStreet.STREET_WIDTH / 2.0)
+	var world_construction_bounds := _ground.global_transform * _construction_bounds
+	_track_routes.bounds = world_construction_bounds.grow(-TramLine.CLEARANCE)
 	_economy.money_changed.connect(_ui.update_money)
 	_economy.daily_income_changed.connect(_update_daily_balances)
 	_economy.population_changed.connect(_update_population)
@@ -265,9 +264,12 @@ func _ready() -> void:
 	_ui.building_panel_closed.connect(_clear_building_selection)
 	_ui.building_residents_requested.connect(_load_building_residents)
 	_ui.citizen_changed.connect(_select_citizen)
+	_ui.citizen_building_requested.connect(_show_citizen_building)
+	_ui.configure_citizen_panel(_citizen_household_names)
 	_ui.negative_family_selected.connect(_show_negative_family)
 	_citizen_highlight.draw.connect(_draw_citizen_highlight)
-	_build_tool.configure(building_template, _ui.covers_pointer, _can_place, _can_place_park, _parks)
+	_build_tool.configure(building_template, _ui.covers_pointer, _can_place, _can_place_park, _parks,
+		_can_place_cobblestone_street, _isometric)
 	get_window().focus_exited.connect(_cancel_build_drag)
 	get_window().focus_exited.connect(_demolition_tool.clear_preview)
 	building_template.free()
@@ -278,8 +280,8 @@ func _ready() -> void:
 		_ui.hide()
 		_ui.set_process_unhandled_input(false)
 		$LoadingScreen.show()
-		$Camera2D.set_process(false)
-		$Camera2D.set_process_unhandled_input(false)
+		$MapCamera.set_process(false)
+		$MapCamera.set_process_unhandled_input(false)
 		# Dibuja la pantalla antes de restaurar los datos de la ciudad.
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -300,8 +302,8 @@ func _ready() -> void:
 		$LoadingScreen.hide()
 		_ui.show()
 		_ui.set_process_unhandled_input(true)
-		$Camera2D.set_process(true)
-		$Camera2D.set_process_unhandled_input(true)
+		$MapCamera.set_process(true)
+		$MapCamera.set_process_unhandled_input(true)
 		_update_simulation_pause()
 
 
@@ -382,6 +384,7 @@ func _physics_process(delta: float) -> void:
 	_update_arrivals(delta)
 	if previous_hour != floori(_current_hour()):
 		_try_spawn_arrival()
+		_tick_needs()
 	_update_clock()
 	_crime.tick(self)
 	_funerals.tick(self, (_day - 1) * MINUTES_PER_DAY + floori(_day_elapsed * MINUTES_PER_DAY / DAY_DURATION))
@@ -389,12 +392,15 @@ func _physics_process(delta: float) -> void:
 	_resume_walking_batch(_walking_tick, _walking_tick, true)
 
 
-func _schedule_resident_wait(resident: Building.Inhabitant, duration: float, at_home: bool,
-		wake_hour := -1.0) -> bool:
+func _tick_needs() -> void:
+	for person in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
+		if is_instance_valid(person) and not person.is_queued_for_deletion():
+			person.tick_needs()
+
+
+func _schedule_resident_wait(resident: Building.Inhabitant, duration: float, at_home: bool) -> bool:
 	if _resident_wait_deadlines.has(resident):
 		return true
-	if wake_hour >= 0.0:
-		duration = wake_hour * DAY_DURATION / HOURS_PER_DAY - _day_elapsed
 	# Conserva la fracción de paso al guardar y vence en el primer paso que la alcanza.
 	var deadline := _walking_tick + duration / _resident_wait_step
 	if deadline >= 9007199254740991.0:
@@ -433,8 +439,8 @@ func _resident_wait_remaining(resident: Building.Inhabitant, fallback: float) ->
 func _advance_resident_waits() -> void:
 	# Prepara los trayectos de quienes duermen o descansan en casa.
 	var minute := floori(_current_hour() * 60.0)
-	if minute != _last_sleep_route_minute:
-		_last_sleep_route_minute = minute
+	if minute != _last_home_route_minute:
+		_last_home_route_minute = minute
 		if minute < Building.Inhabitant.WORK_ROUTE_NIGHT_MINUTES:
 			for resident in _residents_waiting_at_home:
 				resident._queue_night_work_route()
@@ -451,12 +457,11 @@ func _advance_resident_waits() -> void:
 				resident.finish_timed_wait()
 
 
-func _defer_walking(resident: Building.Inhabitant, target: Vector2, delta: float, bedtime: float) -> bool:
+func _defer_walking(resident: Building.Inhabitant, target: Vector2, delta: float) -> bool:
 	var start := resident.global_position
 	var ticks := MIN_WALK_BATCH_TICKS * _game_speed + resident.get_instance_id() % WALK_BATCH_VARIANTS
 	var duration := ticks * delta
-	if _day_elapsed + duration >= DAY_DURATION \
-			or (_current_hour() < bedtime and _current_hour() + duration * HOURS_PER_DAY / DAY_DURATION >= bedtime):
+	if _day_elapsed + duration >= DAY_DURATION:
 		return false
 	var distance := Routes.WALK_SPEED * duration
 	if start.distance_squared_to(target) <= distance * distance:
@@ -514,7 +519,12 @@ func _age_inhabitants() -> void:
 
 
 func _update_population(total: int) -> void:
+	_population = total
 	_ui.update_population(total)
+	if total < Building.MEDIUM_DENSITY_MIN_POPULATION and _build_tool.active \
+			and not _build_tool.placing_park and not _build_tool.placing_street \
+			and _build_tool.kind == Building.Kind.RESIDENTIAL:
+		_finish_placement()
 	_queue_population_age_counts()
 
 
@@ -572,7 +582,6 @@ func _close_demographic_day() -> void:
 	for resident: Building.Inhabitant in deaths:
 		_record_death(resident, deaths[resident], false)
 	_close_orphaned_families()
-	_demographic_history.erase(_day - 2 * DAYS_PER_YEAR)
 	_update_demographic_panel()
 
 
@@ -587,7 +596,7 @@ func _review_births() -> Dictionary:
 		food += 1.0 if family.food_stock > 0 else -1.0
 		funds += signi(family.balance)
 	_birth_factors = PackedFloat32Array([
-		float(_housing_with_space().size()) / homes if homes > 0 else 0.0,
+		float(_housing_vacancies().size()) / homes if homes > 0 else 0.0,
 		food / families.size() if not families.is_empty() else 0.0,
 		funds / families.size() if not families.is_empty() else 0.0,
 		_wellbeing / 50.0 - 1.0,
@@ -625,13 +634,12 @@ func _review_births() -> Dictionary:
 
 func _update_demographic_panel() -> void:
 	var recent := 0
-	var previous := 0
-	for day: String in _demographic_history:
+	for day: String in _demographic_history.keys():
 		if _day - int(day) < DAYS_PER_YEAR:
 			recent += int(_demographic_history[day])
 		else:
-			previous += int(_demographic_history[day])
-	_ui.update_demography(_birth_index * BIRTH_RATE_MULTIPLIER, _birth_factors, recent, previous)
+			_demographic_history.erase(day)
+	_ui.update_demography(_birth_index * BIRTH_RATE_MULTIPLIER, _birth_factors, recent)
 
 
 func _annual_mortality(age: int) -> float:
@@ -681,16 +689,33 @@ func _show_negative_family(family: Building.Inhabitant.Family) -> void:
 			if resident.family != family or resident.is_queued_for_deletion() or not is_instance_valid(home) \
 					or not _building_entrances.has(home):
 				continue
-			_ui.close_citizen_panel()
-			_clear_building_selection()
-			_selected_building = home
-			_set_building_highlight(home, true)
-			$Camera2D.global_position = home.global_position
-			$Camera2D.reset_smoothing()
-			_ui.open_building_panel(family)
-			_refresh_building_details()
+			_show_citizen_building(home, family)
 			return
 	_ui.show_unavailable_family()
+
+
+func _show_citizen_building(building: Building, family: Building.Inhabitant.Family) -> void:
+	var entrance: Building = _building_entrances.get(building)
+	if not is_instance_valid(entrance) or entrance.is_queued_for_deletion():
+		return
+	_ui.close_citizen_panel()
+	_clear_building_selection()
+	_selected_building = building
+	_set_building_highlight(entrance, true)
+	$MapCamera.center_on(building.global_position)
+	_ui.open_building_panel(family)
+	_refresh_building_details()
+
+
+func _citizen_household_names(citizen: Building.Inhabitant) -> PackedStringArray:
+	var names := PackedStringArray()
+	var entrance: Building = _building_entrances.get(citizen.home_building)
+	if not is_instance_valid(entrance):
+		return names
+	for resident in _residents_at_home(entrance):
+		if resident.family == citizen.family:
+			names.append(resident.full_name)
+	return names
 
 
 
@@ -779,7 +804,7 @@ func _try_spawn_arrival() -> void:
 	if not _routes.pedestrian_step_is_clear(0, origin, origin):
 		return
 	var preferences := Routes.TransportPreferences.new(Building.Inhabitant.WALK_PREFERENCE, Building.Inhabitant.TRAM_PREFERENCE)
-	for entrance: Building in _housing_with_space():
+	for entrance: Building in _housing_vacancies():
 		var home := entrance as Residential
 		var trip := _routes.find_visit(origin, home, preferences, TramLine.MAX_FARE)
 		if trip != null:
@@ -795,13 +820,15 @@ func _try_spawn_arrival() -> void:
 			return
 
 
-func _housing_with_space() -> Array[Building]:
-	var result: Array[Building] = []
+func _housing_vacancies() -> Dictionary[Building, int]:
+	var vacancies: Dictionary[Building, int] = {}
 	var reserved := _arrival_reservations()
 	for entrance: Building in _modules_by_entrance:
-		if entrance is Residential and _family_members(entrance).size() + int(reserved.get(entrance, 0)) < entrance.group_capacity():
-			result.append(entrance)
-	return result
+		if entrance is Residential:
+			var free_slots := entrance.group_capacity() - _family_members(entrance).size() - int(reserved.get(entrance, 0))
+			if free_slots > 0:
+				vacancies[entrance] = free_slots
+	return vacancies
 
 
 func _arrival_reservations() -> Dictionary:
@@ -827,13 +854,16 @@ func _add_arriving_member(arrival: Arrival, origin: Vector2, trip: Routes.Visit 
 	var member := Building.Inhabitant.new()
 	member.family = arrival.family
 	member.color = arrival.home.color
-	member.z_index = _external_connection.z_index + 1
 	member.walked.connect(_trails.record_walk)
 	member.walked_batch.connect(_trails.record_walk_batch)
 	tram_demolished.connect(member.on_tram_demolished)
+	member.city_exit = _external_connection.arrival_position()
+	member.city_door = _external_connection.door_position()
 	add_child(member)
 	member.start_inbound(_routes, arrival.entrance, trip)
 	member.global_position = origin
+	if trip != null:
+		member.start_border_arrival()
 	member.reset_physics_interpolation()
 	arrival.members.append(member)
 	return member
@@ -895,41 +925,6 @@ func _update_clock() -> void:
 		_headlight_daylight = daylight
 		for line: TramLine in _tram_lines.get_children():
 			line.set_daylight(daylight)
-	_city_shadows.self_modulate = Color(0.13, 0.19, 0.26, 0.26 * daylight)
-	var shadow_minute := minute - posmod(minute, 5)
-	if shadow_minute != _shadow_minute:
-		_shadow_minute = shadow_minute
-		var sun_height := sin(PI * clampf((shadow_minute / 60.0 - 5.0) / 16.0, 0.0, 1.0))
-		_shadow_offset = SHADOW_DIRECTION * lerpf(15.0, 4.0, sun_height)
-		_city_shadows.queue_redraw()
-
-
-func _make_shadow_texture(size: Vector2i, radius: float) -> Texture2D:
-	var padding := Vector2i.ONE * SHADOW_FEATHER
-	var image := Image.create_empty(size.x + padding.x * 2, size.y + padding.y * 2, false, Image.FORMAT_RGBA8)
-	var half_size := Vector2(size) * 0.5
-	for y in range(image.get_height()):
-		for x in range(image.get_width()):
-			var point := Vector2(x, y) + Vector2(0.5, 0.5) - Vector2(padding) - half_size
-			var corner := point.abs() - half_size + Vector2.ONE * radius
-			var distance := corner.max(Vector2.ZERO).length() + minf(maxf(corner.x, corner.y), 0.0) - radius
-			image.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0 - smoothstep(-1.0, SHADOW_FEATHER, distance)))
-	return ImageTexture.create_from_image(image)
-
-
-func _draw_city_shadows() -> void:
-	for tile in _buildings.get_children():
-		if tile is Building and not tile.is_queued_for_deletion():
-			var size: Vector2 = _building_shadow.get_size() * tile.scale
-			var origin: Vector2 = tile.position + _shadow_offset * tile.scale - size * 0.5
-			_city_shadows.draw_texture_rect(_building_shadow, Rect2(origin, size), false)
-
-	var tree_origin := _shadow_offset * 0.55 - _tree_shadow.get_size() * 0.5
-	for center in _courtyard_canopies:
-		_city_shadows.draw_texture(_tree_shadow, center + tree_origin)
-
-	for line: TramLine in _tram_lines.get_children():
-		line.draw_shelter_shadows(_city_shadows, _shelter_shadow, _shadow_offset * 0.35)
 
 
 func _current_hour() -> float:
@@ -946,7 +941,11 @@ func _update_notifications() -> void:
 		if shop.ran_out_today:
 			var cell := (shop.position / BuildTool.GRID_SPACING).round()
 			stock_warnings.append("El comercio de la casilla (%d, %d) se ha quedado sin stock hoy." % [cell.x, cell.y])
-	_ui.update_city_notifications(_housing_with_space().is_empty() and _routes.has_job_openings(), stock_warnings)
+	var housing_vacancies := 0
+	for free_slots: int in _housing_vacancies().values():
+		housing_vacancies += free_slots
+	_ui.update_housing_vacancies(housing_vacancies)
+	_ui.update_city_notifications(stock_warnings)
 
 
 func _process(delta: float) -> void:
@@ -956,9 +955,9 @@ func _process(delta: float) -> void:
 	_trails.process_pending()
 	var suspects := _crime.active.keys()
 	var suspect: Variant = suspects.front() if not suspects.is_empty() else null
-	$Camera2D.follow_crime_suspect(suspect if is_instance_valid(suspect) else null)
+	$MapCamera.follow_crime_suspect(suspect if is_instance_valid(suspect) else null)
 	_update_overview()
-	_update_pedestrian_batches()
+	_update_pedestrian_batch()
 	_update_citizen_highlight()
 	if _security_overlay.visible and _security_overlay_revision != _crime.security.revision:
 		prepare_security_overlay()
@@ -1004,21 +1003,19 @@ func _update_physics_budget() -> void:
 
 
 func _update_overview() -> void:
-	var overview: bool = $Camera2D.is_overview()
+	var overview: bool = $MapCamera.is_overview()
 	if _overview == overview:
 		return
 	_overview = overview
 	_ground.material.set_shader_parameter(&"map_overview", overview)
 	_building_material.set_shader_parameter(&"map_overview", overview)
 	_courtyard_trees.visible = not overview
-	_city_shadows.visible = not overview
+	_isometric.set_park_trees_visible(not overview)
 	_trails.visible = not overview
 	for line: TramLine in _tram_lines.get_children():
 		line.set_overview(overview)
-	for street: PedestrianStreet in _pedestrian_streets.get_children():
-		street.set_overview(overview)
 
-func _setup_pedestrian_batches(bounds: Rect2) -> void:
+func _setup_pedestrian_batch(bounds: Rect2) -> void:
 	var quad := QuadMesh.new()
 	quad.size = Vector2.ONE * PEDESTRIAN_QUAD_SIZE
 	var material := ShaderMaterial.new()
@@ -1027,25 +1024,18 @@ func _setup_pedestrian_batches(bounds: Rect2) -> void:
 	material.set_shader_parameter(&"quad_size", PEDESTRIAN_QUAD_SIZE)
 	material.set_shader_parameter(&"pedestrian_atlas", PedestrianAtlas)
 	_pedestrian_material = material
-	_resident_batch = PedestrianBatch.new(quad, bounds)
-	_arrival_batch = PedestrianBatch.new(quad, bounds)
-	_add_pedestrian_batch(_resident_batch, material, _buildings, _buildings.z_index)
-	_add_pedestrian_batch(_arrival_batch, material, _external_connection, _external_connection.z_index + 1)
-
-
-func _add_pedestrian_batch(batch: PedestrianBatch, material: ShaderMaterial, after: Node2D, layer: int) -> void:
+	_pedestrian_batch = PedestrianBatch.new(quad, bounds)
 	var instance := MultiMeshInstance2D.new()
 	instance.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-	instance.multimesh = batch.mesh
+	instance.multimesh = _pedestrian_batch.mesh
 	instance.material = material
-	instance.z_index = layer
+	instance.z_index = _buildings.z_index
 	add_child(instance)
-	move_child(instance, after.get_index() + 1)
+	move_child(instance, _buildings.get_index() + 1)
 
 
-func _update_pedestrian_batches() -> void:
-	_resident_batch.count = 0
-	_arrival_batch.count = 0
+func _update_pedestrian_batch() -> void:
+	_pedestrian_batch.count = 0
 	if not _overview:
 		var view := (get_canvas_transform().affine_inverse() * get_viewport_rect()).grow(PEDESTRIAN_QUAD_SIZE / 2.0)
 		var tick := Engine.get_physics_frames()
@@ -1056,13 +1046,11 @@ func _update_pedestrian_batches() -> void:
 				continue
 			var point := person.visual_position(tick, fraction)
 			if view.has_point(point):
-				var batch := _arrival_batch if person.z_index > 0 else _resident_batch
 				var appearance := person.visual_appearance()
 				if person.duty_workplace() is PoliceStation:
 					appearance = Color(POLICE_UNIFORM_COLOR, appearance.a)
-				batch.append(to_map * point, appearance)
-	_resident_batch.publish()
-	_arrival_batch.publish()
+				_pedestrian_batch.append(to_map * point, appearance)
+	_pedestrian_batch.publish()
 
 
 func _draw_courtyards(bounds: Rect2) -> void:
@@ -1149,8 +1137,6 @@ func _rebuild_courtyard_lawn(bounds: Rect2) -> void:
 
 
 func _draw_courtyard_trees() -> void:
-	_courtyard_canopies.clear()
-	_city_shadows.queue_redraw()
 	var spacing := COURTYARD_TREE_SPACING
 	var margin := Vector2.ONE * COURTYARD_TREE_MARGIN
 	for strip in _courtyard_lawn:
@@ -1160,13 +1146,12 @@ func _draw_courtyard_trees() -> void:
 			while x < strip.end.x:
 				var center := Vector2(x, y)
 				var canopy_bounds := Rect2(center - margin, margin * 2.0)
-				if _courtyard_contains(canopy_bounds) and not _overlaps_park(canopy_bounds):
+				if _courtyard_contains(canopy_bounds) and not _overlaps_park(canopy_bounds) \
+						and not _overlaps_cobblestone_street(Rect2(
+							_courtyard_trees.to_global(canopy_bounds.position), canopy_bounds.size)):
 					_draw_courtyard_planting(center, posmod(hash(center), 3))
 				x += spacing
 			y += spacing
-	for park: Park in _parks.get_children():
-		for index in park.trees.size():
-			_draw_courtyard_planting(park.trees[index], park.tree_variants[index])
 
 
 func _draw_courtyard_planting(center: Vector2, variant: int) -> void:
@@ -1182,7 +1167,6 @@ func _draw_courtyard_planting(center: Vector2, variant: int) -> void:
 
 	var foliage := Color("#30552d") if variant == 0 else Color("#526931")
 	var highlights := Color("#568440") if variant == 0 else Color("#919847")
-	_courtyard_canopies.append(center)
 	_courtyard_trees.draw_circle(center, 6.0, foliage, true, -1.0, true)
 	_courtyard_trees.draw_circle(center + Vector2(-2, -2), 4.0, foliage.lerp(highlights, 0.7), true, -1.0, true)
 	_courtyard_trees.draw_circle(center + Vector2(2, -1), 3.0, highlights, true, -1.0, true)
@@ -1200,30 +1184,38 @@ func _courtyard_contains(area: Rect2) -> bool:
 func _draw_build_grid(bounds: Rect2) -> void:
 	var lines := PackedVector2Array()
 	var spacing := BuildTool.GRID_SPACING
-	if _build_tool.active and not _build_tool.placing_park and Building.is_security_module(_build_tool.kind):
+	var offset := 0.0
+	if _build_tool.active and _build_tool.placing_street:
+		spacing = CobblestoneStreet.SIZE.x
+		offset = CobblestoneStreet.HALF_SIZE.x
+	elif _build_tool.active and not _build_tool.placing_park \
+			and Building.is_security_module(_build_tool.kind):
 		spacing = Building.SECURITY_MODULE_SIZE
-	var x := ceilf(bounds.position.x / spacing) * spacing
+	var x := (floorf((bounds.position.x - offset) / spacing) + 1.0) * spacing + offset
 	while x < bounds.end.x:
 		lines.append(Vector2(x, bounds.position.y))
 		lines.append(Vector2(x, bounds.end.y))
 		x += spacing
-	var y := ceilf(bounds.position.y / spacing) * spacing
+	var y := (floorf((bounds.position.y - offset) / spacing) + 1.0) * spacing + offset
 	while y < bounds.end.y:
 		lines.append(Vector2(bounds.position.x, y))
 		lines.append(Vector2(bounds.end.x, y))
 		y += spacing
 	_build_grid.draw_multiline(lines, BUILD_GRID_COLOR)
+	_build_grid.draw_rect(bounds, BUILD_GRID_COLOR, false)
 
 
 func _update_construction_mode() -> void:
 	var active := _is_construction_mode_active()
 	_ui.set_construction_mode_active(active)
+	_isometric.set_build_mode_dim(_build_tool.active)
 	if active:
 		_ui.close_building_panel()
 		_ui.close_citizen_panel()
 	_build_grid.visible = active
 	_build_grid.queue_redraw()
-	_ui.set_build_capacity_hint(_build_tool.active and not _build_tool.placing_park, _build_tool.kind)
+	_ui.set_build_capacity_hint(_build_tool.active and not _build_tool.placing_park, _build_tool.kind,
+		_build_tool.placing_street, _build_tool.active and _build_tool.placing_park)
 	_update_simulation_pause()
 
 
@@ -1249,6 +1241,7 @@ func _select_build_kind(kind: Building.Kind) -> void:
 
 func _can_build_kind(kind: Building.Kind) -> bool:
 	return (kind != Building.Kind.CENTRAL_BANK or not _has_central_bank) \
+		and (kind != Building.Kind.RESIDENTIAL or _population >= Building.MEDIUM_DENSITY_MIN_POPULATION) \
 		and _economy.can_afford(_economy.indexed_price(Building.construction_cost(kind)))
 
 
@@ -1261,6 +1254,13 @@ func _select_park() -> void:
 	if not _economy.can_afford(_economy.indexed_price(Park.CONSTRUCTION_COST)):
 		return
 	_build_tool.start_park()
+	_activate_placement()
+
+
+func _select_cobblestone_street() -> void:
+	if not _economy.can_afford(_economy.indexed_price(CobblestoneStreet.CONSTRUCTION_COST)):
+		return
+	_build_tool.start_street()
 	_activate_placement()
 
 
@@ -1289,15 +1289,12 @@ func _set_line_tool(tool: LineTool) -> void:
 	_line_preview.hide()
 	_line_preview_revision = -1
 	_ui.set_tram_active(tool == LineTool.TRAM)
-	_ui.set_street_active(tool == LineTool.STREET)
 	if tool != LineTool.NONE:
-		var color := PedestrianStreet.STREET_COLOR if tool == LineTool.STREET else TramLine.TRACK_COLOR
-		var width := PedestrianStreet.STREET_WIDTH if tool == LineTool.STREET else TramLine.TRACK_WIDTH
-		_line_origin.color = color
-		_line_preview.width = width
-		_line_preview.default_color = Color(color, 0.65)
-		_line_draft.width = width
-		_line_draft.default_color = Color(color, 0.85)
+		_line_origin.color = TramLine.TRACK_COLOR
+		_line_preview.width = TramLine.TRACK_WIDTH
+		_line_preview.default_color = Color(TramLine.TRACK_COLOR, 0.65)
+		_line_draft.width = TramLine.TRACK_WIDTH
+		_line_draft.default_color = Color(TramLine.TRACK_COLOR, 0.85)
 		_set_bulldozer_mode(false)
 		_finish_placement()
 	_update_construction_mode()
@@ -1305,10 +1302,6 @@ func _set_line_tool(tool: LineTool) -> void:
 
 func _on_tram_tool_toggled(enabled: bool) -> void:
 	_toggle_line_tool(LineTool.TRAM, enabled)
-
-
-func _on_street_tool_toggled(enabled: bool) -> void:
-	_toggle_line_tool(LineTool.STREET, enabled)
 
 
 func _toggle_line_tool(tool: LineTool, enabled: bool) -> void:
@@ -1347,7 +1340,7 @@ func _select_line_point(point: Vector2) -> void:
 		_line_draft.add_point(_line_draft.to_local(point))
 		_line_origin.global_position = point
 		_line_origin.show()
-		_set_line_prompt("Añade una parada", "Añade un punto")
+		_set_line_prompt("Añade una parada")
 		return
 	var points := _line_path_to(point, true)
 	if points.is_empty():
@@ -1363,18 +1356,15 @@ func _select_line_point(point: Vector2) -> void:
 	marker.global_position = point
 	_line_preview.hide()
 	_line_preview_revision = -1
-	_set_line_prompt("Finalizar línea", "Finalizar calle")
+	_set_line_prompt("Finalizar línea")
 
 
-func _set_line_prompt(tram_prompt: String, street_prompt := "") -> void:
-	if _line_tool == LineTool.STREET:
-		_ui.set_street_prompt(tram_prompt if street_prompt.is_empty() else street_prompt)
-	else:
-		_ui.set_tram_prompt(tram_prompt)
+func _set_line_prompt(prompt: String) -> void:
+	_ui.set_tram_prompt(prompt)
 
 
 func _finish_line() -> void:
-	var container := _pedestrian_streets if _line_tool == LineTool.STREET else _tram_lines
+	var container := _tram_lines
 	var connected: Array[Node] = []
 	var points := _line_points.duplicate()
 	var stop_positions: Dictionary[Vector2, bool] = {}
@@ -1403,13 +1393,9 @@ func _finish_line() -> void:
 		return
 
 	_flush_walking_batches(_walking_tick + 1)
-	if _line_tool == LineTool.STREET:
-		for street: PedestrianStreet in connected:
-			_remove_street(street)
-		_add_street(points)
-		_set_line_tool(LineTool.NONE)
-		return
 	if connected.is_empty():
+		if not _tram_platforms_fit(points, _line_markers):
+			return
 		_add_tram(_next_tram_number, points, _line_markers)
 		_next_tram_number += 1
 		_update_tram_maintenance()
@@ -1430,6 +1416,8 @@ func _finish_line() -> void:
 		if stop_positions.erase(points[index]):
 			stops.append(index)
 	stops.append(points.size() - 1)
+	if not _tram_platforms_fit(points, stops):
+		return
 	var number := primary.line_number
 	var tram := _add_tram(number, points, stops)
 	tram.set_fare(primary.fare)
@@ -1442,6 +1430,14 @@ func _finish_line() -> void:
 	tram.set_train_count(trains)
 	_update_tram_maintenance()
 	_set_line_tool(LineTool.NONE)
+
+
+func _tram_platforms_fit(points: PackedVector2Array, stops: PackedInt32Array) -> bool:
+	if TramLine.platforms_fit(points, stops, _ground.global_transform * _construction_bounds):
+		return true
+	_ui.set_tram_active(true)
+	_set_line_prompt("Aleja las paradas del límite de construcción")
+	return false
 
 
 func _join_line_points(points: PackedVector2Array, other: PackedVector2Array) -> PackedVector2Array:
@@ -1489,25 +1485,29 @@ func _join_line_points(points: PackedVector2Array, other: PackedVector2Array) ->
 	return joined
 
 
-func _add_street(points: PackedVector2Array) -> void:
-	var street := PedestrianStreet.new()
-	_pedestrian_streets.add_child(street)
-	street.configure(points)
-	street.set_overview(_overview)
-	_routes.add_street(street)
-	_line_node_cells.erase(LineTool.STREET)
+func _add_cobblestone_street(location: Vector2, turns: int) -> CobblestoneStreet:
+	var module := CobblestoneStreet.new()
+	module.position = location
+	module.turns = turns
+	_cobblestone_streets.add_child(module)
+	_isometric.streets.add_module(module)
+	var footprint := CobblestoneStreet.footprint(module.global_position)
+	_routes.add_street_area(footprint)
+	_track_routes.add_building(module, footprint, false)
+	return module
 
 
-func _remove_street(street: PedestrianStreet) -> void:
-	_routes.remove_street(street)
-	_pedestrian_streets.remove_child(street)
-	street.queue_free()
-	_line_node_cells.erase(LineTool.STREET)
+func _remove_cobblestone_street(module: CobblestoneStreet) -> void:
+	_routes.remove_street_area(CobblestoneStreet.footprint(module.global_position))
+	_track_routes.remove_building(module)
+	_isometric.streets.remove_module(module)
+	_cobblestone_streets.remove_child(module)
+	module.queue_free()
 
 
 func _add_tram(number: int, points: PackedVector2Array, stops: PackedInt32Array) -> TramLine:
 	var tram := TramLine.new()
-	tram.rider_mesh = _resident_batch.mesh.mesh
+	tram.rider_mesh = _pedestrian_batch.mesh.mesh
 	tram.rider_material = _pedestrian_material
 	tram.line_number = number
 	tram.ticket_sold.connect(_economy.collect_ticket)
@@ -1516,7 +1516,6 @@ func _add_tram(number: int, points: PackedVector2Array, stops: PackedInt32Array)
 	tram.configure(points, stops)
 	tram.set_overview(_overview)
 	tram.set_daylight(_daylight_at(_current_hour()))
-	_city_shadows.queue_redraw()
 	_routes.add_tram_line(tram)
 	_line_node_cells.erase(LineTool.TRAM)
 	return tram
@@ -1569,7 +1568,7 @@ func _tram_line_at(pointer: Vector2) -> TramLine:
 
 
 func _active_line_routes() -> Routes:
-	return _street_routes if _line_tool == LineTool.STREET else _track_routes
+	return _track_routes
 
 
 func _line_position(pointer: Vector2) -> Vector2:
@@ -1611,7 +1610,7 @@ func _nearest_line_node(pointer: Vector2) -> Vector2:
 
 
 func _rebuild_line_node_cells() -> void:
-	var container := _pedestrian_streets if _line_tool == LineTool.STREET else _tram_lines
+	var container := _tram_lines
 	var cells: Dictionary[Vector2i, Dictionary] = {}
 	var order := 0
 	for line in container.get_children():
@@ -1627,11 +1626,7 @@ func _rebuild_line_node_cells() -> void:
 
 func _line_grid_position(pointer: Vector2) -> Vector2:
 	var map_position := _map_position(pointer)
-	var grid_position := _buildings.to_global(BuildTool.snap_to_grid(map_position))
-	if _line_tool == LineTool.STREET:
-		var world_pointer := _buildings.to_global(map_position)
-		return _street_routes.snap_to_obstacle_edge(world_pointer, grid_position, BuildTool.GRID_SNAP_DISTANCE)
-	return grid_position
+	return _buildings.to_global(BuildTool.snap_to_grid(map_position))
 
 
 func _line_path_to(destination: Vector2, show_error := false) -> PackedVector2Array:
@@ -1641,7 +1636,7 @@ func _line_path_to(destination: Vector2, show_error := false) -> PackedVector2Ar
 		points = _active_line_routes().find_path(origin, destination)
 	if points.is_empty():
 		if show_error and _line_markers.size() < 2:
-			_set_line_prompt("Elige otra parada", "Elige otro punto")
+			_set_line_prompt("Elige otra parada")
 		return points
 	if _line_tool == LineTool.TRAM:
 		var incoming := Vector2.ZERO
@@ -1695,7 +1690,7 @@ func _update_line_preview(pointer: Vector2) -> void:
 
 func _draw_line_snap_marker() -> void:
 	_line_snap_marker.draw_arc(Vector2.ZERO, 10.0, 0.0, TAU, 32, Color("#1e293b"), 4.0, true)
-	var color := Color("#e2e8f0") if _line_tool == LineTool.STREET else TramLine.TRACK_COLOR
+	var color := TramLine.TRACK_COLOR
 	_line_snap_marker.draw_arc(Vector2.ZERO, 10.0, 0.0, TAU, 32, color, 2.0, true)
 
 
@@ -1743,13 +1738,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif _build_tool.active:
 			_build_tool.begin_drag(event.position)
 		else:
-			var citizen := _citizen_at(event.position)
+			var point := _buildings.to_global(_map_position(event.position))
+			var isometric := _isometric.module_at(point)
+			var citizen := _citizen_at(event.position) if isometric == null else null
 			if citizen != null:
 				_ui.open_citizen_panel(citizen)
 				get_viewport().set_input_as_handled()
 				return
 			var closed_citizen: bool = _ui.close_citizen_panel()
-			var building := _building_at(_buildings.to_global(_map_position(event.position)))
+			var building := isometric if isometric != null else _building_at(point)
 			if building != null:
 				_clear_building_selection()
 				_selected_building = building
@@ -1773,7 +1770,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _select_citizen(citizen: Building.Inhabitant) -> void:
 	_selected_citizen = citizen
-	$Camera2D.follow_citizen(citizen)
+	$MapCamera.follow_citizen(citizen)
 	_update_citizen_highlight()
 
 
@@ -1784,7 +1781,7 @@ func _update_citizen_highlight() -> void:
 		return
 	var fraction := Engine.get_physics_interpolation_fraction() if not get_tree().paused else 1.0
 	_citizen_highlight.global_position = _selected_citizen.visual_position(Engine.get_physics_frames(), fraction)
-	_citizen_highlight.scale = Vector2.ONE * maxf(1.0, 1.4 / $Camera2D.zoom.x)
+	_citizen_highlight.scale = Vector2.ONE * maxf(1.0, 1.4 / $MapCamera.zoom.x)
 
 
 func _draw_citizen_highlight() -> void:
@@ -1794,7 +1791,7 @@ func _draw_citizen_highlight() -> void:
 
 
 func _citizen_at(viewport_position: Vector2) -> Building.Inhabitant:
-	if $Camera2D.is_overview():
+	if $MapCamera.is_overview():
 		return null
 	var closest: Building.Inhabitant
 	var closest_distance := INF
@@ -1820,13 +1817,15 @@ func _building_at(point: Vector2) -> Building:
 
 
 func _demolishable_module_at(point: Vector2) -> Polygon2D:
-	var building := _building_at(point)
+	var building := _isometric.module_at(point)
+	if building == null:
+		building = _building_at(point)
 	if building != null:
 		return building
 	for park: Park in _parks.get_children():
 		if Geometry2D.is_point_in_polygon(park.to_local(point), park.polygon):
 			return park
-	return null
+	return _isometric.streets.module_at(point)
 
 
 func _clear_building_selection() -> void:
@@ -1839,6 +1838,7 @@ func _clear_building_selection() -> void:
 func _set_building_highlight(entrance: Building, highlighted: bool) -> void:
 	for tile: Building in _modules_by_entrance.get(entrance, {}):
 		tile.set_instance_shader_parameter(&"highlighted", highlighted)
+		_isometric.set_highlighted(tile, highlighted)
 
 
 func _refresh_building_details() -> void:
@@ -1875,19 +1875,30 @@ func _demolish_targets(targets: Array[Node2D]) -> void:
 		elif target is Park:
 			_crime.remove_target(target)
 			_track_routes.remove_building(target)
-			_street_routes.remove_building(target)
+			_routes.remove_park(target)
+			_evict_park_occupants(target)
 			_parks.remove_child(target)
 			target.queue_free()
 			parks_changed = true
-		elif target is PedestrianStreet:
-			_remove_street(target)
+		elif target is CobblestoneStreet:
+			_remove_cobblestone_street(target)
 		elif target is TramLine:
 			_remove_tram(target)
 			trams_changed = true
+	_isometric.streets.refresh()
 	if parks_changed:
 		_regenerate_parks()
 	if trams_changed:
 		_update_tram_maintenance()
+
+
+func _evict_park_occupants(park: Park) -> void:
+	if park.occupant_ids.is_empty():
+		return
+	for person in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
+		if person.get_instance_id() in park.occupant_ids:
+			person.on_park_demolished()
+	park.occupant_ids.clear()
 
 
 func _demolish_module(module: Building) -> void:
@@ -1986,10 +1997,9 @@ func _open_component_entrance(modules: Array[Building]) -> Building:
 func _rotate_component_entrance(tile: Building, turns: int) -> void:
 	var footprint := Rect2(tile.to_global(_square[0]), _square[2] - _square[0])
 	_track_routes.remove_building(tile)
-	_street_routes.remove_building(tile)
 	tile.set_entrance_turns(turns)
+	_isometric.update_module(tile)
 	_track_routes.add_building(tile, footprint)
-	_street_routes.add_building(tile, footprint)
 
 
 func _module_access_is_clear(tile: Building, turns: int) -> bool:
@@ -2066,7 +2076,6 @@ func _remove_tram(line: TramLine, replacement_number := 0) -> void:
 	tram_demolished.emit(line, replacement_number)
 	_tram_lines.remove_child(line)
 	_line_node_cells.erase(LineTool.TRAM)
-	_city_shadows.queue_redraw()
 	line.queue_free()
 
 
@@ -2087,8 +2096,8 @@ func _remove_building(building: Building) -> void:
 		_economy.change_jobs(-jobs)
 	_routes.remove_building(building)
 	_track_routes.remove_building(building)
-	_street_routes.remove_building(building)
 	building_demolished.emit(building)
+	_isometric.remove_module(building)
 	_buildings.remove_child(building)
 	building.queue_free()
 	_courtyard_geometry_dirty = true
@@ -2145,6 +2154,7 @@ func _update_building_outline(entrance: Building) -> void:
 		tile.set_instance_shader_parameter(&"roof_offset", tile.position - entrance.position)
 		tile.set_instance_shader_parameter(&"roof_variant", float(posmod(hash(entrance.position), 101)) / 100.0)
 		tile.set_instance_shader_parameter(&"highlighted", highlighted)
+		_isometric.set_highlighted(tile, highlighted)
 
 
 func _can_place(location: Vector2, kind: Building.Kind, turns: int, prefer_module_entrance: bool) -> bool:
@@ -2158,7 +2168,7 @@ func _can_place_with_layout(
 	layout: Dictionary[Building, Building], relocated: Dictionary[Building.Inhabitant, Vector2] = {}
 ) -> bool:
 	var footprint := Building.module_footprint(location, kind)
-	if _overlaps_park(footprint):
+	if not _construction_bounds.encloses(footprint) or _overlaps_park(footprint):
 		return false
 	var clearance := _routes.clearance_rect(footprint)
 	var security_module := Building.is_security_module(kind)
@@ -2177,9 +2187,6 @@ func _can_place_with_layout(
 				return false
 		if not _routes.bounds.encloses(Rect2(_buildings.to_global(access.position), access.size)):
 			return false
-	var map_bounds := Rect2(_ground.polygon[0], _ground.polygon[2] - _ground.polygon[0])
-	if not map_bounds.encloses(footprint):
-		return false
 	if _overlaps_transport(Rect2(_buildings.to_global(footprint.position), footprint.size)):
 		return false
 	for building: Building in layout:
@@ -2216,7 +2223,11 @@ func _overlaps_transport(world_footprint: Rect2) -> bool:
 		for index in range(1, points.size()):
 			if Routes.segment_intersects_area(points[index - 1], points[index], track_clearance):
 				return true
-	return _routes.street_intersects(_street_routes.clearance_rect(world_footprint))
+	return _overlaps_cobblestone_street(world_footprint)
+
+
+func _overlaps_cobblestone_street(world_footprint: Rect2) -> bool:
+	return _isometric.streets.overlaps(world_footprint)
 
 
 func _overlaps_park(footprint: Rect2) -> bool:
@@ -2228,13 +2239,22 @@ func _overlaps_park(footprint: Rect2) -> bool:
 
 func _can_place_park(location: Vector2) -> bool:
 	var footprint := Park.footprint(location)
-	var map_bounds := Rect2(_ground.polygon[0], _ground.polygon[2] - _ground.polygon[0])
-	if not map_bounds.encloses(footprint) or _overlaps_park(footprint):
+	if not _construction_bounds.encloses(footprint) or _overlaps_park(footprint):
 		return false
 	for tile in _buildings.get_children():
 		if tile is Building and footprint.intersects(Building.module_footprint(tile.position, tile.kind())):
 			return false
 	return not _overlaps_transport(Rect2(_parks.to_global(footprint.position), footprint.size))
+
+
+func _can_place_cobblestone_street(location: Vector2) -> bool:
+	var footprint := CobblestoneStreet.footprint(location)
+	if not _construction_bounds.encloses(footprint) or _overlaps_park(footprint):
+		return false
+	for tile in _buildings.get_children():
+		if tile is Building and footprint.intersects(Building.module_footprint(tile.position, tile.kind())):
+			return false
+	return not _overlaps_transport(Rect2(_cobblestone_streets.to_global(footprint.position), footprint.size))
 
 
 func _add_park(location: Vector2) -> void:
@@ -2243,16 +2263,22 @@ func _add_park(location: Vector2) -> void:
 	_parks.add_child(park)
 	var footprint := Park.footprint(park.global_position)
 	_track_routes.add_building(park, footprint, false)
-	_street_routes.add_building(park, footprint, false)
+	_routes.add_park(park)
 
 
 func _regenerate_parks() -> void:
-	Park.regenerate(_parks.get_children())
+	var parks := _parks.get_children()
+	Park.regenerate(parks)
+	_isometric.update_park_trees(parks)
 	_courtyards.queue_redraw()
 
 
 func _build_module_cost() -> int:
-	var base := Park.CONSTRUCTION_COST if _build_tool.placing_park else Building.construction_cost(_build_tool.kind)
+	var base := Building.construction_cost(_build_tool.kind)
+	if _build_tool.placing_park:
+		base = Park.CONSTRUCTION_COST
+	elif _build_tool.placing_street:
+		base = CobblestoneStreet.CONSTRUCTION_COST
 	return _economy.indexed_price(base)
 
 
@@ -2267,27 +2293,35 @@ func _update_build_preview(pointer: Vector2) -> void:
 
 func _plan_build_drag(origin: Vector2, module_size: Vector2, end: Vector2i) -> Array[Vector2]:
 	var locations: Array[Vector2] = []
-	var layout := _building_entrances.duplicate()
 	var pending: Array[Building] = []
 	var kind := _build_tool.kind
 	var turns := _build_tool.turns
 	var prefer_entrance := _build_tool.prefer_module_entrance
 	var park := _build_tool.placing_park
+	var street := _build_tool.placing_street
+	var layout: Dictionary[Building, Building] = {}
+	if not park and not street:
+		layout = _building_entrances.duplicate()
 	var cost := _build_module_cost()
-	if not park and not _can_build_kind(kind):
+	if not park and not street and not _can_build_kind(kind):
 		return locations
 	var columns := absi(end.x) + 1
 	var count := columns * (absi(end.y) + 1)
-	if not park and kind == Building.Kind.CENTRAL_BANK:
+	if not park and not street and kind == Building.Kind.CENTRAL_BANK:
 		count = 1
 	var relocated: Dictionary[Building.Inhabitant, Vector2] = {}
 	for index in range(count):
 		var row := floori(float(index) / columns)
 		var location := origin + Vector2((index % columns) * signi(end.x), row * signi(end.y)) * module_size
-		if not _economy.can_afford((index + 1) * cost):
+		if street and _isometric.streets.has_module_center(_cobblestone_streets.to_global(location)):
+			continue
+		if not _economy.can_afford((locations.size() + 1) * cost):
 			break
 		if park:
 			if not _can_place_park(location):
+				break
+		elif street:
+			if not _can_place_cobblestone_street(location):
 				break
 		elif not _can_place_with_layout(location, kind, turns, prefer_entrance, layout, relocated):
 			break
@@ -2342,6 +2376,11 @@ func _release_build_drag(pointer: Vector2) -> void:
 			_add_park(location)
 		_regenerate_parks()
 		anchor = _parks.to_global(locations[-1] - Vector2(0, Park.HALF_SIZE.y))
+	elif _build_tool.placing_street:
+		for location in locations:
+			_add_cobblestone_street(location, 0)
+		_isometric.streets.refresh()
+		anchor = _cobblestone_streets.to_global(locations[-1] - Vector2(0, CobblestoneStreet.HALF_SIZE.y))
 	else:
 		for location in locations:
 			var building := _instantiate_building(_build_tool.kind, location, _build_tool.turns)
@@ -2364,15 +2403,18 @@ func _show_construction_cost(cost: int, anchor: Vector2) -> void:
 	label.z_index = 3
 	label.add_theme_font_size_override("font_size", 24)
 	label.add_theme_color_override("font_color", GlassTheme.get_color(&"negative_balance", &"BalanceText"))
-	label.add_theme_color_override("font_outline_color", Color(0.07, 0.11, 0.17))
+	label.add_theme_color_override("font_outline_color", Color(0.110, 0.122, 0.102))
 	label.add_theme_constant_override("outline_size", 6)
 	var material := CanvasItemMaterial.new()
 	material.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
 	label.material = material
-	add_child(label)
-	label.scale = Vector2.ONE / $Camera2D.zoom
-	label.global_position = anchor - (label.size * Vector2(0.5, 1.0) + Vector2(0, 6)) * label.scale
-	get_tree().create_timer(2.0, true, false, true).timeout.connect(label.queue_free)
+	var billboard := Node2D.new()
+	billboard.transform = MapCamera.UNPROJECT.scaled_local(Vector2.ONE / $MapCamera.zoom)
+	billboard.position = to_local(anchor)
+	add_child(billboard)
+	billboard.add_child(label)
+	label.position = -label.size * Vector2(0.5, 1.0) - Vector2(0, 6)
+	get_tree().create_timer(2.0, true, false, true).timeout.connect(billboard.queue_free)
 
 
 func _instantiate_building(kind: Building.Kind, location: Vector2, entrance_turns: int) -> Building:
@@ -2385,6 +2427,7 @@ func _instantiate_building(kind: Building.Kind, location: Vector2, entrance_turn
 	tile.set_entrance_turns(entrance_turns)
 	tile.color = Building.COLORS[kind]
 	_buildings.add_child(tile)
+	_isometric.add_module(tile)
 	_courtyard_geometry_dirty = true
 	_courtyards.queue_redraw()
 	return tile
@@ -2409,7 +2452,6 @@ func _register_building_module(building: Building, footprint: Rect2) -> void:
 	if jobs > 0:
 		_economy.change_jobs(jobs)
 	_track_routes.add_building(building, footprint)
-	_street_routes.add_building(building, footprint)
 	building.routes = _routes
 	building.inhabitant_spawned.connect(_on_inhabitant_spawned)
 	if building is Residential:
@@ -2544,7 +2586,9 @@ func _register_resident(inhabitant: Building.Inhabitant) -> void:
 	inhabitant.cancel_wait = _cancel_resident_wait
 	inhabitant.remaining_wait = _resident_wait_remaining
 	inhabitant._schedule_timed_wait()
+	inhabitant._refresh_home_wake()
 	inhabitant.city_exit = _external_connection.arrival_position()
+	inhabitant.city_door = _external_connection.door_position()
 	if not inhabitant.walked.is_connected(_trails.record_walk):
 		inhabitant.walked.connect(_trails.record_walk)
 	if not inhabitant.walked_batch.is_connected(_trails.record_walk_batch):
@@ -2618,8 +2662,8 @@ func _set_session_menu_open(open: bool) -> void:
 	if open:
 		_cancel_build_drag()
 		_demolition_tool.clear_preview()
-	$Camera2D.set_process(not open)
-	$Camera2D.set_process_unhandled_input(not open)
+	$MapCamera.set_process(not open)
+	$MapCamera.set_process_unhandled_input(not open)
 	_update_construction_mode()
 
 
@@ -2646,7 +2690,7 @@ func _capture_city() -> Dictionary:
 	for arrival in _arrivals:
 		_update_arrival_entrance(arrival, _building_entrances[arrival.home as Building])
 	var city := CitySnapshot.capture_entities(
-		_buildings, _pedestrian_streets, _parks, _tram_lines, _arrivals, _routes, _crime, _funerals,
+		_buildings, _cobblestone_streets, _parks, _tram_lines, _arrivals, _routes, _crime, _funerals,
 		_negative_families_yesterday
 	)
 	city.merge({
@@ -2666,7 +2710,7 @@ func _capture_city() -> Dictionary:
 		"pause_on_crime_alert": _ui.pauses_on_crime_alert(),
 		"walking_marks": _trails.save_state(),
 		"walking_texel_size": Trails.TEXEL_SIZE,
-		"camera": SaveGames.vector_data($Camera2D.position), "zoom": $Camera2D.zoom.x,
+		"camera": SaveGames.vector_data($MapCamera.position), "zoom": $MapCamera.zoom.x,
 		"next_line": _next_tram_number,
 	})
 	return city
@@ -2689,8 +2733,8 @@ func _restore_city(city: Dictionary) -> void:
 	_next_tram_number = int(city.next_line)
 	CitySnapshot.restore_accounts(city, _economy)
 	_laws.restore_city(city)
-	$Camera2D.position = SaveGames.read_vector(city.camera)
-	$Camera2D.zoom = Vector2.ONE * float(city.zoom)
+	$MapCamera.position = SaveGames.read_vector(city.camera)
+	$MapCamera.zoom = Vector2.ONE * float(city.zoom)
 	var tiles: Array[Building] = []
 	for state: Dictionary in city.buildings:
 		tiles.append(_instantiate_building(
@@ -2710,8 +2754,10 @@ func _restore_city(city: Dictionary) -> void:
 		if _building_entrances[tile] == tile and not Building.is_security_module(tile.kind()):
 			_update_building_outline(tile)
 			_update_building_capacity(tile)
-	for street in city.streets:
-		_add_street(SaveGames.read_points(street))
+	for entry in city.get("streets", []):
+		if entry is Dictionary:
+			_add_cobblestone_street(SaveGames.read_vector(entry.position), int(entry.get("turns", 0)))
+	_isometric.streets.refresh()
 	for park in city.get("parks", []):
 		_add_park(SaveGames.read_vector(park))
 	_regenerate_parks()
@@ -2801,7 +2847,9 @@ func _restore_city(city: Dictionary) -> void:
 			else:
 				restored.waiting[member] = true
 				member.wait_for_arriving_family()
-	CitySnapshot.restore_routes(city, tiles, trams, _routes, residents, resident_commutes, residents_in_motion)
+	CitySnapshot.restore_routes(city, tiles, trams, _routes, residents, resident_commutes, residents_in_motion,
+		_parks.get_children())
+	_resolve_park_occupants_after_load(residents)
 	_crime.restore_state(city.get("crime", {}), tiles, _parks.get_children(), residents, self)
 	_funerals.restore_state(self, city.get("bodies", []), tiles, residents)
 	if not city.has("families"):
@@ -2810,6 +2858,14 @@ func _restore_city(city: Dictionary) -> void:
 		_economy.average_wealth = float(city.average_wealth)
 	else:
 		_sample_average_wealth()
+
+
+func _resolve_park_occupants_after_load(residents: Dictionary) -> void:
+	var parks := _parks.get_children()
+	if parks.is_empty():
+		return
+	for resident in residents.values():
+		resident.resolve_park_after_load(parks)
 
 
 func _restore_legacy_families(balances: Dictionary) -> void:

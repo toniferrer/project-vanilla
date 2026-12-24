@@ -40,8 +40,8 @@ project-vanilla/
 │   ├── police_station.gd        # Edificio Comisaría
 │   ├── prison.gd                # Edificio Cárcel
 │   ├── security_camera.gd       # Módulo Cámara de vigilancia
-│   ├── security_fence.gd        # Módulo Valla de seguridad
-│   └── security_light.gd        # Módulo Foco de seguridad
+│   ├── security_fence.gd        # Módulo Valla
+│   └── security_light.gd        # Módulo Farola
 ├── ui/
 │   ├── security_overlay.gd      # Vista de mapa de seguridad por colores (overlay)
 │   └── panels/
@@ -397,7 +397,7 @@ func _calculate_security(building: Building) -> float:
 		"residential":
 			security += 0.0
 	
-	# Módulos de seguridad adyacentes (vallas, cámaras, focos)
+	# Módulos de seguridad adyacentes (vallas, cámaras, farolas)
 	security += _count_adjacent_security_modules(building) * 10.0
 	
 	# Mejoras aplicadas al edificio
@@ -447,7 +447,7 @@ extends BuildingModule
 
 func _ready() -> void:
 	building_type = "security_fence"
-	display_name = "Valla de seguridad"
+	display_name = "Valla"
 	base_price = 10_00  # 10 ç
 
 func get_security_bonus() -> float:
@@ -467,7 +467,7 @@ const LIGHT_RADIUS: int = 5
 
 func _ready() -> void:
 	building_type = "security_light"
-	display_name = "Foco de seguridad"
+	display_name = "Farola"
 	base_price = 15_00  # 15 ç
 	
 func get_security_bonus() -> float:
@@ -890,10 +890,10 @@ Añadir en `ui/notifications.gd`:
 
 1. **Edificios teñidos** según su nivel de seguridad (usando el caché existente, no recalcula)
 2. **Radios de cámaras de vigilancia**: Círculo translúcido verde alrededor de cada cámara
-3. **Radios de focos de seguridad**: Círculo translúcido amarillo alrededor de cada foco
+3. **Radios de farolas**: Círculo translúcido amarillo alrededor de cada farola
 4. **Cobertura de comisarías**: Círculo translúcido azul alrededor de cada comisaría
 5. **Delincuentes activos**: Icono rojo intermitente sobre su posición en el mapa
-6. **Vallas de seguridad**: Resaltadas en gris claro para ver el perímetro protegido
+6. **Vallas**: Resaltadas en gris claro para ver el perímetro protegido
 
 #### Panel flotante del overlay
 
@@ -908,7 +908,7 @@ Al activar la vista, aparece un panel flotante en una esquina:
 │  🟠 Vulnerable 🔴 En riesgo         │
 │  🔵 Cobertura policial              │
 │                                     │
-│  ☑ Radios de cámaras y focos        │
+│  ☑ Radios de cámaras y farolas        │
 │  ☑ Cobertura de comisarías          │
 │  ☑ Delincuentes activos             │
 │                                     │
@@ -1081,7 +1081,7 @@ Al pulsar el escudo:
 
 1. **Fase 1 — Datos básicos**: `CriminalProfile`, cálculo diario de índice, estados.
 2. **Fase 2 — Delitos simples**: Robo a vivienda (el más común). Sin policía todavía.
-3. **Fase 3 — Seguridad pasiva**: Módulos de cámara/valla/foco. Caché de seguridad.
+3. **Fase 3 — Seguridad pasiva**: Módulos de cámara/valla/farola. Caché de seguridad.
 4. **Fase 4 — Comisaría y policías**: Cobertura por zona, persecución básica.
 5. **Fase 5 — Cárcel y leyes**: Encarcelamiento, penas configurables.
 6. **Fase 6 — Delitos graves**: Atraco al Banco Central, asesinato.
@@ -1111,7 +1111,7 @@ Estas reglas prevalecen donde corrigen o completan los ejemplos de las secciones
 - En cada cierre, sumar un día de desempleo a los adultos que puedan trabajar y no tengan empleo. Reiniciar al encontrar empleo o perder la capacidad legal de trabajar. Limitar la reincidencia a +15 puntos.
 - Calcular el Gini una vez al cierre con el saldo no negativo de cada familia contado una sola vez. Si todos los saldos son cero, el Gini es 0. Aplicar +15 a familias endeudadas cuando el Gini supere 0,5.
 - Calcular el bienestar individual con las tres necesidades existentes y restar el impacto de los delitos. Recuperar 5 puntos diarios desde el cierre siguiente al incidente. Usar los resultados individuales para el indicador municipal y las llegadas.
-- Si la vivienda está dentro del radio de al menos un foco y la evaluación ocurre entre las 20:00 y las 06:00, restar 10 puntos al índice. El efecto de varios focos no se acumula. Cada delito exitoso aumenta la habilidad en 5, hasta 200.
+- Si la vivienda está dentro del radio de al menos una farola y la evaluación ocurre entre las 20:00 y las 06:00, restar 10 puntos al índice. El efecto de varias farolas no se acumula. Cada delito exitoso aumenta la habilidad en 5, hasta 200.
 
 ### 13.2 Selección de delitos
 
@@ -1137,7 +1137,7 @@ Al cierre diario se decide quién intentará delinquir. Se elige el objetivo a l
 - Una agresión exitosa resta 30 puntos de bienestar, sin botín. El asesinato elimina al habitante y resta 50 puntos a cada familiar superviviente. El saldo común permanece en la familia. En parques, el vandalismo resta 10 puntos a cada visitante presente y muestra el daño durante 3 días, con reparación automática.
 - Para resolver un intento de vandalismo, un parque tiene 20 puntos de seguridad base y recibe 40 puntos adicionales si tiene cobertura policial, igual que una víctima individual.
 - En el Banco Central, retirar el 20 % de los euros y el 20 % del oro de las reservas, redondeando hacia abajo en céntimos de euro y gramos. Convertir lo retirado a ç al tipo de cambio vigente y abonarlo al saldo familiar. Con caja fuerte, calcular el 20 % sobre el 70 % de cada reserva.
-- Sumar +15 por cámara, +10 por valla y +8 por foco que comparta un borde con el edificio. Contar cada módulo una vez y mantener el resto de la fórmula de seguridad.
+- Sumar +15 por cámara, +10 por valla y +8 por farola que comparta un borde con el edificio. Contar cada módulo una vez y mantener el resto de la fórmula de seguridad.
 
 ### 13.4 Policía
 

@@ -25,6 +25,14 @@ shader = ExtResource("3_glass")
 atlas = ExtResource("4_inspector")
 region = Rect2(72, 0, 24, 24)
 
+[sub_resource type="AtlasTexture" id="InspectorHome"]
+atlas = ExtResource("4_inspector")
+region = Rect2(0, 0, 24, 24)
+
+[sub_resource type="AtlasTexture" id="InspectorJobs"]
+atlas = ExtResource("4_inspector")
+region = Rect2(96, 0, 24, 24)
+
 [node name="GameUI" type="CanvasLayer" unique_id=445101272]
 script = ExtResource("1_ui")
 
@@ -44,6 +52,7 @@ script = ExtResource("7_notifications")
 
 [node name="ToggleSurface" type="PanelContainer" parent="Notifications" unique_id=1028813122]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 layout_mode = 2
 size_flags_horizontal = 4
 mouse_filter = 2
@@ -51,28 +60,19 @@ mouse_filter = 2
 [node name="Toggle" type="Button" parent="Notifications/ToggleSurface" unique_id=116026123]
 layout_mode = 2
 theme_type_variation = &"HUDButton"
-toggle_mode = true
+mouse_default_cursor_shape = 2
 text = "Notificaciones (0)"
+tooltip_text = "Mostrar notificaciones"
 
-[node name="WarningSurface" type="PanelContainer" parent="Notifications" unique_id=1598376244]
+[node name="Scroll" type="ScrollContainer" parent="Notifications"]
 visible = false
-material = SubResource("GlassMaterial")
-layout_mode = 2
-mouse_filter = 2
-
-[node name="Scroll" type="ScrollContainer" parent="Notifications/WarningSurface"]
 layout_mode = 2
 horizontal_scroll_mode = 0
-vertical_scroll_mode = 0
 
-[node name="Messages" type="RichTextLabel" parent="Notifications/WarningSurface/Scroll" unique_id=2010331794]
+[node name="Cards" type="Control" parent="Notifications/Scroll"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/normal_font_size = 18
-bbcode_enabled = true
-fit_content = true
-scroll_active = false
-autowrap_mode = 2
+mouse_filter = 2
 
 [node name="HUD" type="HBoxContainer" parent="." unique_id=1666511893]
 offset_left = 16.0
@@ -84,6 +84,7 @@ theme_override_constants/separation = 8
 
 [node name="MoneyPanel" type="PanelContainer" parent="HUD" unique_id=1755429056]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 layout_mode = 2
 size_flags_vertical = 0
 
@@ -133,6 +134,7 @@ text = "▾"
 
 [node name="PopulationPanel" type="PanelContainer" parent="HUD" unique_id=661687544]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 layout_mode = 2
 size_flags_vertical = 0
 
@@ -185,6 +187,59 @@ theme_type_variation = &"EconomyAccent"
 theme_override_font_sizes/font_size = 18
 text = "▾"
 
+[node name="PopulationBadge" type="PanelContainer" parent="HUD/PopulationPanel/PopulationCount"]
+unique_name_in_owner = true
+material = SubResource("GlassMaterial")
+layout_mode = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = 40.0
+offset_top = -25.0
+offset_right = 40.0
+grow_horizontal = 0
+mouse_filter = 2
+theme_type_variation = &"PixelSurface"
+
+[node name="Vacancies" type="HBoxContainer" parent="HUD/PopulationPanel/PopulationCount/PopulationBadge"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="Jobs" type="HBoxContainer" parent="HUD/PopulationPanel/PopulationCount/PopulationBadge/Vacancies"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="JobsIcon" type="TextureRect" parent="HUD/PopulationPanel/PopulationCount/PopulationBadge/Vacancies/Jobs"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+texture = SubResource("InspectorJobs")
+
+[node name="JobsBadgeValue" type="Label" parent="HUD/PopulationPanel/PopulationCount/PopulationBadge/Vacancies/Jobs"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_outline_color = Color(0.902, 0.871, 0.784, 1)
+theme_override_font_sizes/font_size = 30
+text = "0"
+
+[node name="HousingBadge" type="HBoxContainer" parent="HUD/PopulationPanel/PopulationCount/PopulationBadge/Vacancies"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_filter = 2
+
+[node name="HousingIcon" type="TextureRect" parent="HUD/PopulationPanel/PopulationCount/PopulationBadge/Vacancies/HousingBadge"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+texture = SubResource("InspectorHome")
+
+[node name="HousingBadgeValue" type="Label" parent="HUD/PopulationPanel/PopulationCount/PopulationBadge/Vacancies/HousingBadge"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 30
+text = "0"
+
 [node name="PolicyButtons" type="HBoxContainer" parent="." unique_id=1263726538]
 anchors_preset = 2
 anchor_top = 1.0
@@ -198,6 +253,7 @@ theme = ExtResource("2_theme")
 
 [node name="LawsButtonPanel" type="PanelContainer" parent="PolicyButtons" unique_id=1986737515]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 layout_mode = 2
 
 [node name="LawsButton" type="Button" parent="PolicyButtons/LawsButtonPanel" unique_id=1836531683]
@@ -210,6 +266,7 @@ text = "Leyes"
 
 [node name="EconomyButtonPanel" type="PanelContainer" parent="PolicyButtons" unique_id=771821921]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 layout_mode = 2
 
 [node name="EconomyButton" type="Button" parent="PolicyButtons/EconomyButtonPanel" unique_id=1128230273]
@@ -224,10 +281,12 @@ text = "Economía"
 
 [node name="BalancesPanel" parent="." unique_id=640879143 instance=ExtResource("13_balances")]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 
 [node name="PopulationDetails" type="PanelContainer" parent="." unique_id=1766114463]
 visible = false
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 offset_left = 16.0
 offset_top = 120.0
 mouse_force_pass_scroll_events = false
@@ -338,6 +397,31 @@ theme_override_font_sizes/font_size = 18
 text = "—"
 horizontal_alignment = 2
 
+[node name="DemographicBalanceCard" type="PanelContainer" parent="PopulationDetails/Details"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"EconomyInset"
+
+[node name="Row" type="HBoxContainer" parent="PopulationDetails/Details/DemographicBalanceCard"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="Caption" type="Label" parent="PopulationDetails/Details/DemographicBalanceCard/Row"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+theme_override_font_sizes/font_size = 17
+text = "Balance demográfico"
+autowrap_mode = 3
+
+[node name="DemographicBalance" type="Label" parent="PopulationDetails/Details/DemographicBalanceCard/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "+0 último año"
+horizontal_alignment = 2
+
 [node name="NegativeBalancesToggle" type="Button" parent="PopulationDetails/Details"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -378,11 +462,6 @@ layout_mode = 2
 autowrap_mode = 2
 text = "Vivienda +0,00 · Comida +0,00 · Saldo +0,00\nBienestar +0,00 · Empleo +0,00"
 
-[node name="DemographicBalance" type="Label" parent="PopulationDetails/Details"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Balance demográfico\nÚltimos 360 días  0\n360 días anteriores  0"
-
 [node name="PopulationAgeToggle" type="Button" parent="PopulationDetails/Details" unique_id=920229218]
 unique_name_in_owner = true
 layout_mode = 2
@@ -418,6 +497,7 @@ theme_override_constants/separation = 8
 
 [node name="WikiButtonPanel" type="PanelContainer" parent="RightHUD"]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 layout_mode = 2
 size_flags_vertical = 0
 
@@ -433,6 +513,7 @@ text = "Wiki"
 
 [node name="SessionPanel" type="PanelContainer" parent="RightHUD" unique_id=2055314854]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 layout_mode = 2
 size_flags_vertical = 0
 
@@ -446,6 +527,7 @@ text = "Partida"
 
 [node name="DayPanel" type="PanelContainer" parent="RightHUD" unique_id=2056842568]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 layout_mode = 2
 size_flags_vertical = 0
 
@@ -495,12 +577,15 @@ popup/item_3/id = 4
 
 [node name="TramPanel" parent="." unique_id=1732774921 instance=ExtResource("12_tram")]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 
 [node name="BuildingPanel" parent="." unique_id=417072185 instance=ExtResource("11_building")]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 
 [node name="CitizenPanel" parent="." instance=ExtResource("9_citizen")]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
@@ -513,10 +598,9 @@ theme = ExtResource("2_theme")
 [node name="BuildCostPreview" type="PanelContainer" parent="."]
 visible = false
 z_index = 1
-material = SubResource("GlassMaterial")
 mouse_filter = 2
 theme = ExtResource("2_theme")
-theme_type_variation = &"TooltipPanel"
+theme_type_variation = &"BuildTooltip"
 
 [node name="Total" type="Label" parent="BuildCostPreview"]
 layout_mode = 2
@@ -526,6 +610,9 @@ theme_override_font_sizes/font_size = 20
 
 [node name="BuildControls" type="PanelContainer" parent="." unique_id=920955227]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
+mouse_filter = 0
+mouse_force_pass_scroll_events = false
 anchors_preset = 7
 anchor_left = 0.5
 anchor_top = 1.0
@@ -553,124 +640,83 @@ visible = false
 layout_mode = 2
 mouse_filter = 2
 
-[node name="BuildCapacityHint" type="Label" parent="BuildControls/Content" unique_id=1082406282]
-unique_name_in_owner = true
-visible = false
+[node name="Header" type="HBoxContainer" parent="BuildControls/Content"]
 layout_mode = 2
-horizontal_alignment = 1
 
-[node name="Tools" type="HBoxContainer" parent="BuildControls/Content" unique_id=1747475454]
+[node name="Hammer" type="TextureRect" parent="BuildControls/Content/Header"]
+custom_minimum_size = Vector2(26, 26)
 layout_mode = 2
 mouse_filter = 2
-theme_override_constants/separation = 12
+texture = ExtResource("14_hammer")
+expand_mode = 1
+stretch_mode = 5
 
-[node name="BuildTabs" type="TabContainer" parent="BuildControls/Content/Tools" unique_id=718667981]
-unique_name_in_owner = true
-layout_mode = 2
-current_tab = 0
-use_hidden_tabs_for_min_size = true
-
-[node name="Edificios" type="HBoxContainer" parent="BuildControls/Content/Tools/BuildTabs" unique_id=643342328]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 8
-metadata/_tab_index = 0
-
-[node name="Red" type="Button" parent="BuildControls/Content/Tools/BuildTabs/Edificios" unique_id=862549056]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(132, 44)
+[node name="Title" type="Label" parent="BuildControls/Content/Header"]
 layout_mode = 2
 size_flags_horizontal = 3
-tooltip_text = "Pulsa R para girar el módulo antes de colocarlo."
-text = "Casa"
+theme_override_font_sizes/font_size = 23
+text = "Construcción"
 
-[node name="Green" type="Button" parent="BuildControls/Content/Tools/BuildTabs/Edificios" unique_id=1714337907]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(132, 44)
+[node name="Minimize" type="Button" parent="BuildControls/Content/Header"]
 layout_mode = 2
-size_flags_horizontal = 3
-tooltip_text = "Pulsa R para girar el módulo antes de colocarlo."
-text = "Industria"
-
-[node name="Blue" type="Button" parent="BuildControls/Content/Tools/BuildTabs/Edificios" unique_id=746909207]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(132, 44)
-layout_mode = 2
-size_flags_horizontal = 3
-tooltip_text = "Pulsa R para girar el módulo antes de colocarlo."
-text = "Comercio"
-
-[node name="Transporte" type="HBoxContainer" parent="BuildControls/Content/Tools/BuildTabs" unique_id=1441454349]
-visible = false
-layout_mode = 2
-mouse_filter = 2
-metadata/_tab_index = 1
-
-[node name="TramTool" type="Button" parent="BuildControls/Content/Tools/BuildTabs/Transporte" unique_id=1223887922]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(180, 44)
-layout_mode = 2
-size_flags_horizontal = 3
-tooltip_text = "Marca el origen y las paradas con clics. Pulsa Finalizar línea o Intro para confirmar. Esc para cancelar."
-toggle_mode = true
-text = "Tranvía"
-
-[node name="StreetTool" type="Button" parent="BuildControls/Content/Tools/BuildTabs/Transporte" unique_id=274806373]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-tooltip_text = "Traza una calle con clics. Los habitantes caminan el doble de rápido por ella. Pulsa Intro para finalizar o Esc para cancelar."
-toggle_mode = true
-text = "Calle peatonal"
-
-[node name="Servicios" type="HBoxContainer" parent="BuildControls/Content/Tools/BuildTabs" unique_id=819290365]
-visible = false
-layout_mode = 2
-mouse_filter = 2
-metadata/_tab_index = 2
-
-[node name="ParkTool" type="Button" parent="BuildControls/Content/Tools/BuildTabs/Servicios" unique_id=711322819]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(132, 44)
-layout_mode = 2
-tooltip_text = "Coloca un parque de una casilla con césped, árboles y flores."
-text = "Parque"
-
-[node name="Gobierno" type="HBoxContainer" parent="BuildControls/Content/Tools/BuildTabs" unique_id=491533730]
-visible = false
-layout_mode = 2
-mouse_filter = 2
-metadata/_tab_index = 3
-
-[node name="CentralBankTool" type="Button" parent="BuildControls/Content/Tools/BuildTabs/Gobierno" unique_id=174782901]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(132, 44)
-layout_mode = 2
-disabled = true
-text = "Banco Central"
-
-[node name="Salud" type="HBoxContainer" parent="BuildControls/Content/Tools/BuildTabs"]
-visible = false
-layout_mode = 2
-mouse_filter = 2
-metadata/_tab_index = 4
-
-[node name="Actions" type="VBoxContainer" parent="BuildControls/Content/Tools"]
-layout_mode = 2
-mouse_filter = 2
-
-[node name="Minimize" type="Button" parent="BuildControls/Content/Tools/Actions"]
-custom_minimum_size = Vector2(32, 28)
-layout_mode = 2
-size_flags_horizontal = 8
+custom_minimum_size = Vector2(36, 30)
 tooltip_text = "Minimizar menú de construcción"
 text = "−"
 
-[node name="BulldozerTool" type="Button" parent="BuildControls/Content/Tools/Actions" unique_id=158471116]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(98, 44)
+[node name="BuildSearch" type="LineEdit" parent="BuildControls/Content"]
 layout_mode = 2
-size_flags_vertical = 10
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 34)
+placeholder_text = "Buscar edificio o herramienta…"
+clear_button_enabled = true
+
+[node name="Catalog" type="HBoxContainer" parent="BuildControls/Content"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 194)
+theme_override_constants/separation = 10
+
+[node name="CategoryScroll" type="ScrollContainer" parent="BuildControls/Content/Catalog"]
+layout_mode = 2
+custom_minimum_size = Vector2(160, 0)
+follow_focus = true
+horizontal_scroll_mode = 0
+
+[node name="BuildCategories" type="VBoxContainer" parent="BuildControls/Content/Catalog/CategoryScroll"]
+layout_mode = 2
+unique_name_in_owner = true
+size_flags_horizontal = 3
+
+[node name="EntryScroll" type="ScrollContainer" parent="BuildControls/Content/Catalog"]
+layout_mode = 2
+unique_name_in_owner = true
+size_flags_horizontal = 3
+follow_focus = true
+horizontal_scroll_mode = 0
+
+[node name="BuildEntries" type="VBoxContainer" parent="BuildControls/Content/Catalog/EntryScroll"]
+layout_mode = 2
+unique_name_in_owner = true
+size_flags_horizontal = 3
+
+[node name="BuildNoResults" type="Label" parent="BuildControls/Content/Catalog/EntryScroll/BuildEntries"]
+layout_mode = 2
+unique_name_in_owner = true
+visible = false
+text = "No se encontraron elementos."
+horizontal_alignment = 1
+
+[node name="BuildCapacityHint" type="Label" parent="BuildControls/Content"]
+layout_mode = 2
+unique_name_in_owner = true
+visible = false
+horizontal_alignment = 1
+clip_text = true
+
+[node name="BulldozerTool" type="Button" parent="BuildControls/Content"]
+layout_mode = 2
+unique_name_in_owner = true
+custom_minimum_size = Vector2(150, 34)
+size_flags_horizontal = 4
 tooltip_text = "Pulsa un módulo o una vía para demolerlo. Esc para salir."
 theme_type_variation = &"DemolishButton"
 toggle_mode = true
@@ -692,6 +738,7 @@ theme = ExtResource("2_theme")
 
 [node name="WikiPanel" parent="." instance=ExtResource("10_wiki")]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 anchors_preset = 8
 anchor_left = 0.5
 anchor_top = 0.5
@@ -706,6 +753,7 @@ grow_vertical = 2
 
 [node name="LawsPanel" parent="." unique_id=1633688333 instance=ExtResource("5_laws")]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 anchors_preset = 8
 anchor_left = 0.5
 anchor_top = 0.5
@@ -721,6 +769,7 @@ theme = ExtResource("2_theme")
 
 [node name="EconomyPanel" parent="." unique_id=909410680 instance=ExtResource("6_economy")]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 anchors_preset = 8
 anchor_left = 0.5
 anchor_top = 0.5
@@ -735,6 +784,7 @@ theme = ExtResource("2_theme")
 [node name="DevelopmentMode" parent="." instance=ExtResource("8_development")]
 visible = false
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 
 [node name="SessionOverlay" type="ColorRect" parent="." unique_id=1933995080]
 unique_name_in_owner = true
@@ -745,7 +795,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 theme = ExtResource("2_theme")
-color = Color(0.05, 0.08, 0.13, 0.43)
+color = Color(0.110, 0.122, 0.102, 1)
 
 [node name="Center" type="CenterContainer" parent="SessionOverlay" unique_id=369363434]
 layout_mode = 0
@@ -756,6 +806,7 @@ grow_vertical = 2
 
 [node name="Panel" type="PanelContainer" parent="SessionOverlay/Center" unique_id=2035802689]
 material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
 custom_minimum_size = Vector2(340, 0)
 layout_mode = 2
 
@@ -816,15 +867,8 @@ visible = false
 layout_mode = 2
 autowrap_mode = 2
 
+[connection signal="minimum_size_changed" from="HUD/PopulationPanel/PopulationCount/PopulationBadge" to="HUD/PopulationPanel/PopulationCount/PopulationBadge" method="reset_size"]
 [connection signal="pressed" from="BuildControls/ConstructionButton" to="." method="_open_build_menu"]
-[connection signal="pressed" from="BuildControls/Content/Tools/Actions/Minimize" to="." method="_collapse_build_menu"]
+[connection signal="pressed" from="BuildControls/Content/Header/Minimize" to="." method="_collapse_build_menu"]
 [connection signal="timeout" from="BuildMenuIdleTimer" to="." method="_collapse_build_menu"]
-[connection signal="tab_changed" from="BuildControls/Content/Tools/BuildTabs" to="." method="_on_build_tab_changed"]
-[connection signal="pressed" from="BuildControls/Content/Tools/BuildTabs/Edificios/Red" to="." method="_request_build" binds= [0]]
-[connection signal="pressed" from="BuildControls/Content/Tools/BuildTabs/Edificios/Green" to="." method="_request_build" binds= [1]]
-[connection signal="pressed" from="BuildControls/Content/Tools/BuildTabs/Edificios/Blue" to="." method="_request_build" binds= [2]]
-[connection signal="toggled" from="BuildControls/Content/Tools/BuildTabs/Transporte/TramTool" to="." method="_on_tram_toggled"]
-[connection signal="toggled" from="BuildControls/Content/Tools/BuildTabs/Transporte/StreetTool" to="." method="_on_street_toggled"]
-[connection signal="pressed" from="BuildControls/Content/Tools/BuildTabs/Servicios/ParkTool" to="." method="_request_park"]
-[connection signal="pressed" from="BuildControls/Content/Tools/BuildTabs/Gobierno/CentralBankTool" to="." method="_request_build" binds= [3]]
-[connection signal="toggled" from="BuildControls/Content/Tools/Actions/BulldozerTool" to="." method="_on_bulldozer_toggled"]
+[connection signal="toggled" from="BuildControls/Content/BulldozerTool" to="." method="_on_bulldozer_toggled"]

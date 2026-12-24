@@ -13,9 +13,12 @@ const Commerce := preload("res://buildings/commercial.gd")
 const PoliceStation := preload("res://buildings/police_station.gd")
 const SecurityManager := preload("res://crime/security_manager.gd")
 const PrisonPanel := preload("res://ui/panels/prison_panel.tscn")
-const BUILDING_TITLES := ["Vivienda", "Industria", "Comercio", "Banco Central", "Comisaría",
-	"Cárcel", "Cámara de vigilancia", "Valla de seguridad", "Foco de seguridad", "Cementerio"]
-const BUILDING_CAPTIONS := ["Familias alojadas", "Capacidad", "En atención", "", "En turno", "", "", "", "", "Cuerpos almacenados"]
+const BUILDING_TITLES := ["Vivienda de densidad media", "Industria", "Comercio", "Banco Central", "Comisaría",
+	"Cárcel", "Cámara de vigilancia", "Valla", "Farola", "Cementerio", "Vivienda de baja densidad"]
+const BUILDING_CAPTIONS := ["Familias alojadas", "Capacidad", "En atención", "", "En turno", "", "", "", "",
+	"Cuerpos almacenados", "Familias alojadas"]
+
+enum BusinessSection { TODAY, YESTERDAY, COSTS }
 
 var _building_icons: Array[Texture2D] = []
 var _building_residents_loaded := false
@@ -34,6 +37,9 @@ var _work_shifts: VBoxContainer
 var _funeral_details: Label
 var _shift_buttons: Array[Button] = []
 var _shift_rosters: Array[Label] = []
+var _business_toggles: Array[Button] = []
+var _business_details: Array[RichTextLabel] = []
+var _business_summaries := PackedStringArray(["Hoy", "Ayer", "Precios y costes"])
 
 
 func configure(economy: CityEconomy, build_controls: Control) -> void:
@@ -55,6 +61,28 @@ func _ready() -> void:
 	%ResidentsToggle.toggled.connect(_on_residents_toggled)
 	%ResidentList.meta_clicked.connect(_on_resident_clicked)
 	get_viewport().size_changed.connect(_fit_building_panel)
+	for section in _business_summaries.size():
+		var card := PanelContainer.new()
+		card.theme_type_variation = &"CompactPanelGroup"
+		%BusinessDetails.add_child(card)
+		var content := VBoxContainer.new()
+		card.add_child(content)
+		var toggle := Button.new()
+		toggle.toggle_mode = true
+		toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		toggle.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		content.add_child(toggle)
+		_business_toggles.append(toggle)
+		var details := RichTextLabel.new()
+		details.theme_type_variation = &"BalanceText"
+		details.bbcode_enabled = true
+		details.fit_content = true
+		details.scroll_active = false
+		details.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		details.hide()
+		content.add_child(details)
+		_business_details.append(details)
+		toggle.toggled.connect(_toggle_business_section.bind(section))
 	var body: VBoxContainer = %Body
 	_work_shifts = VBoxContainer.new()
 	body.add_child(_work_shifts)
@@ -113,6 +141,8 @@ func open(family: Building.Inhabitant.Family = null) -> void:
 	_selected_family = family
 	_security_toggle.button_pressed = false
 	for toggle in _shift_buttons:
+		toggle.button_pressed = false
+	for toggle in _business_toggles:
 		toggle.button_pressed = false
 	_building_residents_loaded = false
 	%ResidentList.text = ""
@@ -189,10 +219,11 @@ func update_details(building: Building, rent_rate: int, wage: int) -> void:
 	var capacity := building.group_capacity()
 	var used: int = building.officers_on_duty() if building is PoliceStation else building.group_occupancy()
 	var is_cemetery := kind == Building.Kind.CEMETERY
+	var is_residential := Building.is_residential(kind)
 	_security_toggle.visible = not is_cemetery
 	_security_content.visible = not is_cemetery and _security_toggle.button_pressed
 	_funeral_details.visible = is_cemetery and _city != null
-	if kind == Building.Kind.RESIDENTIAL and _city != null:
+	if is_residential and _city != null:
 		used = _city._family_members(building).size()
 	elif _funeral_details.visible:
 		var counts: Vector2i = _city._funerals.counts(building)
@@ -203,19 +234,18 @@ func update_details(building: Building, rent_rate: int, wage: int) -> void:
 			Currency.format_amount(_economy.indexed_price(Building.construction_cost(kind))),
 		]
 	%BuildingTitle.text = BUILDING_TITLES[kind]
-	%BuildingIcon.texture = _building_icons[kind] if kind < _building_icons.size() else null
+	var icon_kind := Building.Kind.RESIDENTIAL if is_residential else kind
+	%BuildingIcon.texture = _building_icons[icon_kind] if icon_kind < _building_icons.size() else null
 	%BuildingCapacityCaption.text = BUILDING_CAPTIONS[kind]
-	%BuildingCapacityCard.visible = kind in [Building.Kind.RESIDENTIAL, Building.Kind.COMMERCIAL, Building.Kind.POLICE_STATION, Building.Kind.CEMETERY]
+	%BuildingCapacityCard.visible = is_residential or kind in [Building.Kind.COMMERCIAL, Building.Kind.POLICE_STATION, Building.Kind.CEMETERY]
 	%BuildingCapacity.text = "%d / %d" % [used, capacity]
-	var is_residential := kind == Building.Kind.RESIDENTIAL
 	%BuildingJobsCard.visible = building.employment_service() != null
 	%ResidentsToggle.visible = is_residential
 	%ResidentList.visible = is_residential and %ResidentsToggle.button_pressed
 	var employment := building.employment_service()
 	if employment != null:
 		%BuildingJobs.text = "%d / %d" % [employment.assigned_jobs(), building.group_job_capacity()]
-	%BusinessToday.visible = Building.is_business(kind)
-	%BusinessYesterday.visible = Building.is_business(kind)
+	%BusinessDetails.visible = Building.is_business(kind)
 	_work_shifts.visible = employment != null
 	if employment != null:
 		_update_work_shifts(building, employment)
@@ -254,7 +284,7 @@ func _update_work_shifts(building: Building, employment: Building.ServiceQueue) 
 		var worker := instance_from_id(id) as Building.Inhabitant
 		if not is_instance_valid(worker) or worker.is_queued_for_deletion():
 			continue
-		var status := "Fuera de turno"
+		var status := "Dormido" if worker.is_sleeping() else "Fuera de turno"
 		if worker.duty_workplace() == building:
 			status = "De servicio" if is_station else "En turno"
 			if responding.has(worker):
@@ -299,22 +329,52 @@ func _buy_security_upgrade(id: String) -> void:
 		_update_security(_security_building)
 
 
+func _update_business_section(section: BusinessSection, summary: String, details: String) -> void:
+	_business_summaries[section] = summary
+	_business_details[section].text = details
+	var toggle := _business_toggles[section]
+	toggle.text = "%s %s" % ["▾" if toggle.button_pressed else "▸", summary]
+
+
+func _toggle_business_section(expanded: bool, section: int) -> void:
+	_business_details[section].visible = expanded
+	_business_toggles[section].text = "%s %s" % ["▾" if expanded else "▸", _business_summaries[section]]
+	_fit_building_panel.call_deferred()
+
+
+func _update_business_close(summary: String, details: String, amount := 0) -> void:
+	var toggle := _business_toggles[BusinessSection.YESTERDAY]
+	for color_name in [&"font_color", &"font_hover_color", &"font_focus_color",
+			&"font_pressed_color", &"font_hover_pressed_color"]:
+		if amount == 0:
+			toggle.remove_theme_color_override(color_name)
+		else:
+			toggle.add_theme_color_override(color_name, BalanceText.balance_color(self, amount))
+	_update_business_section(BusinessSection.YESTERDAY, summary, details)
+
+
 func _update_industry_details(industry: Industry, rent_rate: int, wage: int) -> void:
-	%BusinessToday.text = ("Existencias · %d\nProducción hoy · %d\nSaldo · %s\n\n" +
-		"Producción por turno · %d\nSalario por unidad · %s\nVenta local y exportación · %s/u\nAlquiler diario · %s") % [
-		industry.inventory, industry.today.produced, BalanceText.format_balance(self, industry.balance, true),
-		Industry.PRODUCTS_PER_SHIFT, Currency.format_amount(roundi(float(wage) / Industry.PRODUCTS_PER_SHIFT)),
-		Currency.format_amount(_economy.indexed_price(Industry.PRODUCT_PRICE)),
-		Currency.format_amount(industry.daily_rent(rent_rate), true),
-	]
+	%BusinessBalance.text = "Saldo actual · %s" % BalanceText.format_balance(self, industry.balance, true, true)
+	_update_business_section(BusinessSection.TODAY,
+		"Hoy · %d producidas · %d en stock" % [industry.today.produced, industry.inventory],
+		"Producción hoy · %d ud.\nExistencias · %d ud.\nProducción por turno · %d ud." % [
+			industry.today.produced, industry.inventory, Industry.PRODUCTS_PER_SHIFT])
+	var sale_price := Currency.format_amount(_economy.indexed_price(Industry.PRODUCT_PRICE))
+	_update_business_section(BusinessSection.COSTS, "Precios y costes · %s/u de venta" % sale_price,
+		"Venta local y exportación · %s/u\nCoste salarial · %s/u\nAlquiler diario · %s" % [
+			sale_price, Currency.format_amount(roundi(float(wage) / Industry.PRODUCTS_PER_SHIFT)),
+			Currency.format_amount(industry.daily_rent(rent_rate), true)])
 	var close := industry.yesterday
-	%BusinessYesterday.text = "Ayer\nSin datos" if close.is_empty() else (
-		"Ayer\nVendidas a tiendas · %d\nExportadas · %d\nIngresos · %s\nSalarios · %s\nAlquiler · %s\nResultado · %s"
-	) % [
-		close.local, close.exported, Currency.format_amount(close.revenue, true),
-		Currency.format_amount(close.wages, true), Currency.format_amount(close.rent, true),
-		BalanceText.format_balance(self, close.revenue - close.wages - close.rent, true),
-	]
+	if close.is_empty():
+		_update_business_close("Ayer · Sin datos", "Aún no hay un cierre diario.")
+		return
+	var result: int = close.revenue - close.wages - close.rent
+	var signed_result := ("+" if result > 0 else "") + Currency.format_amount(result, true)
+	_update_business_close("Ayer · %s de resultado" % signed_result,
+		"Vendidas a tiendas · %d ud.\nExportadas · %d ud.\nIngresos · %s\nSalarios · %s\nAlquiler · %s\nResultado · %s" % [
+			close.local, close.exported, Currency.format_amount(close.revenue, true),
+			Currency.format_amount(close.wages, true), Currency.format_amount(close.rent, true),
+			BalanceText.format_balance(self, result, true, true)], result)
 
 
 func _update_commerce_details(shop: Commerce, rent_rate: int, wage: int) -> void:
@@ -330,21 +390,30 @@ func _update_commerce_details(shop: Commerce, rent_rate: int, wage: int) -> void
 	var import_details := Currency.format_amount(import_price) + "/u"
 	if duty > 0:
 		import_details += " · Arancel incluido %s/u" % Currency.format_amount(duty)
-	%BusinessToday.text = ("Existencias · %d / %d de objetivo\nVendidas hoy · %d\nSaldo · %s\n\n" +
-		"Precio al habitante · %s\nCompra local · %s/u · Margen %s/u\nImportación · %s · Margen %s/u\nSalario por turno · %s\nAlquiler diario · %s") % [
-		shop.inventory, shop.stock_target(), shop.today.sold, BalanceText.format_balance(self, shop.balance, true),
-		price_details, Currency.format_amount(local_price),
-		BalanceText.format_balance(self, price - local_price), import_details,
-		BalanceText.format_balance(self, price - import_price), Currency.format_amount(wage),
-		Currency.format_amount(shop.daily_rent(rent_rate), true),
-	]
+	%BusinessBalance.text = "Saldo actual · %s" % BalanceText.format_balance(self, shop.balance, true, true)
+	_update_business_section(BusinessSection.TODAY,
+		"Hoy · %d vendidas · %d/%d en stock" % [shop.today.sold, shop.inventory, shop.stock_target()],
+		"Vendidas hoy · %d ud.\nExistencias · %d ud.\nObjetivo de reposición · %d ud." % [
+			shop.today.sold, shop.inventory, shop.stock_target()])
+	_update_business_section(BusinessSection.COSTS,
+		"Precios y costes · %s/u al habitante" % Currency.format_amount(price - subsidy),
+		("Precio al habitante · %s\nCompra local · %s/u · Margen %s/u\nImportación · %s · Margen %s/u\n" +
+		"Salario por turno · %s\nAlquiler diario · %s") % [
+			price_details, Currency.format_amount(local_price),
+			BalanceText.format_balance(self, price - local_price), import_details,
+			BalanceText.format_balance(self, price - import_price), Currency.format_amount(wage),
+			Currency.format_amount(shop.daily_rent(rent_rate), true),
+		])
 	var close := shop.yesterday
-	%BusinessYesterday.text = "Ayer\nSin datos" if close.is_empty() else (
-		"Ayer\nRecibidas de fábricas · %d\nImportadas · %d\nVendidas · %d\nIngresos · %s\nMargen bruto · %s"
-	) % [
-		close.local, close.imported, close.sold, Currency.format_amount(close.revenue, true),
-		BalanceText.format_balance(self, close.revenue - close.cost, true),
-	]
+	if close.is_empty():
+		_update_business_close("Ayer · Sin datos", "Aún no hay un cierre diario.")
+		return
+	var margin: int = close.revenue - close.cost
+	var signed_margin := ("+" if margin > 0 else "") + Currency.format_amount(margin, true)
+	_update_business_close("Ayer · %s de margen bruto" % signed_margin,
+		"Vendidas · %d ud.\nRecibidas de fábricas · %d ud.\nImportadas · %d ud.\nIngresos · %s\nMargen bruto · %s" % [
+			close.sold, close.local, close.imported, Currency.format_amount(close.revenue, true),
+			BalanceText.format_balance(self, margin, true, true)], margin)
 
 
 func _fit_building_panel() -> void:

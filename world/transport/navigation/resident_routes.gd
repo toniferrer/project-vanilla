@@ -4,7 +4,7 @@ const RegionalWalkingSearch := preload("res://world/transport/navigation/regiona
 const PedestrianSpacing := preload("res://world/transport/navigation/pedestrian_spacing.gd")
 const ServiceQueue := preload("res://buildings/service_queue.gd")
 const TramLine := preload("res://world/transport/tram_line.gd")
-const PedestrianStreet := preload("res://world/transport/pedestrian_street.gd")
+const CobblestoneStreet := preload("res://world/transport/cobblestone_street.gd")
 const EDGE_TOLERANCE := 0.001
 const OBSTACLE_CELL_SIZE := 96.0
 const STREET_CELL_SIZE := 96.0
@@ -17,7 +17,7 @@ const FOOD_COLOR := Color(0.1, 0.35, 1)
 const NEARBY_DESTINATION_COUNT := 3
 
 const WALK_SPEED := 85.0
-const STREET_SPEED := WALK_SPEED * PedestrianStreet.SPEED_MULTIPLIER
+const STREET_SPEED := WALK_SPEED * CobblestoneStreet.SPEED_MULTIPLIER
 
 const MAX_PREFERENCE := 50
 const START_ID := 0
@@ -275,6 +275,7 @@ var _forgotten_removal_revision := -1
 var _clearance: float
 var _buildings: Array[Polygon2D] = []
 var _buildings_by_color: Dictionary[Color, Array] = {}
+var _parks: Array[Polygon2D] = []
 var _work_cells: Dictionary = {}
 var _employment_services: Dictionary[Polygon2D, ServiceQueue] = {}
 var _building_order: Dictionary[Polygon2D, int] = {}
@@ -301,9 +302,7 @@ var _graph_points: Dictionary[Vector2, int] = {}
 var _next_graph_point := 2
 # Cada par, visible o bloqueado, ocupa una sola celda según su longitud.
 var _graph_segments: Array[Dictionary] = []
-var _streets: Array[PedestrianStreet] = []
-var _street_segments: Array[PackedVector2Array] = []
-var _street_segments_by_cell: Dictionary[Vector2i, Array] = {}
+var _street_areas_by_cell: Dictionary[Vector2i, Array] = {}
 var _graph_revision := -1
 var _walking_region_size: float
 var _regional_search: RegionalWalkingSearch
@@ -782,6 +781,51 @@ func close_building_entrance(building: Polygon2D) -> void:
 	revision += 1
 
 
+func add_park(park: Polygon2D) -> void:
+	if not _parks.has(park):
+		_parks.append(park)
+
+
+func remove_park(park: Polygon2D) -> void:
+	_parks.erase(park)
+
+
+func find_park_visit(start: Vector2, home: Polygon2D, preferences: TransportPreferences,
+		fare_budget: int, request: RouteRequest) -> Visit:
+	var nearest: Array[Polygon2D] = []
+	var distances: Array[float] = []
+	var selection_revision := revision
+	for node in _parks:
+		if not await _route_checkpoint(request) or revision != selection_revision:
+			return null
+		if not is_instance_valid(node) or not node.has_method("has_space") or not node.has_space():
+			continue
+		var distance := start.distance_squared_to(node.global_position)
+		var position := distances.bsearch(distance, false)
+		if position >= NEARBY_DESTINATION_COUNT:
+			continue
+		distances.insert(position, distance)
+		nearest.insert(position, node)
+		if nearest.size() > NEARBY_DESTINATION_COUNT:
+			distances.pop_back()
+			nearest.pop_back()
+	if nearest.is_empty():
+		return null
+	var destination: Polygon2D = nearest.pick_random()
+	# Ruta simple a pie hasta el centro del parque; sin tranvía para reducir coste.
+	var path := await _find_uncached_path(start, destination.global_position, true, request)
+	if not request_is_current(request) or revision != selection_revision:
+		return null
+	if path.is_empty():
+		return null
+	var visit := Visit.new()
+	visit.building = destination
+	visit.origin = start
+	visit.points = RoutePoints.new(path)
+	visit.travel_time = path.size() * 0.1
+	return visit
+
+
 func open_building_entrance(building: Polygon2D) -> void:
 	if not _closed_buildings.erase(building):
 		return
@@ -930,72 +974,44 @@ func preferred_commute_fare(leg: Visit, preferences: TransportPreferences, reque
 	return unrestricted.tram.fare if unrestricted != null and unrestricted.tram != null else 0
 
 
-func add_street(street: PedestrianStreet) -> void:
-	_streets.append(street)
-	_update_street_segments()
+func add_street_area(area: Rect2) -> void:
+	_update_street_cells(area, true)
 
 
-func remove_street(street: PedestrianStreet) -> void:
-	_streets.erase(street)
-	_update_street_segments()
+func remove_street_area(area: Rect2) -> void:
+	_update_street_cells(area, false)
 
 
-func _update_street_segments() -> void:
-	_street_segments.clear()
-	_street_segments_by_cell.clear()
-	var radius := PedestrianStreet.STREET_WIDTH / 2.0
-	for street in _streets:
-		var points := street.segments()
-		for index in range(1, points.size()):
-			var start := points[index - 1]
-			var end := points[index]
-			var segment := PackedVector2Array([start, end])
-			_street_segments.append(segment)
-			var margin := Vector2.ONE * radius
-			var first := _street_cell(start.min(end) - margin)
-			var last := _street_cell(start.max(end) + margin)
-			for y in range(first.y, last.y + 1):
-				for x in range(first.x, last.x + 1):
-					var cell := Vector2i(x, y)
-					var area := Rect2(Vector2(cell) * STREET_CELL_SIZE, Vector2.ONE * STREET_CELL_SIZE)
-					if not segment_intersects_area(start, end, area.grow(radius)):
-						continue
-					if not _street_segments_by_cell.has(cell):
-						_street_segments_by_cell[cell] = []
-					_street_segments_by_cell[cell].append(segment)
+func _update_street_cells(area: Rect2, added: bool) -> void:
+	var first := _street_cell(area.position)
+	var last := _street_cell(area.end)
+	for y in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			var cell := Vector2i(x, y)
+			if added:
+				if not _street_areas_by_cell.has(cell):
+					_street_areas_by_cell[cell] = []
+				_street_areas_by_cell[cell].append(area)
+			else:
+				var areas: Array = _street_areas_by_cell[cell]
+				areas.erase(area)
+				if areas.is_empty():
+					_street_areas_by_cell.erase(cell)
 
 
 func _street_cell(point: Vector2) -> Vector2i:
 	return Vector2i((point / STREET_CELL_SIZE).floor())
 
-func street_near(point: Vector2, distance_limit: float) -> PedestrianStreet:
-	var closest: PedestrianStreet
-	for street in _streets:
-		var distance := street.distance_to_street(point)
-		if distance < distance_limit:
-			distance_limit = distance
-			closest = street
-	return closest
-
-
-func street_intersects(area: Rect2) -> bool:
-	var interior := area.grow(-EDGE_TOLERANCE)
-	for segment in _street_segments:
-		if segment_intersects_area(segment[0], segment[1], interior):
-			return true
-	return false
-
 
 func walking_speed(position: Vector2) -> float:
 	var cell := _street_cell(position)
-	if not _street_segments_by_cell.has(cell):
+	if not _street_areas_by_cell.has(cell):
 		return WALK_SPEED
-	var radius := PedestrianStreet.STREET_WIDTH / 2.0
-	for segment: PackedVector2Array in _street_segments_by_cell[cell]:
-		var nearest := Geometry2D.get_closest_point_to_segment(position, segment[0], segment[1])
-		if position.distance_squared_to(nearest) <= radius * radius:
+	for area: Rect2 in _street_areas_by_cell[cell]:
+		if area.has_point(position):
 			return STREET_SPEED
 	return WALK_SPEED
+
 
 func is_clear_of_street_cells(start: Vector2, end: Vector2) -> bool:
 	var area := Rect2(start, end - start).abs()
@@ -1003,7 +1019,7 @@ func is_clear_of_street_cells(start: Vector2, end: Vector2) -> bool:
 	var last := _street_cell(area.end)
 	for y in range(first.y, last.y + 1):
 		for x in range(first.x, last.x + 1):
-			if _street_segments_by_cell.has(Vector2i(x, y)):
+			if _street_areas_by_cell.has(Vector2i(x, y)):
 				return false
 	return true
 

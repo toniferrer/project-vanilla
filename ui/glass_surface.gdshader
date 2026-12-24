@@ -1,24 +1,29 @@
 shader_type canvas_item;
-
-float rounded_rectangle(vec2 point, vec2 half_size, float radius) {
-	vec2 corner = abs(point) - half_size + vec2(radius);
-	return length(max(corner, vec2(0.0))) + min(max(corner.x, corner.y), 0.0) - radius;
-}
+render_mode unshaded;
 
 void fragment() {
-	vec2 size = 1.0 / fwidth(UV);
-	vec2 half_size = size * 0.5;
-	vec2 point = (UV - vec2(0.5)) * size;
-	float radius = min(18.0, half_size.y);
-	float distance_to_edge = rounded_rectangle(point, half_size - vec2(1.0), radius);
-	float coverage = 1.0 - smoothstep(-0.65, 0.65, distance_to_edge);
+	vec2 size = 1.0 / max(fwidth(UV), vec2(0.00001));
+	vec2 pixel = floor(UV * size);
+	vec2 edge = min(pixel, floor((1.0 - UV) * size));
 
-	vec3 surface = mix(vec3(0.12, 0.20, 0.29), vec3(0.047, 0.08, 0.13), UV.y);
-	float sheen = (1.0 - smoothstep(0.0, 0.52, UV.y)) * (0.9 - UV.x * 0.4);
-	surface += vec3(0.085, 0.11, 0.14) * sheen;
+	vec3 coal = vec3(28.0, 31.0, 26.0) / 255.0;
+	vec3 bunker = vec3(43.0, 51.0, 34.0) / 255.0;
+	vec3 olive = vec3(63.0, 71.0, 51.0) / 255.0;
+	vec3 rust = vec3(200.0, 90.0, 23.0) / 255.0;
+	vec3 ember = vec3(242.0, 140.0, 51.0) / 255.0;
 
-	float rim = (1.0 - smoothstep(0.35, 1.6, abs(distance_to_edge + 0.6)));
-	float rim_light = 0.09 + 0.30 * sheen;
-	surface = mix(surface, vec3(0.83, 0.94, 1.0), rim * rim_light);
-	COLOR = vec4(surface, coverage * 0.90);
+	vec3 surface = olive;
+	if (pixel.y >= size.y - 7.0 || pixel.x >= size.x - 5.0) {
+		surface = bunker;
+	}
+	if (pixel.y < 5.0 && edge.x >= 4.0) {
+		surface = rust;
+	}
+	if (pixel.y < 3.0 && pixel.x < 24.0 && edge.x >= 6.0) {
+		surface = ember;
+	}
+	if (edge.x < 2.0 || edge.y < 2.0 || (edge.x < 4.0 && edge.y < 4.0)) {
+		surface = coal;
+	}
+	COLOR = vec4(surface, 1.0);
 }

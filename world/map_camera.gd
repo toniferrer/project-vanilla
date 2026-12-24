@@ -1,4 +1,4 @@
-extends Camera2D
+extends Node2D
 
 const Inhabitant := preload("res://inhabitants/inhabitant.gd")
 const PAN_SPEED := 600.0
@@ -6,10 +6,34 @@ const ZOOM_STEP := 1.15
 const MIN_ZOOM := 0.25
 const MAX_ZOOM := 4.0
 const OVERVIEW_ZOOM := 0.5
+# La simulación conserva sus coordenadas cartesianas. Solo se proyecta el lienzo.
+const PROJECTION := Transform2D(Vector2(0.70710678, 0.40824829),
+	Vector2(-0.70710678, 0.40824829), Vector2.ZERO)
+static var UNPROJECT := PROJECTION.affine_inverse()
 
+@export var map_half_size := Vector2(6144, 6144)
+var zoom := Vector2.ONE:
+	set(value):
+		zoom = value
+		if is_node_ready():
+			_update_canvas()
 var _dragging := false
 var _followed_citizen: Inhabitant
 var _crime_suspect_id := 0
+
+
+func _ready() -> void:
+	get_viewport().size_changed.connect(_update_canvas)
+	_update_canvas()
+
+
+func _exit_tree() -> void:
+	get_viewport().canvas_transform = Transform2D.IDENTITY
+
+
+func center_on(point: Vector2) -> void:
+	global_position = point
+	_update_canvas()
 
 
 func is_overview() -> bool:
@@ -38,13 +62,13 @@ func _process(delta: float) -> void:
 		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
 	)
-	if direction != Vector2.ZERO:
+	if direction != Vector2.ZERO and not get_viewport().gui_get_focus_owner() is LineEdit:
 		_followed_citizen = null
-		position += direction.normalized() * PAN_SPEED * delta / (zoom.x * Engine.time_scale)
+		position += UNPROJECT * (direction.normalized() * PAN_SPEED * delta / (zoom.x * Engine.time_scale))
 	elif is_instance_valid(_followed_citizen) and not _followed_citizen.is_queued_for_deletion():
 		var fraction := Engine.get_physics_interpolation_fraction() if not get_tree().paused else 1.0
 		global_position = _followed_citizen.visual_position(Engine.get_physics_frames(), fraction)
-	_keep_inside_map()
+	_update_canvas()
 
 
 func _input(event: InputEvent) -> void:
@@ -55,8 +79,8 @@ func _input(event: InputEvent) -> void:
 			_dragging = false
 			return
 		_followed_citizen = null
-		position -= event.relative / zoom
-		_keep_inside_map()
+		position -= UNPROJECT * (event.relative / zoom)
+		_update_canvas()
 		get_viewport().set_input_as_handled()
 
 
@@ -83,13 +107,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 
 	zoom = Vector2.ONE * clampf(new_zoom, MIN_ZOOM, MAX_ZOOM)
-	_keep_inside_map()
 	get_viewport().set_input_as_handled()
 
 
-func _keep_inside_map() -> void:
-	var map_start := Vector2(limit_left, limit_top)
-	var map_end := Vector2(limit_right, limit_bottom)
-	var half_view := get_viewport_rect().size / (2.0 * zoom)
-	half_view = half_view.min((map_end - map_start) / 2.0)
-	position = position.clamp(map_start + half_view, map_end - half_view)
+func _update_canvas() -> void:
+	var view_size := get_viewport_rect().size
+	# Limita el centro para que la frontera siga siendo accesible a cualquier zoom.
+	position = position.clamp(-map_half_size, map_half_size)
+	var projection := PROJECTION.scaled(zoom)
+	projection.origin = view_size * 0.5 - projection.basis_xform(global_position)
+	get_viewport().canvas_transform = projection

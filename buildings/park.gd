@@ -2,7 +2,7 @@ extends Polygon2D
 
 const Currency := preload("res://world/economy/currency.gd")
 const Building := preload("res://buildings/building.gd")
-const CONSTRUCTION_COST := 5 * Currency.UNIT
+const CONSTRUCTION_COST := 50 * Currency.UNIT
 const COLOR := Color("#829c55")
 const SIZE := Vector2(48, 48)
 const HALF_SIZE := SIZE * 0.5
@@ -13,9 +13,32 @@ const OUTLINE := [
 	Vector2(-HALF_SIZE.x, HALF_SIZE.y),
 ]
 const TREE_CORNERS := [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]
+const MAX_OCCUPANTS := 5
+const OCCUPANT_MARGIN := Vector2(14.0, 14.0)
 
 var trees: Array[Vector2] = []
 var tree_variants: Array[int] = []
+var occupant_ids: Array[int] = []
+
+
+func has_space() -> bool:
+	return occupant_ids.size() < MAX_OCCUPANTS
+
+
+func try_add_occupant(id: int) -> bool:
+	if occupant_ids.size() >= MAX_OCCUPANTS:
+		return false
+	occupant_ids.append(id)
+	return true
+
+
+func remove_occupant(id: int) -> void:
+	occupant_ids.erase(id)
+
+
+func random_point_inside(rng: RandomNumberGenerator) -> Vector2:
+	var half := HALF_SIZE - OCCUPANT_MARGIN
+	return global_position + Vector2(rng.randf_range(-half.x, half.x), rng.randf_range(-half.y, half.y))
 
 
 func _init() -> void:
@@ -85,4 +108,5 @@ func _generate_layout(random: RandomNumberGenerator) -> void:
 	for corner: Vector2 in TREE_CORNERS:
 		var point := position + corner * Vector2(random.randf_range(10, 15), random.randf_range(10, 15))
 		trees.append(point)
-		tree_variants.append(random.randi_range(0, 1))
+		# Variante: modelo (0 = park_tree, 1 = park_tree_b) * 4 + orientación (0-3).
+		tree_variants.append(random.randi_range(0, 7))

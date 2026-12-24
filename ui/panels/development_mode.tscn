@@ -55,7 +55,7 @@ show_percentage = false
 [node name="Count" type="Label" parent="Content/RouteStates/Calculating"]
 custom_minimum_size = Vector2(48, 0)
 layout_mode = 2
-theme_override_colors/font_color = Color(0.53, 0.83, 0.74, 1)
+theme_override_colors/font_color = Color(0.435, 0.561, 0.306, 1)
 theme_override_font_sizes/font_size = 22
 text = "0"
 horizontal_alignment = 2
@@ -80,7 +80,7 @@ show_percentage = false
 [node name="Count" type="Label" parent="Content/RouteStates/Planning"]
 custom_minimum_size = Vector2(48, 0)
 layout_mode = 2
-theme_override_colors/font_color = Color(0.65, 0.81, 1, 1)
+theme_override_colors/font_color = Color(0.604, 0.588, 0.522, 1)
 theme_override_font_sizes/font_size = 22
 text = "0"
 horizontal_alignment = 2
@@ -105,7 +105,7 @@ show_percentage = false
 [node name="Count" type="Label" parent="Content/RouteStates/Queued"]
 custom_minimum_size = Vector2(48, 0)
 layout_mode = 2
-theme_override_colors/font_color = Color(1, 0.82, 0.57, 1)
+theme_override_colors/font_color = Color(0.898, 0.663, 0.235, 1)
 theme_override_font_sizes/font_size = 22
 text = "0"
 horizontal_alignment = 2

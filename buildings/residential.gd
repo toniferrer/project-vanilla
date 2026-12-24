@@ -2,6 +2,7 @@ extends "res://buildings/building.gd"
 
 signal resident_count_changed(delta: int)
 
+const MapCamera := preload("res://world/map_camera.gd")
 const CAPACITY := 3
 
 enum Slot { FREE, RESERVED, OCCUPIED }
@@ -16,7 +17,11 @@ func kind() -> Kind:
 
 
 func module_capacity() -> int:
-	return CAPACITY
+	return family_capacity(kind())
+
+
+static func family_capacity(building_kind: Kind) -> int:
+	return 1 if building_kind == Kind.LOW_DENSITY_RESIDENTIAL else CAPACITY
 
 
 func resident_count() -> int:
@@ -39,6 +44,8 @@ func _update_vacancy_warning() -> void:
 		_vacancy_warning = Node2D.new()
 		_vacancy_warning.name = "NoResidentsWarning"
 		_vacancy_warning.z_index = 2
+		_vacancy_warning.transform = MapCamera.UNPROJECT.scaled_local(Vector2.ONE * 0.65)
+		_vacancy_warning.position = MapCamera.UNPROJECT * Vector2(0, -42)
 		var unshaded := CanvasItemMaterial.new()
 		unshaded.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
 		_vacancy_warning.material = unshaded

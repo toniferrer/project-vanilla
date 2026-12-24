@@ -8,16 +8,37 @@ const CityLaws := preload("res://laws/city_laws.gd")
 
 
 static func close_resident_balances(economy: CityEconomy, laws: CityLaws, families: Dictionary) -> Array[Dictionary]:
-	var amount: Variant = laws.active_value(CityLaws.PUBLIC_PENSION)
-	var pension := int(amount) if amount != null else 0
+	var pension_amount: Variant = laws.active_value(CityLaws.PUBLIC_PENSION)
+	var child_amount: Variant = laws.active_value(CityLaws.CHILD_ALLOWANCE)
+	var unemployment_amount: Variant = laws.active_value(CityLaws.UNEMPLOYMENT_BENEFIT)
+	var basic_income_amount: Variant = laws.active_value(CityLaws.UNIVERSAL_BASIC_INCOME)
+	var pension := int(pension_amount) if pension_amount != null else 0
+	var child_allowance := int(child_amount) if child_amount != null else 0
+	var unemployment_benefit := int(unemployment_amount) if unemployment_amount != null else 0
+	var basic_income := int(basic_income_amount) if basic_income_amount != null else 0
 	var pension_cost := 0
+	var child_allowance_cost := 0
+	var unemployment_cost := 0
+	var basic_income_cost := 0
 	var negative_balances: Array[Dictionary] = []
 	for family: Building.Inhabitant.Family in families:
-		if pension > 0:
+		if pension > 0 or child_allowance > 0 or unemployment_benefit > 0 or basic_income > 0:
 			for resident: Building.Inhabitant in families[family]:
-				if resident.is_retired() and not resident.is_leaving_city():
+				if resident.is_leaving_city():
+					continue
+				if pension > 0 and resident.is_retired():
 					family.balance += pension
 					pension_cost += pension
+				if child_allowance > 0 and resident.age < Building.Inhabitant.ADULT_AGE:
+					family.balance += child_allowance
+					child_allowance_cost += child_allowance
+				if unemployment_benefit > 0 and resident.can_work() and not resident.has_job() \
+						and not resident.is_in_prison():
+					family.balance += unemployment_benefit
+					unemployment_cost += unemployment_benefit
+				if basic_income > 0:
+					family.balance += basic_income
+					basic_income_cost += basic_income
 		if family.balance < 0:
 			var names := PackedStringArray()
 			for resident: Building.Inhabitant in families[family]:
@@ -25,6 +46,12 @@ static func close_resident_balances(economy: CityEconomy, laws: CityLaws, famili
 			negative_balances.append({"family": family, "names": ", ".join(names), "balance": family.balance})
 	if pension_cost > 0:
 		economy.apply_law_balance(CityLaws.PUBLIC_PENSION, -pension_cost)
+	if child_allowance_cost > 0:
+		economy.apply_law_balance(CityLaws.CHILD_ALLOWANCE, -child_allowance_cost)
+	if unemployment_cost > 0:
+		economy.apply_law_balance(CityLaws.UNEMPLOYMENT_BENEFIT, -unemployment_cost)
+	if basic_income_cost > 0:
+		economy.apply_law_balance(CityLaws.UNIVERSAL_BASIC_INCOME, -basic_income_cost)
 	return negative_balances
 
 
@@ -68,11 +95,15 @@ static func settle_businesses(
 	var commercial_rent := 0
 	var industrial_rent := 0
 	var total_import_duty := 0
+	var total_sales_tax := 0
 	var output := 0
 	var commerce_rate := business_rent_rate(laws, CityLaws.COMMERCIAL_RENT)
 	for shop in shops:
 		output += int(shop.yesterday.revenue) - int(shop.yesterday.cost)
 		total_import_duty += int(shop.yesterday.imported) * import_duty
+		var sales_tax := economy.commercial_sales_tax(int(shop.yesterday.revenue))
+		shop.balance -= sales_tax
+		total_sales_tax += sales_tax
 		var rent := shop.daily_rent(commerce_rate)
 		shop.balance -= rent
 		commercial_rent += rent
@@ -90,6 +121,8 @@ static func settle_businesses(
 		economy.collect_rent(industrial_rent, CityLaws.INDUSTRIAL_RENT)
 	if total_import_duty > 0:
 		economy.apply_law_balance(CityLaws.FOOD_IMPORT_DUTY, total_import_duty)
+	if total_sales_tax > 0:
+		economy.apply_law_balance(CityLaws.COMMERCIAL_SALES_TAX, total_sales_tax)
 	return output
 
 

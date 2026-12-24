@@ -10,12 +10,17 @@ const MINIMUM_WAGE := "minimum_wage"
 const WORKING_AGE := "working_age"
 const RETIREMENT_AGE := "retirement_age"
 const PUBLIC_PENSION := "public_pension"
+const CHILD_ALLOWANCE := "child_allowance"
+const UNEMPLOYMENT_BENEFIT := "unemployment_benefit"
+const UNIVERSAL_BASIC_INCOME := "universal_basic_income"
 const SUSPEND_ARRIVALS := "suspend_arrivals"
 const BIRTH_CONTROL := "birth_control"
 const GOVERNMENT_TYPE := "government_type"
 const MINOR_RENT_EXEMPTION := "minor_rent_exemption"
+const SOCIAL_RENT_EXEMPTION := "social_rent_exemption"
 const FOOD_IMPORT_DUTY := "food_import_duty"
 const WAGE_TAX := "wage_tax"
+const COMMERCIAL_SALES_TAX := "commercial_sales_tax"
 const FOOD_SUBSIDY := "food_subsidy"
 const THEFT_PENALTY := "theft_penalty"
 const ASSAULT_PENALTY := "assault_penalty"
@@ -35,16 +40,22 @@ const DEFAULT_RENT := Currency.UNIT
 const MAX_RENT := 5 * Currency.UNIT
 const MAX_MINIMUM_WAGE := 20 * Currency.UNIT
 const MAX_PUBLIC_PENSION := 20 * Currency.UNIT
+const MAX_DAILY_FAMILY_BENEFIT := 20 * Currency.UNIT
 const RENT_LAWS := [HOUSING_RENT, INDUSTRIAL_RENT, COMMERCIAL_RENT]
 const BALANCE_LABELS := {
 	HOUSING_RENT: "Alquiler de vivienda",
 	INDUSTRIAL_RENT: "Alquiler de industria",
 	COMMERCIAL_RENT: "Alquiler de comercio",
 	MINOR_RENT_EXEMPTION: "Alquiler no cobrado (menores)",
+	SOCIAL_RENT_EXEMPTION: "Alquiler no cobrado (saldo negativo)",
 	FOOD_IMPORT_DUTY: "Arancel a la comida importada",
 	WAGE_TAX: "Impuesto sobre salarios",
+	COMMERCIAL_SALES_TAX: "Impuesto sobre ventas comerciales",
 	FOOD_SUBSIDY: "Bonificación de comida",
 	PUBLIC_PENSION: "Pensiones públicas",
+	CHILD_ALLOWANCE: "Ayudas por menor",
+	UNEMPLOYMENT_BENEFIT: "Prestaciones por desempleo",
+	UNIVERSAL_BASIC_INCOME: "Renta básica universal",
 	POLICE_WAGE: "Sueldos de la policía",
 	FUNERAL_WAGE: "Sueldos funerarios",
 }
@@ -87,6 +98,12 @@ const CATALOG := {
 		"title": "Exención de alquiler para menores", "description": "Los menores de 18 años quedan exentos del alquiler de vivienda.",
 		"min": 1, "max": 1, "step": 1, "format": "Menores exentos", "initial": null,
 	},
+	SOCIAL_RENT_EXEMPTION: {
+		"scope": "rent",
+		"title": "Alquiler social por saldo negativo",
+		"description": "En cada cobro, el residente cuya familia tenga saldo negativo queda exento del alquiler de vivienda.",
+		"min": 1, "max": 1, "step": 1, "format": "Saldo negativo exento", "initial": null,
+	},
 	FOOD_IMPORT_DUTY: {
 		"scope": "commerce",
 		"title": "Arancel a la comida importada", "description": "El comercio paga al ayuntamiento un porcentaje sobre el coste de los alimentos que importa.",
@@ -95,6 +112,12 @@ const CATALOG := {
 	WAGE_TAX: {
 		"scope": "tax",
 		"title": "Impuesto sobre salarios", "description": "El ayuntamiento retiene un porcentaje del sueldo bruto de cada turno completado.",
+		"min": 0, "max": 100, "step": 1, "format": "%d %%", "initial": null, "proposal": 10,
+	},
+	COMMERCIAL_SALES_TAX: {
+		"scope": "tax",
+		"title": "Impuesto sobre ventas comerciales",
+		"description": "Cada comercio paga al ayuntamiento un porcentaje de sus ingresos brutos por ventas al cierre diario.",
 		"min": 0, "max": 100, "step": 1, "format": "%d %%", "initial": null, "proposal": 10,
 	},
 	FOOD_SUBSIDY: {
@@ -122,6 +145,24 @@ const CATALOG := {
 		"scope": "work",
 		"title": "Pensión pública de jubilación", "description": "Importe diario por jubilado a cargo del ayuntamiento. Requiere una edad de jubilación vigente.",
 		"min": 0, "max": MAX_PUBLIC_PENSION, "step": 1, "format": "currency", "initial": null, "proposal": 2 * Currency.UNIT,
+	},
+	CHILD_ALLOWANCE: {
+		"scope": "population",
+		"title": "Ayuda por menor",
+		"description": "Importe diario por menor de 18 años abonado al saldo de su familia por el ayuntamiento al cierre.",
+		"min": 0, "max": MAX_DAILY_FAMILY_BENEFIT, "step": 1, "format": "currency", "initial": null, "proposal": Currency.UNIT,
+	},
+	UNEMPLOYMENT_BENEFIT: {
+		"scope": "work",
+		"title": "Prestación por desempleo",
+		"description": "Importe diario por residente que puede trabajar y no tiene puesto asignado. Excluye encarcelados y quienes salen de la ciudad.",
+		"min": 0, "max": MAX_DAILY_FAMILY_BENEFIT, "step": 1, "format": "currency", "initial": null, "proposal": Currency.UNIT,
+	},
+	UNIVERSAL_BASIC_INCOME: {
+		"scope": "population",
+		"title": "Renta básica universal",
+		"description": "Importe diario por residente que no esté saliendo de la ciudad, incluidos menores y encarcelados. Se abona a su familia y se acumula con otras ayudas.",
+		"min": 0, "max": MAX_DAILY_FAMILY_BENEFIT, "step": 1, "format": "currency", "initial": null, "proposal": Currency.UNIT,
 	},
 	SUSPEND_ARRIVALS: {
 		"scope": "population",

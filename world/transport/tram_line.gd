@@ -157,16 +157,16 @@ func configure(points: PackedVector2Array, stop_indices: PackedInt32Array) -> vo
 	_apply_overview()
 
 
-func _add_platform(stop: int, direction: int) -> void:
-	var index := _stop_indices[stop]
-	var center := _points[index]
-	var adjacent := _points[index + direction]
+static func _platform_transform(points: PackedVector2Array, stops: PackedInt32Array,
+		stop: int, direction: int) -> Transform2D:
+	var index := stops[stop]
+	var center := points[index]
+	var adjacent := points[index + direction]
 	var forward := (adjacent - center).normalized()
 	var right := Vector2(-forward.y, forward.x)
-	var platform := Platform.new()
 	var along_track := 0.0
-	if stop > 0 and stop < stop_count() - 1:
-		var other_leg := _points[index - direction] - center
+	if stop > 0 and stop < stops.size() - 1:
+		var other_leg := points[index - direction] - center
 		var lateral := other_leg.dot(right)
 		var clearance := TRACK_BED_WIDTH * 0.5
 		var near_edge := PLATFORM_OFFSET + PLATFORM_BOUNDS.position.y - clearance
@@ -179,8 +179,23 @@ func _add_platform(stop: int, direction: int) -> void:
 			var half_length := PLATFORM_BOUNDS.size.x * 0.5 + clearance
 			if minf(nearest, farthest) < half_length:
 				along_track = maxf(0.0, maxf(nearest, farthest) + half_length)
-	platform.position = to_local(center + right * PLATFORM_OFFSET + forward * along_track)
-	platform.rotation = forward.angle()
+	return Transform2D(forward.angle(), center + right * PLATFORM_OFFSET + forward * along_track)
+
+
+static func platforms_fit(points: PackedVector2Array, stops: PackedInt32Array, bounds: Rect2) -> bool:
+	for stop in stops.size():
+		if stop > 0 and not bounds.encloses(_platform_transform(points, stops, stop, -1) * PLATFORM_BOUNDS):
+			return false
+		if stop < stops.size() - 1 and not bounds.encloses(_platform_transform(points, stops, stop, 1) * PLATFORM_BOUNDS):
+			return false
+	return true
+
+
+func _add_platform(stop: int, direction: int) -> void:
+	var placement := _platform_transform(_points, _stop_indices, stop, direction)
+	var platform := Platform.new()
+	platform.position = to_local(placement.origin)
+	platform.rotation = placement.get_rotation()
 	platform.z_index = 2
 	platform.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	platform.draw.connect(_draw_platform.bind(platform))
@@ -728,14 +743,6 @@ func _add_track_layer(points: PackedVector2Array, width: float, color: Color) ->
 	layer.antialiased = true
 	add_child(layer)
 	return layer
-
-
-func draw_shelter_shadows(layer: Node2D, texture: Texture2D, offset: Vector2) -> void:
-	for platform in _platforms.values():
-		var center := layer.to_local(platform.to_global(PLATFORM_SHELTER_CENTER)) + offset
-		layer.draw_set_transform(center, platform.global_rotation, Vector2(2.0, 2.0) * TRAM_SCALE)
-		layer.draw_texture(texture, -texture.get_size() * 0.5)
-	layer.draw_set_transform(Vector2.ZERO)
 
 
 func _draw_platform(platform: Platform) -> void:

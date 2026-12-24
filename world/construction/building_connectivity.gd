@@ -63,6 +63,8 @@ static func adjacent_entrances(
 	footprint: Rect2, kind: Building.Kind, corner: Vector2, building_entrances: Dictionary[Building, Building]
 ) -> Array[Building]:
 	var entrances: Array[Building] = []
+	if kind == Building.Kind.LOW_DENSITY_RESIDENTIAL:
+		return entrances
 	for tile: Building in building_entrances:
 		if tile.kind() != kind:
 			continue

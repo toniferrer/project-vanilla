@@ -131,13 +131,14 @@ func evaluate_private(map, residents: Array, recent_attempts: Dictionary) -> voi
 		districts[cell].append(resident)
 	for building: Building in map._modules_by_entrance:
 		var kind := building.kind()
-		if kind != Building.Kind.RESIDENTIAL and not Building.is_business(kind):
+		var residential := Building.is_residential(kind)
+		if not residential and not Building.is_business(kind):
 			continue
 		var risk := _risk(building, map._police.covers(building.global_position), districts, district_size, recent_attempts)
 		var family: Building.Inhabitant.Family
 		var balance := 0
 		var priorities: Array[String] = ["safe_box", "reinforced_door", "alarm_connected"]
-		if kind == Building.Kind.RESIDENTIAL:
+		if residential:
 			priorities.pop_front()
 			for member: Building.Inhabitant in map._residents_at_home(building):
 				if member.family != null and member.money > balance:

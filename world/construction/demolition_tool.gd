@@ -1,8 +1,12 @@
 extends Node2D
 
+signal targets_changed(targets: Array[Node2D])
+
 const Building := preload("res://buildings/building.gd")
+const IsometricBuildings := preload("res://world/isometric_buildings.gd")
+const Camera := preload("res://world/map_camera.gd")
 const Park := preload("res://buildings/park.gd")
-const PedestrianStreet := preload("res://world/transport/pedestrian_street.gd")
+const CobblestoneStreet := preload("res://world/transport/cobblestone_street.gd")
 const TramLine := preload("res://world/transport/tram_line.gd")
 const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const HIGHLIGHT_COLOR := Color("#ff4141b3")
@@ -17,11 +21,10 @@ var _origin := Vector2.ZERO
 var _area := Rect2()
 var _selecting_area := false
 var _modules: Array[Node2D]
-var _streets: Node2D
 var _tram_lines: Node2D
-var _camera: Camera2D
+var _camera: Camera
 var _module_at: Callable
-var _street_near: Callable
+var _streets_in_area: Callable
 var _covers_pointer: Callable
 
 
@@ -31,15 +34,13 @@ func _ready() -> void:
 	material = highlight_material
 
 
-func configure(modules: Array[Node2D], streets: Node2D, tram_lines: Node2D,
-		camera: Camera2D, module_at: Callable, street_near: Callable,
-		covers_pointer: Callable) -> void:
+func configure(modules: Array[Node2D], streets_in_area: Callable, tram_lines: Node2D,
+		camera: Camera, module_at: Callable, covers_pointer: Callable) -> void:
 	_modules = modules
-	_streets = streets
+	_streets_in_area = streets_in_area
 	_tram_lines = tram_lines
 	_camera = camera
 	_module_at = module_at
-	_street_near = street_near
 	_covers_pointer = covers_pointer
 
 
@@ -54,6 +55,7 @@ func clear_preview() -> void:
 	_selecting_area = false
 	_area = Rect2()
 	_targets.clear()
+	targets_changed.emit(_targets)
 	hide()
 
 
@@ -78,6 +80,9 @@ func update_preview(pointer: Vector2) -> void:
 	if dragging and pointer.distance_squared_to(_press_pointer) >= DRAG_THRESHOLD * DRAG_THRESHOLD:
 		_selecting_area = true
 	if not on_map:
+		if visible:
+			var no_targets: Array[Node2D] = []
+			targets_changed.emit(no_targets)
 		hide()
 		return
 	if _selecting_area:
@@ -86,6 +91,7 @@ func update_preview(pointer: Vector2) -> void:
 		if not visible or area != _area:
 			_area = area
 			_targets = _targets_in_area(area)
+			targets_changed.emit(_targets)
 			queue_redraw()
 		show()
 		return
@@ -96,6 +102,7 @@ func update_preview(pointer: Vector2) -> void:
 	_targets.clear()
 	if target != null:
 		_targets.append(target)
+	targets_changed.emit(_targets)
 	visible = target != null
 	queue_redraw()
 
@@ -119,9 +126,7 @@ func _targets_in_area(area: Rect2) -> Array[Node2D]:
 				bounds = bounds.expand(module.to_global(point))
 			if area.intersects(bounds):
 				targets.append(module)
-	for street: PedestrianStreet in _streets.get_children():
-		if _path_intersects(area.grow(PedestrianStreet.STREET_WIDTH * 0.5), street.segments()):
-			targets.append(street)
+	targets.append_array(_streets_in_area.call(area))
 	for line: TramLine in _tram_lines.get_children():
 		if _path_intersects(area.grow(TramLine.TRACK_BED_WIDTH * 0.5), line.segments()):
 			targets.append(line)
@@ -152,8 +157,7 @@ func _target_at(point: Vector2) -> Node2D:
 		if distance < distance_limit:
 			distance_limit = distance
 			closest = line
-	var street: PedestrianStreet = _street_near.call(point, distance_limit)
-	return street if street != null else closest
+	return closest
 
 
 func _draw() -> void:
@@ -168,18 +172,20 @@ func _draw() -> void:
 func _draw_target(target: Node2D) -> void:
 	if not is_instance_valid(target) or target.is_queued_for_deletion():
 		return
+	if target is Building and IsometricBuildings.supports(target.kind()):
+		return # IsometricBuildings resalta el sprite.
+	if target is CobblestoneStreet:
+		return # La capa de calles resalta la pieza.
 	if target is Polygon2D:
 		var outline := PackedVector2Array()
 		for point in target.polygon:
 			outline.append(to_local(target.to_global(point)))
 		draw_colored_polygon(outline, HIGHLIGHT_COLOR)
-	elif target is PedestrianStreet or target is TramLine:
+	elif target is TramLine:
 		var points := PackedVector2Array()
 		for point in target.segments():
 			points.append(to_local(point))
-		var width := PedestrianStreet.STREET_WIDTH if target is PedestrianStreet else TramLine.TRACK_BED_WIDTH
-		draw_polyline(points, HIGHLIGHT_COLOR, width, true)
-		if target is TramLine:
-			for stop in target.stop_count():
-				draw_arc(to_local(target.stop_position(stop)), TramLine.STOP_RADIUS,
-					0.0, TAU, 32, HIGHLIGHT_COLOR, 3.0, true)
+		draw_polyline(points, HIGHLIGHT_COLOR, TramLine.TRACK_BED_WIDTH, true)
+		for stop in target.stop_count():
+			draw_arc(to_local(target.stop_position(stop)), TramLine.STOP_RADIUS,
+				0.0, TAU, 32, HIGHLIGHT_COLOR, 3.0, true)
