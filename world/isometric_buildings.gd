@@ -12,20 +12,23 @@ const PARK_TILE_METERS := 8.0
 const MODELS := {
 	Building.Kind.RESIDENTIAL: preload("res://buildings/residential_isometric/building.tscn"),
 	Building.Kind.LOW_DENSITY_RESIDENTIAL: preload("res://buildings/low_density_residential_isometric/building.tscn"),
+	Building.Kind.HIGH_DENSITY_RESIDENTIAL: preload("res://buildings/high_density_residential_isometric_a/building.tscn"),
 	Building.Kind.COMMERCIAL: preload("res://buildings/commercial_isometric/building.tscn"),
 	Building.Kind.INDUSTRIAL: preload("res://buildings/industrial_isometric/building.tscn"),
 	Building.Kind.CEMETERY: preload("res://buildings/cemetery_isometric/building.tscn"),
 	Building.Kind.POLICE_STATION: preload("res://buildings/police_station_isometric/building.tscn"),
 	Building.Kind.CENTRAL_BANK: preload("res://buildings/central_bank_isometric/building.tscn"),
+	Building.Kind.GOVERNMENT_HOUSE: preload("res://buildings/government_house_isometric/building.tscn"),
 	Building.Kind.PRISON: preload("res://buildings/prison_isometric/building.tscn"),
 	Building.Kind.SECURITY_FENCE: preload("res://buildings/security_fence_isometric/building.tscn"),
 	Building.Kind.SECURITY_LIGHT: preload("res://buildings/security_light_isometric/building.tscn"),
 	Building.Kind.SECURITY_CAMERA: preload("res://buildings/security_camera_isometric/building.tscn"),
 }
+const INDUSTRIAL_ANIMATED := preload("res://buildings/industrial_isometric/animated.tscn")
 # Variantes visuales adicionales por tipo de módulo. La vivienda unifamiliar
-# sortea entre el modelo original y este segundo modelo con seto perimetral.
-# El edificio residencial sortea entre el modelo original y estas dos variantes:
-# fachada verde con tejado a cuatro aguas y fachada blanca con tejado marrón.
+# sortea entre el modelo original, el modelo con seto perimetral y la casa en L
+# con garaje. El edificio residencial sortea entre el modelo original y estas
+# dos variantes: fachada verde y fachada blanca, ambas con tejado a cuatro aguas.
 const MODEL_VARIANTS := {
 	Building.Kind.RESIDENTIAL: [
 		preload("res://buildings/residential_isometric_b/building.tscn"),
@@ -33,10 +36,15 @@ const MODEL_VARIANTS := {
 	],
 	Building.Kind.LOW_DENSITY_RESIDENTIAL: [
 		preload("res://buildings/low_density_residential_isometric_b/building.tscn"),
+		preload("res://buildings/low_density_residential_isometric_c/building.tscn"),
 	],
 }
 const SECURITY_VIEWS := [&"View01", &"View02", &"View03", &"View04"]
 const BUILD_MODE_ALPHA := 0.5
+const PEDESTRIAN_OCCLUSION_CELL := 32.0
+const PEDESTRIAN_HALF_WIDTH := 5.0
+const PEDESTRIAN_TOP := 13.0
+const PEDESTRIAN_BOTTOM := 1.0
 # Giro 0: entrada +X (delante a la derecha). Giro 1: +Y (delante a la izquierda).
 const VIEW_NAMES := [
 	&"View04EntrancePositiveX", &"View01EntrancePositiveY",
@@ -45,18 +53,35 @@ const VIEW_NAMES := [
 
 class ModelViews:
 	var textures: Array[Texture2D] = []
+	var night_textures: Array[Texture2D] = []
 	var offsets: Array[Vector2] = []
+	var animation_frames: Array = []
+	var animation_offsets: Array[Vector2] = []
+	var animation_fps := 6.0
 	var sprite_scale: Vector2
+
+
+class PedestrianOccluder:
+	var feet_area: Rect2
+	var depth: float
 
 
 var _models: Dictionary[Building.Kind, Array] = {}
 var _tree_views: ModelViews
 var _tree_views_b: ModelViews
 var _modules: Dictionary[Building, Sprite2D] = {}
+var _pedestrian_occluders: Dictionary[Building, PedestrianOccluder] = {}
+var _pedestrian_occlusion_cells: Dictionary[Vector2i, Array] = {}
+var _pedestrian_texture_bounds: Dictionary[Texture2D, Rect2] = {}
+var _night_occupied: Dictionary[Building, bool] = {}
+var _industrial_active: Dictionary[Building, bool] = {}
+var _animation_time := 0.0
+var _animation_frame := 0
 var _preview: Array[Sprite2D] = []
 var _demolition_targets: Array[Sprite2D] = []
 var _build_mode_dim := false
 var _overview := false
+var _night := false
 var _fence_sides: Array[MultiMeshInstance2D] = []
 var _highlighted_modules: Dictionary[Building, bool] = {}
 var _sprite_material: ShaderMaterial
@@ -88,6 +113,10 @@ func _ready() -> void:
 			variants.append(_read_views(variant, view_names, variant_scale))
 			variant.free()
 		_models[kind] = variants
+		if kind == Building.Kind.INDUSTRIAL:
+			var animated := INDUSTRIAL_ANIMATED.instantiate()
+			_read_animation(animated, view_names, variants[0])
+			animated.free()
 	var tree := PARK_TREE.instantiate()
 	var pixels_per_meter: float = tree.get_meta(&"reference_pixels_per_meter")
 	_tree_views = _read_views(tree, PARK_TREE_VIEWS, Park.SIZE.x / PARK_TILE_METERS / pixels_per_meter)
@@ -100,6 +129,60 @@ func _ready() -> void:
 	add_child(_park_trees)
 
 
+func _process(delta: float) -> void:
+	if _industrial_active.is_empty():
+		return
+	_animation_time += delta
+	var variants: Array = _models.get(Building.Kind.INDUSTRIAL, [])
+	if variants.is_empty():
+		return
+	var views: ModelViews = variants[0]
+	if views.animation_frames.is_empty():
+		return
+	var frame_count: int = views.animation_frames[0].size()
+	var frame := floori(_animation_time * views.animation_fps) % frame_count
+	if frame == _animation_frame:
+		return
+	_animation_frame = frame
+	for module: Building in _industrial_active:
+		if _industrial_active[module] and _modules.has(module):
+			update_module(module)
+
+
+func _read_animation(model: Node, view_names: Array, views: ModelViews) -> void:
+	var diamond: Vector2 = model.get_meta(&"tile_diamond_pixels")
+	var animated_scale := Camera.PROJECTION.x.x * Building.MODULE_SIZE * 2.0 / diamond.x
+	if not is_equal_approx(animated_scale, views.sprite_scale.x):
+		push_error("La animación industrial y el modelo estático deben compartir escala")
+		return
+	var frames_by_view: Array = []
+	var offsets: Array[Vector2] = []
+	var fps := -1.0
+	var frame_count := -1
+	for view_name in view_names:
+		var view := model.get_node_or_null(NodePath(view_name)) as AnimatedSprite2D
+		if view == null or view.sprite_frames == null or not view.sprite_frames.has_animation(&"default"):
+			return
+		var frames := view.sprite_frames
+		var count := frames.get_frame_count(&"default")
+		var view_fps := frames.get_animation_speed(&"default")
+		if count <= 0 or (frame_count >= 0 and count != frame_count):
+			return
+		if fps >= 0.0 and not is_equal_approx(fps, view_fps):
+			return
+		frame_count = count
+		fps = view_fps
+		var textures: Array[Texture2D] = []
+		for index in count:
+			textures.append(frames.get_frame_texture(&"default", index))
+		frames_by_view.append(textures)
+		offsets.append(view.offset)
+	if frames_by_view.size() == views.textures.size():
+		views.animation_frames = frames_by_view
+		views.animation_offsets = offsets
+		views.animation_fps = fps
+
+
 func _read_views(model: Node, view_names: Array, sprite_scale: float) -> ModelViews:
 	var views := ModelViews.new()
 	views.sprite_scale = Vector2.ONE * sprite_scale
@@ -107,6 +190,12 @@ func _read_views(model: Node, view_names: Array, sprite_scale: float) -> ModelVi
 		var view := model.get_node(NodePath(view_name)) as Sprite2D
 		views.textures.append(view.texture)
 		views.offsets.append(view.offset)
+		var night_view := model.get_node_or_null(NodePath(String(view_name) + "Night")) as Sprite2D
+		if night_view != null:
+			views.night_textures.append(night_view.texture)
+	# Si faltara alguna vista nocturna, se usan las diurnas en todas las orientaciones.
+	if views.night_textures.size() != views.textures.size():
+		views.night_textures.clear()
 	return views
 
 
@@ -130,6 +219,12 @@ func update_park_trees(parks: Array[Node]) -> void:
 			var views := _tree_views_b if variant >= 4 else _tree_views
 			_set_view(sprite, views, park.trees[index], variant % 4)
 			_park_trees.add_child(sprite)
+
+
+func update_park_tree_visibility(is_bare: Callable) -> void:
+	var unproject := Camera.PROJECTION.affine_inverse()
+	for sprite: Sprite2D in _park_trees.get_children():
+		sprite.visible = not is_bare.call(unproject * sprite.position)
 
 
 func set_park_trees_visible(enabled: bool) -> void:
@@ -218,6 +313,35 @@ static func variant_count(kind: Building.Kind) -> int:
 	return 1 + MODEL_VARIANTS.get(kind, []).size()
 
 
+func has_night_views(module: Building) -> bool:
+	return _models.has(module.kind()) and not _views_for(module.kind(), module.variant).night_textures.is_empty()
+
+
+func set_night(enabled: bool) -> void:
+	if _night == enabled:
+		return
+	_night = enabled
+	for module: Building in _modules:
+		update_module(module)
+
+
+func set_module_night_occupied(module: Building, occupied: bool) -> void:
+	if not _modules.has(module) or _night_occupied.get(module, false) == occupied:
+		return
+	_night_occupied[module] = occupied
+	update_module(module)
+
+
+func set_module_industrial_active(module: Building, active: bool) -> void:
+	if not _modules.has(module) or _industrial_active.get(module, false) == active:
+		return
+	_industrial_active[module] = active
+	# La ocupación del servicio industrial también indica si hay personas dentro
+	# para seleccionar la textura nocturna sin esperar al refresco periódico.
+	_night_occupied[module] = active
+	update_module(module)
+
+
 func add_module(module: Building) -> void:
 	if not supports(module.kind()):
 		return
@@ -231,16 +355,85 @@ func add_module(module: Building) -> void:
 
 func update_module(module: Building) -> void:
 	if _modules.has(module):
-		_set_view(_modules[module], _views_for(module.kind(), module.variant), module.global_position, module.entrance_turns)
+		var use_night: bool = _night and _night_occupied.get(module, false)
+		var use_animation: bool = module.kind() == Building.Kind.INDUSTRIAL \
+			and _industrial_active.get(module, false) and not use_night
+		_set_view(_modules[module], _views_for(module.kind(), module.variant),
+			module.global_position, module.entrance_turns, use_night, use_animation)
+		_update_pedestrian_occluder(module, _modules[module], use_animation)
 
 
 func remove_module(module: Building) -> void:
 	var sprite: Sprite2D = _modules.get(module)
+	_night_occupied.erase(module)
+	_industrial_active.erase(module)
 	if sprite != null:
+		_remove_pedestrian_occluder(module)
 		_modules.erase(module)
 		_highlighted_modules.erase(module)
 		remove_child(sprite)
 		sprite.queue_free()
+
+
+func pedestrian_foreground_depth(feet: Vector2) -> float:
+	var candidates: Variant = _pedestrian_occlusion_cells.get(_pedestrian_occlusion_cell(feet))
+	var depth := -INF
+	if candidates != null:
+		for occluder: PedestrianOccluder in candidates:
+			if occluder.depth > depth and occluder.depth < feet.y and occluder.feet_area.has_point(feet):
+				depth = occluder.depth
+	return depth
+
+
+func _update_pedestrian_occluder(module: Building, sprite: Sprite2D, animated: bool) -> void:
+	var rect := sprite.get_rect()
+	if not animated:
+		if not _pedestrian_texture_bounds.has(sprite.texture):
+			var image := sprite.texture.get_image()
+			var used := image.get_used_rect() if image != null and not image.is_compressed() else Rect2i()
+			_pedestrian_texture_bounds[sprite.texture] = Rect2(used) if used.has_area() else Rect2(Vector2.ZERO, rect.size)
+		var opaque := _pedestrian_texture_bounds[sprite.texture]
+		rect = Rect2(rect.position + opaque.position, opaque.size)
+	var area := sprite.transform * rect
+	# Indexa dónde pueden estar los pies para que el cuerpo se cruce con el sprite.
+	area.position -= Vector2(PEDESTRIAN_HALF_WIDTH, PEDESTRIAN_BOTTOM)
+	area.size += Vector2(2.0 * PEDESTRIAN_HALF_WIDTH, PEDESTRIAN_TOP + PEDESTRIAN_BOTTOM)
+	var previous: PedestrianOccluder = _pedestrian_occluders.get(module)
+	if previous != null and previous.feet_area == area and previous.depth == sprite.position.y:
+		return
+	_remove_pedestrian_occluder(module)
+	var occluder := PedestrianOccluder.new()
+	occluder.feet_area = area
+	occluder.depth = sprite.position.y
+	_pedestrian_occluders[module] = occluder
+	var first := _pedestrian_occlusion_cell(area.position)
+	var last := _pedestrian_occlusion_cell(area.end)
+	for y in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			var key := Vector2i(x, y)
+			if not _pedestrian_occlusion_cells.has(key):
+				_pedestrian_occlusion_cells[key] = []
+			_pedestrian_occlusion_cells[key].append(occluder)
+
+
+func _remove_pedestrian_occluder(module: Building) -> void:
+	var occluder: PedestrianOccluder = _pedestrian_occluders.get(module)
+	if occluder == null:
+		return
+	var first := _pedestrian_occlusion_cell(occluder.feet_area.position)
+	var last := _pedestrian_occlusion_cell(occluder.feet_area.end)
+	for y in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			var key := Vector2i(x, y)
+			var cell := _pedestrian_occlusion_cells[key]
+			cell.erase(occluder)
+			if cell.is_empty():
+				_pedestrian_occlusion_cells.erase(key)
+	_pedestrian_occluders.erase(module)
+
+
+static func _pedestrian_occlusion_cell(point: Vector2) -> Vector2i:
+	return Vector2i((point / PEDESTRIAN_OCCLUSION_CELL).floor())
 
 
 func set_highlighted(module: Building, highlighted: bool) -> void:
@@ -287,6 +480,8 @@ func set_demolition_targets(targets: Array[Node2D]) -> void:
 			sprite.modulate = Color(1.0, 1.0, 1.0, _dim_alpha())
 	_demolition_targets.clear()
 	for target in targets:
+		if not target is Building:
+			continue
 		var sprite: Sprite2D = _modules.get(target)
 		if sprite != null:
 			sprite.modulate = Color(1.0, 0.38, 0.38, _dim_alpha())
@@ -329,9 +524,13 @@ func _new_sprite() -> Sprite2D:
 	return sprite
 
 
-func _set_view(sprite: Sprite2D, model: ModelViews, location: Vector2, turns: int) -> void:
+func _set_view(sprite: Sprite2D, model: ModelViews, location: Vector2, turns: int, night := false, animated := false) -> void:
 	var view := posmod(turns, model.textures.size())
 	sprite.position = Camera.PROJECTION * location
 	sprite.scale = model.sprite_scale
-	sprite.texture = model.textures[view]
+	sprite.texture = model.night_textures[view] if night and not model.night_textures.is_empty() else model.textures[view]
 	sprite.offset = model.offsets[view]
+	if animated and not model.animation_frames.is_empty():
+		var frames: Array = model.animation_frames[view]
+		sprite.texture = frames[posmod(_animation_frame, frames.size())]
+		sprite.offset = model.animation_offsets[view]

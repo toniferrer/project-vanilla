@@ -2,7 +2,9 @@ extends "res://buildings/building.gd"
 
 signal roof_activity_changed
 
-const JOB_CAPACITY := 6
+const MORNING_JOBS := 4
+const OTHER_SHIFT_JOBS := 3
+const JOB_CAPACITY := MORNING_JOBS + 2 * OTHER_SHIFT_JOBS
 const PRODUCTS_PER_SHIFT := 20
 const PRODUCT_PRICE := 60
 const ACTIVITY := {"produced": 0, "wages": 0}
@@ -24,6 +26,15 @@ func module_capacity() -> int:
 
 func module_job_capacity() -> int:
 	return JOB_CAPACITY
+
+
+static func shift_job_capacity(total_jobs: int, shift: int) -> int:
+	var jobs_per_module := MORNING_JOBS if shift == 0 else OTHER_SHIFT_JOBS
+	return (total_jobs / JOB_CAPACITY) * jobs_per_module
+
+
+func jobs_per_shift(shift: int) -> int:
+	return shift_job_capacity(group_job_capacity(), shift)
 
 
 func employment_service() -> ServiceQueue:

@@ -1,0 +1,354 @@
+{
+  "schemaVersion": 1,
+  "projectSchemaVersion": 2,
+  "delivery": "project-vanilla-godot",
+  "formatVersion": 1,
+  "name": "Edificio industrial",
+  "id": "building_137e1d1d",
+  "floors": 1,
+  "totalHeight": 6.55,
+  "representation": "Edificio completo / conjunto",
+  "footprint": {
+    "assetKind": "building",
+    "representation": "Edificio completo / conjunto",
+    "widthMeters": 8,
+    "depthMeters": 8,
+    "buildingWidthMeters": 7.2,
+    "buildingDepthMeters": 7.2,
+    "cellWidthMeters": 8,
+    "cellDepthMeters": 8,
+    "exactTilesX": 1,
+    "exactTilesZ": 1,
+    "tilesX": 1,
+    "tilesZ": 1,
+    "entrance": {
+      "id": "front",
+      "label": "Fachada frontal (+Z)",
+      "direction": [
+        0,
+        0,
+        1
+      ],
+      "azimuthDegrees": 0
+    }
+  },
+  "entrance": {
+    "id": "front",
+    "label": "Fachada frontal (+Z)",
+    "direction": [
+      0,
+      0,
+      1
+    ],
+    "azimuthDegrees": 0
+  },
+  "referenceScale": {
+    "pixelsPerMeter": 20,
+    "constantAcrossBuildings": true,
+    "workingCanvas": {
+      "width": 576,
+      "height": 576
+    },
+    "note": "El lienzo de trabajo puede ampliarse; la escala no se modifica."
+  },
+  "image": {
+    "format": "PNG RGBA",
+    "transparentBackground": true,
+    "croppedToContent": true,
+    "marginPixels": 16,
+    "antialiasing": true
+  },
+  "anchor": {
+    "reference": "top-left",
+    "target": "center-footprint-ground",
+    "worldPosition": [
+      0,
+      0,
+      0
+    ]
+  },
+  "orientations": [
+    {
+      "id": "view_01",
+      "label": "Orientación 1 · 45° / 35.264°",
+      "file": "view_01.png",
+      "azimuthDegrees": 45,
+      "elevationDegrees": 35.264,
+      "width": 250,
+      "height": 226,
+      "anchor": {
+        "x": 125,
+        "y": 145.011
+      },
+      "anchorReference": "top-left",
+      "anchorTarget": "center-footprint-ground",
+      "effectivePixelsPerMeter": 20,
+      "cropOffset": {
+        "x": 163,
+        "y": 195
+      },
+      "workingCanvas": {
+        "width": 576,
+        "height": 576
+      },
+      "contentBounds": {
+        "minX": 179,
+        "minY": 211,
+        "maxX": 396,
+        "maxY": 404
+      },
+      "nightFile": "view_01_night.png"
+    },
+    {
+      "id": "view_02",
+      "label": "Orientación 2 · 135° / 35.264°",
+      "file": "view_02.png",
+      "azimuthDegrees": 135,
+      "elevationDegrees": 35.264,
+      "width": 250,
+      "height": 213,
+      "anchor": {
+        "x": 125,
+        "y": 132.011
+      },
+      "anchorReference": "top-left",
+      "anchorTarget": "center-footprint-ground",
+      "effectivePixelsPerMeter": 20,
+      "cropOffset": {
+        "x": 163,
+        "y": 208
+      },
+      "workingCanvas": {
+        "width": 576,
+        "height": 576
+      },
+      "contentBounds": {
+        "minX": 179,
+        "minY": 224,
+        "maxX": 396,
+        "maxY": 404
+      },
+      "nightFile": "view_02_night.png"
+    },
+    {
+      "id": "view_03",
+      "label": "Orientación 3 · 225° / 35.264°",
+      "file": "view_03.png",
+      "azimuthDegrees": 225,
+      "elevationDegrees": 35.264,
+      "width": 250,
+      "height": 216,
+      "anchor": {
+        "x": 125,
+        "y": 135.011
+      },
+      "anchorReference": "top-left",
+      "anchorTarget": "center-footprint-ground",
+      "effectivePixelsPerMeter": 20,
+      "cropOffset": {
+        "x": 163,
+        "y": 205
+      },
+      "workingCanvas": {
+        "width": 576,
+        "height": 576
+      },
+      "contentBounds": {
+        "minX": 179,
+        "minY": 221,
+        "maxX": 396,
+        "maxY": 404
+      },
+      "nightFile": "view_03_night.png"
+    },
+    {
+      "id": "view_04",
+      "label": "Orientación 4 · 315° / 35.264°",
+      "file": "view_04.png",
+      "azimuthDegrees": 315,
+      "elevationDegrees": 35.264,
+      "width": 250,
+      "height": 251,
+      "anchor": {
+        "x": 125,
+        "y": 170.011
+      },
+      "anchorReference": "top-left",
+      "anchorTarget": "center-footprint-ground",
+      "effectivePixelsPerMeter": 20,
+      "cropOffset": {
+        "x": 163,
+        "y": 170
+      },
+      "workingCanvas": {
+        "width": 576,
+        "height": 576
+      },
+      "contentBounds": {
+        "minX": 179,
+        "minY": 186,
+        "maxX": 396,
+        "maxY": 404
+      },
+      "nightFile": "view_04_night.png"
+    }
+  ],
+  "tileReferences": [
+    {
+      "orientation": 1,
+      "file": "tile_01.png",
+      "width": 261,
+      "height": 166,
+      "diamondWidthPixels": 226.274,
+      "diamondHeightPixels": 130.638,
+      "anchor": {
+        "x": 130,
+        "y": 83.011
+      },
+      "points": [
+        {
+          "x": 130,
+          "y": 17.692
+        },
+        {
+          "x": 243.137,
+          "y": 83.011
+        },
+        {
+          "x": 130,
+          "y": 148.33
+        },
+        {
+          "x": 16.863,
+          "y": 83.011
+        }
+      ],
+      "cellWidthMeters": 8,
+      "cellDepthMeters": 8,
+      "usage": "Referencia de encaje; no usar como sprite del edificio"
+    },
+    {
+      "orientation": 2,
+      "file": "tile_02.png",
+      "width": 261,
+      "height": 166,
+      "diamondWidthPixels": 226.274,
+      "diamondHeightPixels": 130.638,
+      "anchor": {
+        "x": 130,
+        "y": 83.011
+      },
+      "points": [
+        {
+          "x": 243.137,
+          "y": 83.011
+        },
+        {
+          "x": 130,
+          "y": 148.33
+        },
+        {
+          "x": 16.863,
+          "y": 83.011
+        },
+        {
+          "x": 130,
+          "y": 17.692
+        }
+      ],
+      "cellWidthMeters": 8,
+      "cellDepthMeters": 8,
+      "usage": "Referencia de encaje; no usar como sprite del edificio"
+    },
+    {
+      "orientation": 3,
+      "file": "tile_03.png",
+      "width": 261,
+      "height": 166,
+      "diamondWidthPixels": 226.274,
+      "diamondHeightPixels": 130.638,
+      "anchor": {
+        "x": 130,
+        "y": 83.011
+      },
+      "points": [
+        {
+          "x": 130,
+          "y": 148.33
+        },
+        {
+          "x": 16.863,
+          "y": 83.011
+        },
+        {
+          "x": 130,
+          "y": 17.692
+        },
+        {
+          "x": 243.137,
+          "y": 83.011
+        }
+      ],
+      "cellWidthMeters": 8,
+      "cellDepthMeters": 8,
+      "usage": "Referencia de encaje; no usar como sprite del edificio"
+    },
+    {
+      "orientation": 4,
+      "file": "tile_04.png",
+      "width": 261,
+      "height": 166,
+      "diamondWidthPixels": 226.274,
+      "diamondHeightPixels": 130.638,
+      "anchor": {
+        "x": 130,
+        "y": 83.011
+      },
+      "points": [
+        {
+          "x": 16.863,
+          "y": 83.011
+        },
+        {
+          "x": 130,
+          "y": 17.692
+        },
+        {
+          "x": 243.137,
+          "y": 83.011
+        },
+        {
+          "x": 130,
+          "y": 148.33
+        }
+      ],
+      "cellWidthMeters": 8,
+      "cellDepthMeters": 8,
+      "usage": "Referencia de encaje; no usar como sprite del edificio"
+    }
+  ],
+  "files": [
+    "view_01.png",
+    "view_01_night.png",
+    "view_02.png",
+    "view_02_night.png",
+    "view_03.png",
+    "view_03_night.png",
+    "view_04.png",
+    "view_04_night.png"
+  ],
+  "godotScene": {
+    "file": "building.tscn",
+    "version": 4,
+    "defaultView": "view_01.png",
+    "nightView": "view_01_night.png",
+    "referenceOnly": true
+  },
+  "usage": {
+    "visibleSpritesPerInstance": 1,
+    "textureSelection": "active-orientation",
+    "shareTexturesBetweenInstances": true,
+    "replicateReferenceNodesPerBuilding": false,
+    "atlasReady": true
+  }
+}

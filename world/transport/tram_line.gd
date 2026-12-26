@@ -10,6 +10,8 @@ const SPEED := 860.0
 const STOP_TIME := 1.0
 const SEATS_PER_WAGON := 24
 const TramWagonTexture := preload("res://world/transport/tram_wagon.png")
+const TramWagonSide := preload("res://world/transport/tram_wagon_side.png")
+const WAGON_DECK_HEIGHT := 8.0
 const SEATS_PER_SIDE := 12
 const MAX_WAGONS := 4
 const MAX_FARE := Currency.UNIT
@@ -35,7 +37,25 @@ const RAIL_COLOR := Color("#3b4955")
 const TRIM_COLOR := Color("#e7f1f8")
 const OVERVIEW_COLOR := Color("#8d939b")
 const STOP_RADIUS := 11.0
-const TramPlatformTexture := preload("res://world/transport/tram_platform.png")
+const TramPlatformTexture := preload("res://world/transport/tram_platform_deck.png")
+const TramPlatformSide := preload("res://world/transport/tram_platform_side.png")
+const TramCanopyTexture := preload("res://world/transport/tram_canopy.png")
+const TramCanopySide := preload("res://world/transport/tram_canopy_side.png")
+const PLATFORM_HEIGHT := 2.0
+const CANOPY_HEIGHT := 15.0
+const CANOPY_UV := Rect2(73.0 / 320.0, 35.0 / 75.0, 173.0 / 320.0, 39.0 / 75.0)
+const BODY_OUTLINE: Array[Vector2] = [
+	Vector2(0.10, 0.09), Vector2(0.90, 0.09), Vector2(0.96, 0.19),
+	Vector2(0.99, 0.36), Vector2(0.99, 0.64), Vector2(0.96, 0.81),
+	Vector2(0.90, 0.91), Vector2(0.10, 0.91), Vector2(0.04, 0.81),
+	Vector2(0.01, 0.64), Vector2(0.01, 0.36), Vector2(0.04, 0.19),
+]
+const CANOPY_OUTLINE: Array[Vector2] = [
+	Vector2(0.04, 0.04), Vector2(0.96, 0.04), Vector2(0.99, 0.20),
+	Vector2(0.98, 0.96), Vector2(0.02, 0.96), Vector2(0.01, 0.20),
+]
+# MapCamera proyecta los dos ejes del suelo con una componente vertical de 1/sqrt(6).
+const MAP_UP := Vector2(-1.22474487, -1.22474487)
 const PLATFORM_BOUNDS := Rect2(Vector2(-52, -7) * TRAM_SCALE, Vector2(104, 36) * TRAM_SCALE)
 const PLATFORM_OFFSET := CAR_HALF_SIZE.y + 8.0 * TRAM_SCALE
 const PLATFORM_QUEUE_COLUMNS := 12
@@ -201,6 +221,7 @@ func _add_platform(stop: int, direction: int) -> void:
 	platform.draw.connect(_draw_platform.bind(platform))
 	add_child(platform)
 	platform.figures_node = _add_passenger_figures(platform, PLATFORM_BOUNDS, PLATFORM_QUEUE_COLUMNS)
+	platform.figures_node.position = _visual_lift(platform, PLATFORM_HEIGHT)
 	platform.figures = platform.figures_node.multimesh
 	# El borde exterior mantiene libre el lado junto a la vía.
 	platform.access_points = PackedVector2Array([
@@ -493,7 +514,7 @@ func _update_platform_count(platform: Platform) -> void:
 	label.add_theme_font_size_override("font_size", mini(10, floori(30.0 / label.text.length())))
 	label.reset_size()
 	label.pivot_offset = label.size / 2.0
-	label.position = PLATFORM_SHELTER_CENTER - label.pivot_offset
+	label.position = PLATFORM_SHELTER_CENTER + _visual_lift(platform, CANOPY_HEIGHT) - label.pivot_offset
 
 
 func _update_platform_figures(platform: Platform) -> void:
@@ -599,10 +620,11 @@ func _update_wagon_riders(train: Train, seat_index: int) -> void:
 			var uv := Vector2(0.168 + pair * 0.1255 + (cushion % 2) * 0.048,
 					0.304 if upper_side else 0.667)
 			var center := CAR_BODY.position + CAR_BODY.size * uv
-			var rotation := 0.0 if upper_side else PI
 			riders.set_instance_transform_2d(seat,
-					Transform2D(rotation, Vector2.ONE * TRAM_SCALE, 0.0, center))
-			riders.set_instance_custom_data(seat, appearances[first_seat + seat])
+					Transform2D(0.0, Vector2.ONE * TRAM_SCALE, 0.0, center))
+			var appearance: Color = appearances[first_seat + seat]
+			appearance.g = 12.0 if upper_side else 14.0
+			riders.set_instance_custom_data(seat, appearance)
 		riders.visible_instance_count = occupied
 
 
@@ -709,7 +731,11 @@ func _update_car(train: Train, distance: float) -> void:
 	for index in wagon_count:
 		var offset := wagon_count - 1 - index if train.direction > 0 else index
 		var wagon := train.wagons[index]
+		var previous_rotation := wagon.global_rotation
 		wagon.global_transform = _track_transform(first + offset * WAGON_SPACING, rotation_offset)
+		if not is_equal_approx(previous_rotation, wagon.global_rotation):
+			wagon.queue_redraw()
+		wagon.riders_node.position = _visual_lift(wagon, WAGON_DECK_HEIGHT)
 
 
 func _track_transform(distance: float, rotation_offset := 0.0) -> Transform2D:
@@ -749,20 +775,54 @@ func _draw_platform(platform: Platform) -> void:
 	if _overview:
 		platform.draw_rect(PLATFORM_BOUNDS, OVERVIEW_COLOR)
 		return
-	platform.draw_texture_rect(TramPlatformTexture, PLATFORM_BOUNDS, false)
+	var deck_lift := _visual_lift(platform, PLATFORM_HEIGHT)
+	_draw_raised_sides(platform, PLATFORM_BOUNDS, BODY_OUTLINE, Vector2.ZERO, deck_lift, TramPlatformSide)
+	platform.draw_texture_rect(TramPlatformTexture, Rect2(PLATFORM_BOUNDS.position + deck_lift,
+			PLATFORM_BOUNDS.size), false)
+	var canopy := Rect2(PLATFORM_BOUNDS.position + PLATFORM_BOUNDS.size * CANOPY_UV.position,
+			PLATFORM_BOUNDS.size * CANOPY_UV.size)
+	var roof_lift := _visual_lift(platform, CANOPY_HEIGHT)
+	for fraction in [0.07, 0.93]:
+		for row in [0.18, 0.88]:
+			var post := canopy.position + canopy.size * Vector2(fraction, row)
+			platform.draw_line(post + deck_lift, post + roof_lift, Color("#624838"), 1.5, true)
+	_draw_raised_sides(platform, canopy, CANOPY_OUTLINE, _visual_lift(platform, CANOPY_HEIGHT - 2.0),
+			roof_lift, TramCanopySide)
+	platform.draw_texture_rect(TramCanopyTexture, Rect2(canopy.position + roof_lift, canopy.size), false)
 
 
 func _draw_wagon(wagon: Node2D, train: Train, wagon_index: int) -> void:
 	if _overview:
 		wagon.draw_rect(CAR_BODY, OVERVIEW_COLOR)
 		return
-	wagon.draw_texture_rect(TramWagonTexture, CAR_BODY, false)
+	var deck_lift := _visual_lift(wagon, WAGON_DECK_HEIGHT)
+	_draw_raised_sides(wagon, CAR_BODY, BODY_OUTLINE, Vector2.ZERO, deck_lift, TramWagonSide)
+	wagon.draw_texture_rect(TramWagonTexture, Rect2(CAR_BODY.position + deck_lift, CAR_BODY.size), false)
 	if wagon_index == 0:
-		var headlight := Vector2(HEADLIGHT_X, 0.0)
+		var headlight := Vector2(HEADLIGHT_X, 0.0) + deck_lift
 		wagon.draw_circle(headlight, 3.4, Color(HEADLIGHT_COLOR, 0.22), true, -1.0, true)
 		wagon.draw_circle(headlight, 1.6, HEADLIGHT_COLOR, true, -1.0, true)
 	if wagon_index == train.wagons.size() - 1:
-		wagon.draw_circle(Vector2(-HEADLIGHT_X, 0.0), 1.6, Color("#ff737f"), true, -1.0, true)
+		wagon.draw_circle(Vector2(-HEADLIGHT_X, 0.0) + deck_lift, 1.6, Color("#ff737f"), true, -1.0, true)
+
+
+func _visual_lift(item: Node2D, height: float) -> Vector2:
+	return item.global_transform.basis_xform_inv(MAP_UP * height)
+
+
+func _draw_raised_sides(item: Node2D, bounds: Rect2, outline: Array[Vector2],
+		base: Vector2, top: Vector2, texture: Texture2D) -> void:
+	for index in outline.size():
+		var first := bounds.position + bounds.size * outline[index]
+		var last := bounds.position + bounds.size * outline[(index + 1) % outline.size()]
+		var edge := last - first
+		if edge.cross(top - base) <= 0.001:
+			continue
+		var shade := lerpf(0.70, 1.0, (edge.normalized().rotated(item.global_rotation).x + 1.0) * 0.5)
+		var u := clampf(edge.length() / (bounds.size.x * 0.8), 0.04, 1.0)
+		var quad := PackedVector2Array([first + top, last + top, last + base, first + base])
+		var uvs := PackedVector2Array([Vector2.ZERO, Vector2(u, 0), Vector2(u, 1), Vector2(0, 1)])
+		item.draw_colored_polygon(quad, Color(shade, shade, shade), uvs, texture)
 
 
 func _create_headlight() -> PointLight2D:
@@ -836,7 +896,7 @@ func _add_passenger_figures(parent: Node2D, area: Rect2, capacity: int) -> Multi
 
 
 func _set_passenger_bounds(instances: MultiMesh, area: Rect2) -> void:
-	var bounds := area.grow(instances.mesh.get_aabb().size.x * 0.5)
+	var bounds := area.grow(instances.mesh.get_aabb().size.x * 2.0)
 	instances.custom_aabb = AABB(Vector3(bounds.position.x, bounds.position.y, -1),
 			Vector3(bounds.size.x, bounds.size.y, 2))
 

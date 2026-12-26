@@ -1,0 +1,927 @@
+{
+  "version": 2,
+  "id": "building_137e1d1d",
+  "name": "Edificio industrial",
+  "config": {
+    "name": "Edificio industrial",
+    "width": 7.2,
+    "depth": 7.2,
+    "floors": 1,
+    "floorHeight": 4,
+    "groundFloorHeight": 4.2,
+    "facadeColor": "#879b9e",
+    "roofColor": "#353f46",
+    "frameColor": "#d3dddb",
+    "glassColor": "#78adbc",
+    "doorColor": "#465860",
+    "windowType": "window-clerestory",
+    "windowsPerFacade": 3,
+    "doorType": "door-garage",
+    "wallStyle": "metal",
+    "roofType": "roof-sawtooth",
+    "balconies": false,
+    "groundCommercial": false,
+    "decorations": true,
+    "industrialEquipment": true,
+    "policeEquipment": false,
+    "prisonEquipment": false,
+    "cemeteryEquipment": false,
+    "bankEquipment": false,
+    "streetType": "none",
+    "seed": "FABRICA-001",
+    "seedVariation": false,
+    "gridSize": 0.25,
+    "tileWidth": 8,
+    "tileDepth": 8
+  },
+  "objects": [
+    {
+      "id": "gen-8f77v1-0",
+      "moduleId": "floor",
+      "name": "Suelo",
+      "position": [
+        -0.8,
+        0,
+        -0.8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "width": 5.2,
+        "depth": 5.1,
+        "thickness": 0.18,
+        "facadeColor": "#aaa8a2"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-1",
+      "moduleId": "wall-plain",
+      "name": "Pared lisa",
+      "position": [
+        -2.88,
+        0,
+        1.66
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "facadeColor": "#879b9e",
+        "frameColor": "#d3dddb",
+        "glassColor": "#78adbc",
+        "doorColor": "#465860",
+        "roofColor": "#353f46",
+        "width": 1.04,
+        "height": 4.2,
+        "depth": 0.18,
+        "windowType": "window-clerestory",
+        "windowY": 3.192,
+        "windowScale": 1,
+        "doorType": "door-garage",
+        "wallStyle": "metal"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-2",
+      "moduleId": "wall-door",
+      "name": "Pared con puerta",
+      "position": [
+        -0.8,
+        0,
+        1.66
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "facadeColor": "#879b9e",
+        "frameColor": "#d3dddb",
+        "glassColor": "#78adbc",
+        "doorColor": "#465860",
+        "roofColor": "#353f46",
+        "width": 3.12,
+        "height": 4.2,
+        "depth": 0.18,
+        "windowType": "window-clerestory",
+        "windowY": 3.192,
+        "windowScale": 1,
+        "doorType": "door-garage",
+        "wallStyle": "metal"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-3",
+      "moduleId": "wall-plain",
+      "name": "Pared lisa",
+      "position": [
+        1.28,
+        0,
+        1.66
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "facadeColor": "#879b9e",
+        "frameColor": "#d3dddb",
+        "glassColor": "#78adbc",
+        "doorColor": "#465860",
+        "roofColor": "#353f46",
+        "width": 1.04,
+        "height": 4.2,
+        "depth": 0.18,
+        "windowType": "window-clerestory",
+        "windowY": 3.192,
+        "windowScale": 1,
+        "doorType": "door-garage",
+        "wallStyle": "metal"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-4",
+      "moduleId": "wall-window",
+      "name": "Pared con ventana",
+      "position": [
+        0.933333,
+        0,
+        -3.26
+      ],
+      "rotation": [
+        0,
+        3.141592653589793,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "facadeColor": "#879b9e",
+        "frameColor": "#d3dddb",
+        "glassColor": "#78adbc",
+        "doorColor": "#465860",
+        "roofColor": "#353f46",
+        "width": 1.7333333333333334,
+        "height": 4.2,
+        "depth": 0.18,
+        "windowType": "window-clerestory",
+        "windowY": 3.192,
+        "windowScale": 1,
+        "doorType": "door-garage",
+        "wallStyle": "metal"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-5",
+      "moduleId": "wall-window",
+      "name": "Pared con ventana",
+      "position": [
+        -0.8,
+        0,
+        -3.26
+      ],
+      "rotation": [
+        0,
+        3.141592653589793,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "facadeColor": "#879b9e",
+        "frameColor": "#d3dddb",
+        "glassColor": "#78adbc",
+        "doorColor": "#465860",
+        "roofColor": "#353f46",
+        "width": 1.7333333333333334,
+        "height": 4.2,
+        "depth": 0.18,
+        "windowType": "window-clerestory",
+        "windowY": 3.192,
+        "windowScale": 1,
+        "doorType": "door-garage",
+        "wallStyle": "metal"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-6",
+      "moduleId": "wall-window",
+      "name": "Pared con ventana",
+      "position": [
+        -2.533333,
+        0,
+        -3.26
+      ],
+      "rotation": [
+        0,
+        3.141592653589793,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "facadeColor": "#879b9e",
+        "frameColor": "#d3dddb",
+        "glassColor": "#78adbc",
+        "doorColor": "#465860",
+        "roofColor": "#353f46",
+        "width": 1.7333333333333334,
+        "height": 4.2,
+        "depth": 0.18,
+        "windowType": "window-clerestory",
+        "windowY": 3.192,
+        "windowScale": 1,
+        "doorType": "door-garage",
+        "wallStyle": "metal"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-7",
+      "moduleId": "wall-window",
+      "name": "Pared con ventana",
+      "position": [
+        1.71,
+        0,
+        0.78
+      ],
+      "rotation": [
+        0,
+        1.5707963267948966,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "facadeColor": "#879b9e",
+        "frameColor": "#d3dddb",
+        "glassColor": "#78adbc",
+        "doorColor": "#465860",
+        "roofColor": "#353f46",
+        "width": 1.5799999999999996,
+        "height": 4.2,
+        "depth": 0.18,
+        "windowType": "window-clerestory",
+        "windowY": 3.192,
+        "windowScale": 1,
+        "doorType": "door-garage",
+        "wallStyle": "metal"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-8",
+      "moduleId": "wall-window",
+      "name": "Pared con ventana",
+      "position": [
+        1.71,
+        0,
+        -0.8
+      ],
+      "rotation": [
+        0,
+        1.5707963267948966,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "facadeColor": "#879b9e",
+        "frameColor": "#d3dddb",
+        "glassColor": "#78adbc",
+        "doorColor": "#465860",
+        "roofColor": "#353f46",
+        "width": 1.5799999999999996,
+        "height": 4.2,
+        "depth": 0.18,
+        "windowType": "window-clerestory",
+        "windowY": 3.192,
+        "windowScale": 1,
+        "doorType": "door-garage",
+        "wallStyle": "metal"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-9",
+      "moduleId": "wall-window",
+      "name": "Pared con ventana",
+      "position": [
+        1.71,
+        0,
+        -2.38
+      ],
+      "rotation": [
+        0,
+        1.5707963267948966,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "facadeColor": "#879b9e",
+        "frameColor": "#d3dddb",
+        "glassColor": "#78adbc",
+        "doorColor": "#465860",
+        "roofColor": "#353f46",
+        "width": 1.5799999999999996,
+        "height": 4.2,
+        "depth": 0.18,
+        "windowType": "window-clerestory",
+        "windowY": 3.192,
+        "windowScale": 1,
+        "doorType": "door-garage",
+        "wallStyle": "metal"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-10",
+      "moduleId": "wall-window",
+      "name": "Pared con ventana",
+      "position": [
+        -3.31,
+        0,
+        -2.38
+      ],
+      "rotation": [
+        0,
+        -1.5707963267948966,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "facadeColor": "#879b9e",
+        "frameColor": "#d3dddb",
+        "glassColor": "#78adbc",
+        "doorColor": "#465860",
+        "roofColor": "#353f46",
+        "width": 1.5799999999999996,
+        "height": 4.2,
+        "depth": 0.18,
+        "windowType": "window-clerestory",
+        "windowY": 3.192,
+        "windowScale": 1,
+        "doorType": "door-garage",
+        "wallStyle": "metal"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-11",
+      "moduleId": "wall-window",
+      "name": "Pared con ventana",
+      "position": [
+        -3.31,
+        0,
+        -0.8
+      ],
+      "rotation": [
+        0,
+        -1.5707963267948966,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "facadeColor": "#879b9e",
+        "frameColor": "#d3dddb",
+        "glassColor": "#78adbc",
+        "doorColor": "#465860",
+        "roofColor": "#353f46",
+        "width": 1.5799999999999996,
+        "height": 4.2,
+        "depth": 0.18,
+        "windowType": "window-clerestory",
+        "windowY": 3.192,
+        "windowScale": 1,
+        "doorType": "door-garage",
+        "wallStyle": "metal"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-12",
+      "moduleId": "wall-window",
+      "name": "Pared con ventana",
+      "position": [
+        -3.31,
+        0,
+        0.78
+      ],
+      "rotation": [
+        0,
+        -1.5707963267948966,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "facadeColor": "#879b9e",
+        "frameColor": "#d3dddb",
+        "glassColor": "#78adbc",
+        "doorColor": "#465860",
+        "roofColor": "#353f46",
+        "width": 1.5799999999999996,
+        "height": 4.2,
+        "depth": 0.18,
+        "windowType": "window-clerestory",
+        "windowY": 3.192,
+        "windowScale": 1,
+        "doorType": "door-garage",
+        "wallStyle": "metal"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-13",
+      "moduleId": "cornice",
+      "name": "Cornisa",
+      "position": [
+        -0.8,
+        4.04,
+        1.79
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "width": 5.38,
+        "depth": 0.32,
+        "trim": 0.16,
+        "facadeColor": "#d3dddb"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-14",
+      "moduleId": "roof-sawtooth",
+      "name": "Dientes de sierra",
+      "position": [
+        -0.8,
+        4.2,
+        -0.8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "facadeColor": "#879b9e",
+        "frameColor": "#d3dddb",
+        "glassColor": "#78adbc",
+        "doorColor": "#465860",
+        "roofColor": "#353f46",
+        "width": 5.7,
+        "depth": 5.6,
+        "height": 1,
+        "wallWidth": 5.2,
+        "wallDepth": 5.1
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-15",
+      "moduleId": "floor",
+      "name": "Suelo",
+      "position": [
+        0,
+        -0.008,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "width": 7.7,
+        "depth": 7.7,
+        "thickness": 0.11,
+        "facadeColor": "#626970"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-16",
+      "moduleId": "loading-dock",
+      "name": "Muelle de carga",
+      "position": [
+        -0.8,
+        0,
+        1.75
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "width": 2.8080000000000003,
+        "height": 0.2,
+        "depth": 0.8,
+        "color": "#899196",
+        "secondaryColor": "#dfaa39"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-17",
+      "moduleId": "floor",
+      "name": "Suelo",
+      "position": [
+        -2.384,
+        0.003,
+        2.73
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "width": 0.075,
+        "depth": 1.75,
+        "thickness": 0.012,
+        "facadeColor": "#dfaa39"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-18",
+      "moduleId": "floor",
+      "name": "Suelo",
+      "position": [
+        0.784,
+        0.003,
+        2.73
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "width": 0.075,
+        "depth": 1.75,
+        "thickness": 0.012,
+        "facadeColor": "#dfaa39"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-19",
+      "moduleId": "factory-chimney",
+      "name": "Chimenea industrial",
+      "position": [
+        2.6,
+        0,
+        -2.7
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "height": 6.550000000000001,
+        "radius": 0.36,
+        "bands": 3,
+        "color": "#ac674d",
+        "secondaryColor": "#45484b"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-20",
+      "moduleId": "silo",
+      "name": "Silo de almacenamiento",
+      "position": [
+        2.6,
+        0,
+        -1.02
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "color": "#b5c3c6",
+        "secondaryColor": "#45535b",
+        "radius": 0.62,
+        "height": 3.8220000000000005
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-21",
+      "moduleId": "pipe-rack",
+      "name": "Tuberías industriales",
+      "position": [
+        1.93,
+        0,
+        -1.78
+      ],
+      "rotation": [
+        0,
+        1.5707963267948966,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "color": "#b5c3c6",
+        "secondaryColor": "#45535b",
+        "width": 1.95,
+        "depth": 0.32,
+        "height": 1.45
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-22",
+      "moduleId": "storage-tank",
+      "name": "Tanque industrial",
+      "position": [
+        2.6,
+        0,
+        0.69
+      ],
+      "rotation": [
+        0,
+        1.5707963267948966,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "color": "#b5c3c6",
+        "secondaryColor": "#45535b",
+        "width": 1.38,
+        "radius": 0.38
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-23",
+      "moduleId": "pallet",
+      "name": "Palet con cajas",
+      "position": [
+        2.6,
+        0,
+        2.5
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "width": 1.25,
+        "depth": 0.95,
+        "height": 0.86,
+        "boxes": 3,
+        "color": "#b98257",
+        "secondaryColor": "#665549"
+      },
+      "source": "generated"
+    },
+    {
+      "id": "gen-8f77v1-24",
+      "moduleId": "roof-extractor",
+      "name": "Extractor de tejado",
+      "position": [
+        -1.5125,
+        4.87,
+        -1.973
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "props": {
+        "color": "#b5c3c6",
+        "secondaryColor": "#45535b",
+        "height": 0.9
+      },
+      "source": "generated"
+    }
+  ],
+  "hiddenGeneratedIds": [],
+  "cameras": [
+    {
+      "id": "camera1",
+      "name": "Cámara 1",
+      "azimuth": 45,
+      "elevation": 35.264,
+      "zoom": 1,
+      "focus": [
+        0,
+        0,
+        0
+      ],
+      "offsetX": 0,
+      "offsetY": 0
+    },
+    {
+      "id": "camera2",
+      "name": "Cámara 2",
+      "azimuth": 135,
+      "elevation": 35.264,
+      "zoom": 1,
+      "focus": [
+        0,
+        0,
+        0
+      ],
+      "offsetX": 0,
+      "offsetY": 0
+    },
+    {
+      "id": "camera3",
+      "name": "Cámara 3",
+      "azimuth": 225,
+      "elevation": 35.264,
+      "zoom": 1,
+      "focus": [
+        0,
+        0,
+        0
+      ],
+      "offsetX": 0,
+      "offsetY": 0
+    },
+    {
+      "id": "camera4",
+      "name": "Cámara 4",
+      "azimuth": 315,
+      "elevation": 35.264,
+      "zoom": 1,
+      "focus": [
+        0,
+        0,
+        0
+      ],
+      "offsetX": 0,
+      "offsetY": 0
+    }
+  ],
+  "lighting": {
+    "ambientIntensity": 1.25,
+    "mainIntensity": 2.4,
+    "fillIntensity": 0.75,
+    "lightColor": "#fff4e2",
+    "fillColor": "#dceaff",
+    "direction": [
+      7,
+      12,
+      8
+    ],
+    "shadowIntensity": 0.28,
+    "shadowsEnabled": true
+  },
+  "exportConfig": {
+    "width": 384,
+    "height": 384,
+    "resolutionPreset": "custom",
+    "pixelsPerMeter": 20,
+    "margin": 16,
+    "shadowsEnabled": true,
+    "spriteSheet": false,
+    "godotScene": false,
+    "godotAssetKind": "building",
+    "godotEntrance": "front",
+    "godotCellWidth": 8,
+    "godotCellDepth": 8,
+    "godotTileReference": true,
+    "animDoor": false,
+    "animBeacon": false,
+    "animSmoke": true,
+    "animFrames": 6,
+    "animFps": 6
+  },
+  "createdAt": "2026-12-26T14:36:58.661Z",
+  "updatedAt": "2026-12-26T15:31:53.618Z"
+}

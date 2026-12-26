@@ -71,6 +71,7 @@ static func capture_entities(
 		for member: Building.Inhabitant in arrival.members:
 			var state := {
 				"id": member.save_id, "age": member.age, "full_name": member.full_name,
+				"sex": int(member.sex),
 				"position": SaveGames.vector_data(member.global_position),
 				"prepaid_line": member.migration_prepaid_line(),
 			}
@@ -88,6 +89,7 @@ static func capture_entities(
 		"family_food_stocks": family_food_stocks,
 		"negative_families_yesterday": negative_families_yesterday,
 		"walked_trails": walked_trails,
+		"connected_sidewalk_routes": true,
 		"frequent_visits": frequent_visits, "route_points": SaveGames.route_points_data(route_ids),
 		"buildings": buildings, "streets": streets, "trams": trams, "parks": parks,
 		"crime": crime.save_state(indices, park_indices, resident_keys),
@@ -119,8 +121,9 @@ static func restore_routes(
 	for tram in trams:
 		trams_by_number[tram.line_number] = tram
 	var restored_paths := {}
-	routes.restore_frequent_visits(SaveGames, SaveGames.Validation.validated_frequent_visits(city), tiles, trams_by_number, restored_paths)
-	for resident in commutes:
-		resident.restore_commute(commutes[resident], trams_by_number, restored_paths)
+	if city.get("connected_sidewalk_routes", false) == true or city.get("streets", []).is_empty():
+		routes.restore_frequent_visits(SaveGames, SaveGames.Validation.validated_frequent_visits(city), tiles, trams_by_number, restored_paths)
+		for resident in commutes:
+			resident.restore_commute(commutes[resident], trams_by_number, restored_paths)
 	for resident in movements:
 		resident.restore_motion(movements[resident], tiles, trams_by_number, restored_paths, parks)

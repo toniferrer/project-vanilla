@@ -1,6 +1,7 @@
 extends PanelContainer
 
 signal closed
+signal housing_upgrade_requested
 signal residents_requested
 signal resident_selected(citizen: Building.Inhabitant)
 
@@ -15,9 +16,9 @@ const SecurityManager := preload("res://crime/security_manager.gd")
 const PrisonPanel := preload("res://ui/panels/prison_panel.tscn")
 const BUILDING_TITLES := ["Vivienda de densidad media", "Industria", "Comercio", "Banco Central", "Comisaría",
 	"Cárcel", "Cámara de vigilancia", "Valla", "Farola", "Cementerio", "Vivienda de baja densidad",
-	"Casa de Gobierno"]
+	"Casa de Gobierno", "Vivienda de alta densidad"]
 const BUILDING_CAPTIONS := ["Familias alojadas", "Capacidad", "En atención", "", "En turno", "", "", "", "",
-	"Cuerpos almacenados", "Familias alojadas", ""]
+	"Cuerpos almacenados", "Familias alojadas", "", "Familias alojadas"]
 
 enum BusinessSection { TODAY, YESTERDAY, COSTS }
 
@@ -60,6 +61,7 @@ func _ready() -> void:
 		icon.region = Rect2(index * 24, 0, 24, 24)
 		_building_icons.append(icon)
 	%ResidentsToggle.toggled.connect(_on_residents_toggled)
+	%UpgradeHousing.pressed.connect(housing_upgrade_requested.emit)
 	%ResidentList.meta_clicked.connect(_on_resident_clicked)
 	get_viewport().size_changed.connect(_fit_building_panel)
 	for section in _business_summaries.size():
@@ -215,8 +217,14 @@ func update_residents(residents: Array[Building.Inhabitant]) -> void:
 	_building_residents_loaded = true
 
 
-func update_details(building: Building, rent_rate: int, wage: int) -> void:
+func update_details(building: Building, rent_rate: int, wage: int, housing_upgrade_cost: int) -> void:
 	var kind := building.kind()
+	%UpgradeHousing.visible = housing_upgrade_cost >= 0
+	if %UpgradeHousing.visible:
+		var target_density := "densidad media" if kind == Building.Kind.LOW_DENSITY_RESIDENTIAL else "densidad alta"
+		%UpgradeHousing.text = "Mejorar a %s · %s" % [target_density, Currency.format_amount(housing_upgrade_cost)]
+		%UpgradeHousing.disabled = not _economy.can_afford(housing_upgrade_cost)
+		%UpgradeHousing.tooltip_text = "Saldo municipal insuficiente" if %UpgradeHousing.disabled else ""
 	var capacity := building.group_capacity()
 	var used: int = building.officers_on_duty() if building is PoliceStation else building.group_occupancy()
 	var is_cemetery := kind == Building.Kind.CEMETERY
@@ -272,7 +280,7 @@ func _update_work_shifts(building: Building, employment: Building.ServiceQueue) 
 		var end := (start + Building.Inhabitant.WORK_SHIFT_MINUTES / 60) % 24
 		var arrow := "▾" if toggle.button_pressed else "▸"
 		toggle.text = "%s  %02d:00–%02d:00   %d / %d" % [
-			arrow, start, end, employment.jobs_in_shift(shift), building.jobs_per_shift()]
+			arrow, start, end, employment.jobs_in_shift(shift), building.jobs_per_shift(shift)]
 	if not _shift_buttons.any(func(toggle: Button) -> bool: return toggle.button_pressed and toggle.is_visible_in_tree()):
 		return
 	var rosters: Array[PackedStringArray] = [PackedStringArray(), PackedStringArray(), PackedStringArray()]

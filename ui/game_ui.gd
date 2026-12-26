@@ -12,10 +12,12 @@ signal simulation_pause_changed(paused: bool)
 signal save_requested
 signal leave_requested(save_first: bool)
 signal building_panel_closed
+signal housing_upgrade_requested
 signal building_residents_requested
 signal citizen_changed(citizen: Building.Inhabitant)
 signal citizen_building_requested(building: Building, family: Building.Inhabitant.Family)
 signal negative_family_selected(family: Building.Inhabitant.Family)
+signal stock_warning_activated(shop: Building)
 
 const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const BalancesPanel := preload("res://ui/panels/balances_panel.gd")
@@ -27,7 +29,7 @@ const Building := preload("res://buildings/building.gd")
 const Park := preload("res://buildings/park.gd")
 const CityLaws := preload("res://laws/city_laws.gd")
 const LawsPanel := preload("res://laws/laws_panel.gd")
-const WikiPanel := preload("res://ui/panels/wiki_panel.gd")
+const HelpPanel := preload("res://ui/panels/help_panel.gd")
 const CityEconomy := preload("res://world/economy/city_economy.gd")
 const EconomyPanel := preload("res://ui/panels/economy_panel.gd")
 const BuildingPanel := preload("res://ui/panels/building_panel.gd")
@@ -46,9 +48,12 @@ enum CatalogTool { STREET = -3, TRAM = -2, PARK = -1 }
 enum ViewMode { NONE, SECURITY, POLLUTION }
 
 const BUILD_CATALOG := {
-	"Edificios": {
-		Building.Kind.RESIDENTIAL: ["Vivienda de densidad media", preload("res://buildings/residential_isometric/view_01.png")],
+	"Vivienda": {
 		Building.Kind.LOW_DENSITY_RESIDENTIAL: ["Vivienda de baja densidad", preload("res://buildings/low_density_residential_isometric/view_01.png")],
+		Building.Kind.RESIDENTIAL: ["Vivienda de densidad media", preload("res://buildings/residential_isometric/view_01.png")],
+		Building.Kind.HIGH_DENSITY_RESIDENTIAL: ["Vivienda de alta densidad", preload("res://ui/high_density_residential_thumbnail.png")],
+	},
+	"Producción y comercio": {
 		Building.Kind.INDUSTRIAL: ["Industria", preload("res://buildings/industrial_isometric/view_01.png")],
 		Building.Kind.COMMERCIAL: ["Comercio", preload("res://buildings/commercial_isometric/view_01.png")],
 	},
@@ -56,17 +61,19 @@ const BUILD_CATALOG := {
 		CatalogTool.STREET: ["Calle adoquinada", preload("res://ui/cobblestone_street_thumbnail.png")],
 		CatalogTool.TRAM: ["Tranvía", preload("res://world/transport/tram_wagon.png")],
 	},
-	"Servicios": {
+	"Espacio público": {
 		CatalogTool.PARK: ["Parque", preload("res://buildings/park_tree/view_01.png")],
-		Building.Kind.SECURITY_CAMERA: ["Cámara de vigilancia", preload("res://buildings/security_camera_isometric/view_01.png")],
-		Building.Kind.SECURITY_FENCE: ["Valla", preload("res://buildings/security_fence_isometric/view_01.png")],
 		Building.Kind.SECURITY_LIGHT: ["Farola", preload("res://buildings/security_light_isometric/view_01.png")],
 	},
-	"Gobierno": {
-		Building.Kind.GOVERNMENT_HOUSE: ["Casa de Gobierno", preload("res://buildings/central_bank_isometric/view_01.png")],
-		Building.Kind.CENTRAL_BANK: ["Banco Central", preload("res://buildings/central_bank_isometric/view_01.png")],
+	"Seguridad": {
 		Building.Kind.POLICE_STATION: ["Comisaría", preload("res://buildings/police_station_isometric/view_01.png")],
 		Building.Kind.PRISON: ["Cárcel", preload("res://buildings/prison_isometric/view_01.png")],
+		Building.Kind.SECURITY_CAMERA: ["Cámara de vigilancia", preload("res://buildings/security_camera_isometric/view_01.png")],
+		Building.Kind.SECURITY_FENCE: ["Valla", preload("res://buildings/security_fence_isometric/view_01.png")],
+	},
+	"Gobierno": {
+		Building.Kind.GOVERNMENT_HOUSE: ["Casa de Gobierno", preload("res://buildings/government_house_isometric/view_01.png")],
+		Building.Kind.CENTRAL_BANK: ["Banco Central", preload("res://buildings/central_bank_isometric/view_01.png")],
 	},
 	"Salud": {
 		Building.Kind.CEMETERY: ["Cementerio", preload("res://buildings/cemetery_isometric/view_01.png")],
@@ -106,7 +113,7 @@ var _negative_families: Array[Dictionary] = []
 @onready var _hud_chevrons: Array[Label] = [%MoneyChevron, %PopulationChevron]
 @onready var _laws_panel: LawsPanel = $LawsPanel
 @onready var _balances_panel: BalancesPanel = $BalancesPanel
-@onready var _wiki_panel: WikiPanel = $WikiPanel
+@onready var _help_panel: HelpPanel = $HelpPanel
 @onready var _economy_panel: EconomyPanel = $EconomyPanel
 @onready var _day_count: Label = %DayCount
 @onready var _clock: Label = %Clock
@@ -129,18 +136,30 @@ func _ready() -> void:
 	_create_build_catalog()
 	get_viewport().size_changed.connect(_resize_build_menu)
 	%LawsButton.pressed.connect(_toggle_laws)
-	%WikiButton.pressed.connect(_toggle_wiki)
-	_wiki_panel.close_requested.connect(_close_wiki)
+	%HelpButton.pressed.connect(_toggle_help)
+	_help_panel.close_requested.connect(_close_help)
 	%EconomyButton.pressed.connect(_toggle_economy)
 	_economy_panel.close_requested.connect(close_economy)
 	_building_panel.closed.connect(building_panel_closed.emit)
+	_building_panel.housing_upgrade_requested.connect(housing_upgrade_requested.emit)
 	_building_panel.residents_requested.connect(building_residents_requested.emit)
 	_building_panel.resident_selected.connect(open_citizen_panel)
 	_citizen_panel.citizen_changed.connect(citizen_changed.emit)
 	_citizen_panel.building_requested.connect(citizen_building_requested.emit)
+	$Notifications.stock_warning_activated.connect(stock_warning_activated.emit)
+	%PopulationContent.minimum_size_changed.connect(
+		_position_hud_popover.bind(1), CONNECT_DEFERRED
+	)
+	%BirthToggle.toggled.connect(_toggle_birth_factors)
 	%PopulationAgeToggle.toggled.connect(_toggle_population_ages)
 	%NegativeBalancesToggle.toggled.connect(_toggle_negative_families)
 	_laws_panel.close_requested.connect(close_laws)
+	for caption in ["Vivienda", "Comida", "Saldo", "Bienestar", "Empleo"]:
+		_add_population_stat(%BirthFactors, caption)
+	for caption in ["Menores de 5 años", "De 5 a 13 años", "De 14 a 17 años",
+			"De 18 a 67 años", "Mayores de 67 años"]:
+		_add_population_stat(%PopulationAges, caption)
+	update_demography(2.0, PackedFloat32Array([0, 0, 0, 0, 0]), 0)
 	update_population_age_counts(PackedInt32Array([0, 0, 0, 0, 0]))
 	update_average_wealth(0.0)
 	for index in _hud_buttons.size():
@@ -170,7 +189,7 @@ func _make_swatch(color: Color) -> ImageTexture:
 	return ImageTexture.create_from_image(image)
 
 
-func update_city_notifications(stock_warnings: PackedStringArray) -> void:
+func update_city_notifications(stock_warnings: Array[Dictionary]) -> void:
 	$Notifications.update_city_warnings(stock_warnings)
 
 
@@ -402,8 +421,10 @@ func restore_crime_alert_setting(enabled: bool) -> void:
 
 
 func update_demography(index: float, factors: PackedFloat32Array, recent: int) -> void:
-	%BirthIndex.text = "Índice anual de natalidad  %.2f %%" % index
-	%BirthFactors.text = "Vivienda %+.2f · Comida %+.2f · Saldo %+.2f\nBienestar %+.2f · Empleo %+.2f" % Array(factors)
+	%BirthIndex.text = ("%.2f" % index).replace(".", ",") + " %"
+	for factor_index in factors.size():
+		var value: Label = %BirthFactors.get_child(factor_index).get_child(1)
+		value.text = ("%+.2f" % factors[factor_index]).replace(".", ",")
 	%DemographicBalance.text = "%+d último año" % recent
 
 
@@ -414,18 +435,26 @@ func update_body_notifications(pending: int, cemeteries: int, inaccessible: int)
 func update_population(total: int) -> void:
 	_population = total
 	%PopulationValue.text = Currency.format_whole(total)
+	%PopulationTotal.text = Currency.format_whole(total) + " habitantes"
 	if _economy != null:
 		update_money(_economy.money)
 
 
 func update_population_age_counts(counts: PackedInt32Array) -> void:
-	%PopulationAges.text = (
-		"%d menores de 5 años\n"
-		+ "%d de 5 a 13 años\n"
-		+ "%d de 14 a 17 años\n"
-		+ "%d de 18 a 67 años\n"
-		+ "%d mayores de 67 años"
-	) % Array(counts)
+	for age_index in counts.size():
+		var value: Label = %PopulationAges.get_child(age_index).get_child(1)
+		value.text = Currency.format_whole(counts[age_index])
+
+
+func _add_population_stat(container: VBoxContainer, caption: String) -> void:
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var label := Label.new()
+	label.text = caption
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
+	row.add_child(Label.new())
+	container.add_child(row)
 
 
 func update_average_wealth(average_wealth: float) -> void:
@@ -465,6 +494,7 @@ func _toggle_negative_families(expanded: bool) -> void:
 	var count_text := Currency.format_whole(_negative_family_count) if _negative_family_count >= 0 else "—"
 	%NegativeBalancesToggle.text = "%s Familias con saldo negativo ayer · %s" % ["▾" if expanded else "▸", count_text]
 	%NegativeFamiliesDetails.visible = expanded
+	_position_hud_popover.call_deferred(1)
 	for row in %NegativeFamiliesList.get_children():
 		%NegativeFamiliesList.remove_child(row)
 		row.queue_free()
@@ -514,13 +544,26 @@ func show_unavailable_family() -> void:
 	%NegativeFamiliesMessage.show()
 
 
+func _toggle_birth_factors(expanded: bool) -> void:
+	%BirthToggle.text = "▾ Índice anual de natalidad" if expanded else "▸ Índice anual de natalidad"
+	%BirthDetails.visible = expanded
+	_position_hud_popover.call_deferred(1)
+
+
 func _toggle_population_ages(expanded: bool) -> void:
 	%PopulationAgeToggle.text = "▾ Ver por edades" if expanded else "▸ Ver por edades"
 	%AgeDetails.visible = expanded
+	_position_hud_popover.call_deferred(1)
 
 
 func update_money(amount: int) -> void:
-	%MoneyValue.text = BalanceText.format_balance(_hud, amount, true)
+	var money_text := Currency.format_amount(amount, true)
+	if amount > 0:
+		%MoneyValue.text = "[color=#E6DEC8]%s[/color]" % money_text
+	elif amount < 0:
+		%MoneyValue.text = "[color=#A62C22]%s[/color]" % money_text
+	else:
+		%MoneyValue.text = money_text
 	for id in _build_cards:
 		if id == CatalogTool.TRAM:
 			continue
@@ -530,10 +573,14 @@ func update_money(amount: int) -> void:
 		var detail: String = card.get_meta("detail")
 		var already_built: bool = (id == Building.Kind.CENTRAL_BANK and _has_central_bank) \
 			or (id == Building.Kind.GOVERNMENT_HOUSE and _has_government_house)
-		var population_locked: bool = id == Building.Kind.RESIDENTIAL \
-			and _population < Building.MEDIUM_DENSITY_MIN_POPULATION
+		var min_population := 0
+		if id == Building.Kind.RESIDENTIAL:
+			min_population = Building.MEDIUM_DENSITY_MIN_POPULATION
+		elif id == Building.Kind.HIGH_DENSITY_RESIDENTIAL:
+			min_population = Building.HIGH_DENSITY_MIN_POPULATION
+		var population_locked: bool = min_population > 0 and _population < min_population
 		if population_locked:
-			detail = "Bloqueada · %d/%d hab." % [_population, Building.MEDIUM_DENSITY_MIN_POPULATION]
+			detail = "Bloqueada · %d/%d hab." % [_population, min_population]
 		card.text = "%s\n%s · %s" % [title, detail, Currency.format_amount(cost)]
 		card.disabled = already_built or population_locked or amount < cost
 		var description: String = card.get_meta("description")
@@ -542,7 +589,7 @@ func update_money(amount: int) -> void:
 				else "Ya hay un Banco Central en la ciudad."
 		elif population_locked:
 			description = "Requiere al menos %d habitantes. Población actual: %d/%d." % [
-				Building.MEDIUM_DENSITY_MIN_POPULATION, _population, Building.MEDIUM_DENSITY_MIN_POPULATION,
+				min_population, _population, min_population,
 			]
 		elif card.disabled:
 			description = "Saldo insuficiente para construir."
@@ -697,7 +744,7 @@ func _toggle_hud_popover(expanded: bool, index: int) -> void:
 			_laws_panel.request_close(_close_laws_and_open.bind(_toggle_hud_popover.bind(true, index)))
 			return
 		close_economy()
-		_close_wiki()
+		_close_help()
 		_hud_buttons[index].grab_focus()
 	_set_hud_popover(index, expanded)
 
@@ -724,8 +771,16 @@ func _position_hud_popover(index: int) -> void:
 	var panel := _hud_popovers[index]
 	if not panel.visible:
 		return
-	panel.reset_size()
 	var trigger := _hud_card_rect(index)
+	if panel == $PopulationDetails:
+		var scroll: ScrollContainer = %PopulationScroll
+		var frame := panel.get_theme_stylebox("panel").get_minimum_size()
+		var available := get_viewport().get_visible_rect().end - Vector2(32.0, trigger.end.y + 24.0)
+		scroll.custom_minimum_size = Vector2(
+			minf(452.0, maxf(0.0, available.x - frame.x)),
+			minf(%PopulationContent.get_combined_minimum_size().y, maxf(0.0, available.y - frame.y))
+		)
+	panel.reset_size()
 	var max_x := get_viewport().get_visible_rect().end.x - panel.size.x - 16.0
 	panel.position = Vector2(clampf(trigger.position.x, 16.0, maxf(16.0, max_x)), trigger.end.y + 8.0)
 
@@ -740,28 +795,28 @@ func bind_laws(laws: CityLaws) -> void:
 	_balances_panel.bind_laws(laws)
 
 
-func _toggle_wiki() -> void:
-	if not _close_wiki():
-		_open_wiki()
+func _toggle_help() -> void:
+	if not _close_help():
+		_open_help()
 
 
-func _open_wiki() -> void:
+func _open_help() -> void:
 	if _laws_panel.visible:
-		%WikiButton.set_pressed_no_signal(false)
-		_laws_panel.request_close(_close_laws_and_open.bind(_open_wiki))
+		%HelpButton.set_pressed_no_signal(false)
+		_laws_panel.request_close(_close_laws_and_open.bind(_open_help))
 		return
 	close_economy()
 	_close_hud_popovers()
-	_wiki_panel.open()
-	%WikiButton.set_pressed_no_signal(true)
+	_help_panel.open()
+	%HelpButton.set_pressed_no_signal(true)
 
 
-func _close_wiki() -> bool:
-	if not _wiki_panel.visible:
+func _close_help() -> bool:
+	if not _help_panel.visible:
 		return false
-	_wiki_panel.hide()
-	%WikiButton.set_pressed_no_signal(false)
-	%WikiButton.grab_focus()
+	_help_panel.hide()
+	%HelpButton.set_pressed_no_signal(false)
+	%HelpButton.grab_focus()
 	return true
 
 
@@ -776,7 +831,7 @@ func open_laws() -> void:
 	if not _has_government_house:
 		return
 	close_economy()
-	_close_wiki()
+	_close_help()
 	_close_hud_popovers()
 	_laws_panel.open()
 	%LawsButton.set_pressed_no_signal(true)
@@ -825,7 +880,7 @@ func open_economy() -> void:
 		_laws_panel.request_close(_close_laws_and_open.bind(open_economy))
 		return
 	_close_hud_popovers()
-	_close_wiki()
+	_close_help()
 	_economy_panel.open()
 	%EconomyButton.set_pressed_no_signal(true)
 
@@ -912,8 +967,8 @@ func update_building_residents(residents: Array[Building.Inhabitant]) -> void:
 	_building_panel.update_residents(residents)
 
 
-func update_building_details(building: Building, rent_rate: int, wage: int) -> void:
-	_building_panel.update_details(building, rent_rate, wage)
+func update_building_details(building: Building, rent_rate: int, wage: int, housing_upgrade_cost: int) -> void:
+	_building_panel.update_details(building, rent_rate, wage, housing_upgrade_cost)
 
 
 func covers_pointer(viewport_position: Vector2) -> bool:
@@ -932,13 +987,13 @@ func covers_pointer(viewport_position: Vector2) -> bool:
 		or development_panel_covers_pointer(viewport_position)
 		or $Notifications.covers_pointer(viewport_position)
 		or _game_speed.get_popup().visible
-		or $RightHUD/WikiButtonPanel.get_global_rect().has_point(viewport_position)
+		or $RightHUD/HelpButtonPanel.get_global_rect().has_point(viewport_position)
 		or $RightHUD/SessionPanel.get_global_rect().has_point(viewport_position)
 		or $PolicyButtons.get_global_rect().has_point(viewport_position)
 		or $SecurityButtons.get_global_rect().has_point(viewport_position)
 		or (_economy_panel.visible and _economy_panel.get_global_rect().has_point(viewport_position))
 		or (_laws_panel.visible and _laws_panel.get_global_rect().has_point(viewport_position))
-		or (_wiki_panel.visible and _wiki_panel.get_global_rect().has_point(viewport_position))
+		or (_help_panel.visible and _help_panel.get_global_rect().has_point(viewport_position))
 		or (_tram_panel.visible and _tram_panel.get_global_rect().has_point(viewport_position))
 		or (_building_panel.visible and _building_panel.get_global_rect().has_point(viewport_position))
 		or (_citizen_panel.visible and _citizen_panel.get_global_rect().has_point(viewport_position))
@@ -957,7 +1012,10 @@ func update_development_routes(routes: Routes) -> void:
 	if not $DevelopmentMode.visible:
 		return
 	var counts := routes.resident_route_counts()
-	var total := maxi(1, counts.x + counts.y + counts.z)
+	var total := 0
+	for residents in counts:
+		total += residents
+	total = maxi(1, total)
 	var rows: Array[Node] = $DevelopmentMode/Content/RouteStates.get_children()
 	for index in rows.size():
 		var row := rows[index]
@@ -1047,6 +1105,8 @@ func set_build_capacity_hint(placing: bool, kind: Building.Kind, placing_street 
 				message = "Cada módulo de vivienda de densidad media admite %d familias." % Residential.CAPACITY
 			Building.Kind.LOW_DENSITY_RESIDENTIAL:
 				message = "Cada vivienda de baja densidad admite una familia."
+			Building.Kind.HIGH_DENSITY_RESIDENTIAL:
+				message = "Cada módulo de vivienda de alta densidad admite %d familias y no se une a los vecinos." % Residential.HIGH_DENSITY_CAPACITY
 			Building.Kind.INDUSTRIAL:
 				message = "Cada módulo de industria ofrece %d puestos de trabajo." % Industry.JOB_CAPACITY
 			Building.Kind.COMMERCIAL:
@@ -1154,7 +1214,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not event.is_action_pressed("ui_cancel"):
 		return
 	if not %SessionOverlay.visible:
-		if _close_wiki():
+		if _close_help():
 			get_viewport().set_input_as_handled()
 			return
 		if _current_view != ViewMode.NONE:

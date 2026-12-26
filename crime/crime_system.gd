@@ -579,7 +579,7 @@ func _evaluate(resident: Resident, day: int, wellbeing: float, inequality: float
 	if profile.last_evaluation_day == day:
 		return
 	profile.last_evaluation_day = day
-	if resident.can_work() and not resident.has_job() and profile.state != Profile.State.IN_PRISON:
+	if resident.is_working_age() and not resident.has_job() and profile.state != Profile.State.IN_PRISON:
 		profile.days_unemployed += 1
 	else:
 		profile.days_unemployed = 0
@@ -618,7 +618,7 @@ func plan_crime(resident: Resident, map, occasional := false) -> void:
 		if kind != Building.Kind.CENTRAL_BANK and origin.distance_squared_to(building.global_position) > TARGET_RADIUS ** 2:
 			continue
 		match kind:
-			Building.Kind.RESIDENTIAL, Building.Kind.LOW_DENSITY_RESIDENTIAL:
+			Building.Kind.RESIDENTIAL, Building.Kind.LOW_DENSITY_RESIDENTIAL, Building.Kind.HIGH_DENSITY_RESIDENTIAL:
 				for victim: Resident in map._residents_at_home(building):
 					if victim.family == null or families_checked.has(victim.family):
 						continue

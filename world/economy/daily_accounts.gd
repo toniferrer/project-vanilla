@@ -32,7 +32,7 @@ static func close_resident_balances(economy: CityEconomy, laws: CityLaws, famili
 				if child_allowance > 0 and resident.age < Building.Inhabitant.ADULT_AGE:
 					family.balance += child_allowance
 					child_allowance_cost += child_allowance
-				if unemployment_benefit > 0 and resident.can_work() and not resident.has_job() \
+				if unemployment_benefit > 0 and resident.is_working_age() and not resident.has_job() \
 						and not resident.is_in_prison():
 					family.balance += unemployment_benefit
 					unemployment_cost += unemployment_benefit

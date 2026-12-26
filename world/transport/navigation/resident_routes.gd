@@ -8,6 +8,10 @@ const CobblestoneStreet := preload("res://world/transport/cobblestone_street.gd"
 const EDGE_TOLERANCE := 0.001
 const OBSTACLE_CELL_SIZE := 96.0
 const STREET_CELL_SIZE := 96.0
+const SIDEWALK_INSET := CobblestoneStreet.SIDEWALK_INSET
+const SIDEWALK_ACCESS_RADIUS := CobblestoneStreet.SIZE.x
+const SIDEWALK_DIRECTIONS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+const SIDEWALK_CROSSING_LIMIT := 8
 const SERVICE_CELL_SIZE := 192.0
 const ACCESS_OFFSET := Vector2(28.0, 0.0)
 const PARKING_OFFSET := Vector2(32.0, 0.0)
@@ -25,6 +29,13 @@ const ARRIVAL_ID := 1
 const ROUTE_BUDGET_USEC := 3000
 const MAX_REQUESTS_PER_FRAME := 8
 const MAX_PATH_WORKERS := 8
+const ROUTE_REPORT_USEC := 10_000_000
+enum RoutePriority { READY, ACTIVE, BACKGROUND }
+const ROUTE_TURN_ORDER := [RoutePriority.READY, RoutePriority.ACTIVE, RoutePriority.READY,
+	RoutePriority.READY, RoutePriority.BACKGROUND]
+enum RouteMetric { START, WORKER, RESUME, TOTAL, CANCELLED, SYNCHRONOUS }
+const ROUTE_METRIC_NAMES := ["antes_de_planificar", "antes_del_hilo", "antes_de_reanudar", "total", "interrumpida", "cálculo síncrono"]
+const ROUTE_TIMING_BUCKETS := 20
 const MAX_SHARED_VISITS := 4096
 const WALKING_CACHE_BUDGET := 8 * 1024 * 1024
 const WALKING_CACHE_EXTRA_RAM_THRESHOLD := 1024 * 1024 * 1024
@@ -169,6 +180,8 @@ class PendingVisit:
 	var complete := false
 
 class WalkingPath:
+	var street_revision := -1
+	var uses_sidewalk := false
 	var points: PackedVector2Array:
 		set(value):
 			points = value
@@ -195,9 +208,18 @@ class WalkingPath:
 			_forward = RoutePoints.new(points, false, 1, duration)
 		return _forward
 
+class DestinationCell:
+	var coordinate: Vector2i
+	var distance: float
+
+	func _init(cell: Vector2i, lower_bound: float) -> void:
+		coordinate = cell
+		distance = lower_bound
+
+
 class QueuedRoute:
 	var callback: Callable
-	var sequence: int
+	var priority: RoutePriority
 
 class RouteRequest:
 	signal resumed
@@ -206,6 +228,11 @@ class RouteRequest:
 	var fare_revision: int
 	var cancelled := false
 	var path_result := PackedVector2Array()
+	var activity: String
+	var background: bool
+	var queued_at: int
+	var worker_queued_at: int
+	var resume_ready_at: int
 
 class PathJob:
 	var start: Vector2
@@ -213,6 +240,8 @@ class PathJob:
 	var geometry_revision: int
 	var requests: Array[RouteRequest] = []
 	var dispatch_index := 0
+	var dispatched_at: int
+	var completed_at: int
 	var result_index := 0
 	var points := PackedVector2Array()
 
@@ -266,6 +295,8 @@ var bounds: Rect2:
 			bounds = area
 			_geometry_changes = {}
 			_advance_geometry_revision()
+			_last_street_revision = revision
+			_sidewalk_street_revision = -2
 			_walking_paths.clear()
 			_walking_cache_bytes = 0
 var revision := 0
@@ -274,8 +305,13 @@ var _removed_obstacles: Dictionary[Rect2, int] = {}
 var _forgotten_removal_revision := -1
 var _clearance: float
 var _buildings: Array[Polygon2D] = []
-var _buildings_by_color: Dictionary[Color, Array] = {}
-var _parks: Array[Polygon2D] = []
+var _visit_cells: Dictionary[Color, Dictionary] = {}
+var _park_cells: Dictionary = {}
+var _park_revision := 0
+var _destination_order: Dictionary[Polygon2D, int] = {}
+var _next_destination_order := 0
+var _nearest_tram_stops: Dictionary[Vector2, Dictionary] = {}
+var _affordable_fares := PackedInt32Array()
 var _work_cells: Dictionary = {}
 var _employment_services: Dictionary[Polygon2D, ServiceQueue] = {}
 var _building_order: Dictionary[Polygon2D, int] = {}
@@ -292,7 +328,8 @@ var _walking_cache_budget := 0
 var _used_trails: Dictionary[Vector2i, Array] = {}
 var _trail_day := 0
 var _route_requests: Dictionary[int, QueuedRoute] = {}
-var _route_sequence := 0
+var _route_queues: Array[Dictionary] = [{}, {}, {}]
+var _route_turn := 0
 var _suspended_requests: Dictionary[int, RouteRequest] = {}
 var _route_deadline := 0
 var _fare_revision := 0
@@ -302,6 +339,16 @@ var _graph_points: Dictionary[Vector2, int] = {}
 var _next_graph_point := 2
 # Cada par, visible o bloqueado, ocupa una sola celda según su longitud.
 var _graph_segments: Array[Dictionary] = []
+var _last_street_revision := -1
+var _paving_cells: Dictionary[Vector2i, int] = {}
+var _sidewalk_graph := AStar2D.new()
+var _next_sidewalk_point := 2
+var _sidewalk_crossings: Dictionary[int, int] = {}
+var _sidewalk_nodes_by_cell: Dictionary[Vector2i, Array] = {}
+var _sidewalk_dirty_cells: Dictionary[Vector2i, bool] = {}
+var _sidewalk_edges: Dictionary[Vector3i, PackedInt64Array] = {}
+var _sidewalk_vertices: Dictionary[Vector2i, Dictionary] = {}
+var _sidewalk_street_revision := -2
 var _street_areas_by_cell: Dictionary[Vector2i, Array] = {}
 var _graph_revision := -1
 var _walking_region_size: float
@@ -316,6 +363,8 @@ var _completed_path_jobs: Dictionary[PathJob, bool] = {}
 var _shared_visits: Dictionary[Array, SharedVisit] = {}
 var route_measurement := OS.get_cmdline_user_args().has("--medir-rutas")
 var route_measurements := {"requests": 0, "visits": 0, "path_jobs": 0, "joined_visits": 0, "reused_approaches": 0}
+var _route_timings: Dictionary[String, Dictionary] = {}
+var _route_report_since: int
 var _pending_visits: Dictionary[Array, PendingVisit] = {}
 var _destination_approaches: Dictionary[Vector2, Array] = {}
 var _failed_service_targets: Dictionary[Array, int] = {}
@@ -379,26 +428,50 @@ func pedestrian_alighting_point(id: int, stop: Vector2) -> Vector2:
 	return stop
 
 
-func queue_route_request(resident_id: int, callback: Callable) -> void:
-	if not _route_requests.has(resident_id) and not _suspended_requests.has(resident_id):
-		if route_measurement:
-			route_measurements.requests += 1
-		_enqueue_route_callback(resident_id, _start_route_request.bind(resident_id, callback))
+func queue_route_request(resident_id: int, callback: Callable, activity := "otra", background := false) -> void:
+	var suspended: RouteRequest = _suspended_requests.get(resident_id)
+	if suspended != null:
+		if background or not suspended.background:
+			return
+		cancel_route_request(resident_id)
+	var queued: QueuedRoute = _route_requests.get(resident_id)
+	if queued != null and (background or queued.priority != RoutePriority.BACKGROUND):
+		return
+	var queued_at := 0
+	if route_measurement:
+		route_measurements.requests += 1
+		queued_at = Time.get_ticks_usec()
+	var priority := RoutePriority.BACKGROUND if background else RoutePriority.ACTIVE
+	_enqueue_route_callback(resident_id, _start_route_request.bind(resident_id, callback, activity, queued_at, background), priority)
 
 
-func _enqueue_route_callback(resident_id: int, callback: Callable) -> void:
+func _enqueue_route_callback(resident_id: int, callback: Callable, priority: RoutePriority) -> void:
+	_erase_route_callback(resident_id)
 	var queued := QueuedRoute.new()
 	queued.callback = callback
-	queued.sequence = _route_sequence
-	_route_sequence += 1
+	queued.priority = priority
 	_route_requests[resident_id] = queued
+	_route_queues[priority][resident_id] = queued
 
 
-func resident_route_counts() -> Vector3i:
+func _erase_route_callback(resident_id: int) -> void:
+	var queued: QueuedRoute = _route_requests.get(resident_id)
+	if queued != null:
+		_route_requests.erase(resident_id)
+		_route_queues[queued.priority].erase(resident_id)
+
+
+func resident_route_counts() -> PackedInt32Array:
 	var queued := 0
+	var ready := 0
 	for resident_id in _route_requests:
-		if resident_id != SHARED_VISIT_REFRESH_ID and not _suspended_requests.has(resident_id):
+		if resident_id == SHARED_VISIT_REFRESH_ID:
+			continue
+		var request: RouteRequest = _suspended_requests.get(resident_id)
+		if request == null:
 			queued += 1
+		elif request_is_current(request):
+			ready += 1
 
 	var in_progress := 0
 	for request in _suspended_requests.values():
@@ -409,19 +482,24 @@ func resident_route_counts() -> Vector3i:
 	for job in _waiting_path_jobs:
 		waiting_for_worker += _resident_requests_in_job(job)
 
+	for job in _completed_path_jobs:
+		ready += _resident_requests_in_job(job)
 	var calculating := 0
 	for worker in _path_workers:
-		if worker.task_id >= 0 and not WorkerThreadPool.is_task_completed(worker.task_id):
-			calculating += _resident_requests_in_job(worker.job)
+		if worker.task_id >= 0:
+			if WorkerThreadPool.is_task_completed(worker.task_id):
+				ready += _resident_requests_in_job(worker.job)
+			else:
+				calculating += _resident_requests_in_job(worker.job)
 
-	var planning := in_progress - waiting_for_worker - calculating
-	return Vector3i(calculating, planning, queued + waiting_for_worker)
+	var waiting_for_shared_plan := in_progress - waiting_for_worker - calculating - ready
+	return PackedInt32Array([calculating, waiting_for_shared_plan, queued, waiting_for_worker, ready])
 
 
 func _resident_requests_in_job(job: PathJob) -> int:
 	var count := 0
 	for request in job.requests:
-		if _suspended_requests.get(request.resident_id) == request and _is_current_resident_request(request):
+		if request != null and _suspended_requests.get(request.resident_id) == request and _is_current_resident_request(request):
 			count += 1
 	return count
 
@@ -430,17 +508,27 @@ func _is_current_resident_request(request: RouteRequest) -> bool:
 	return request.resident_id != SHARED_VISIT_REFRESH_ID and request_is_current(request)
 
 
-func _start_route_request(resident_id: int, callback: Callable) -> void:
-	if callback.is_valid():
-		var request := RouteRequest.new()
-		request.resident_id = resident_id
-		request.revision = revision
-		request.fare_revision = _fare_revision
+func _start_route_request(resident_id: int, callback: Callable, activity: String, queued_at: int, background: bool) -> void:
+	if not callback.is_valid():
+		return
+	var request := RouteRequest.new()
+	request.resident_id = resident_id
+	request.revision = revision
+	request.fare_revision = _fare_revision
+	request.activity = activity
+	request.background = background
+	request.queued_at = queued_at
+	if not route_measurement:
 		callback.call(request)
+		return
+	_measure_route(activity, RouteMetric.START, Time.get_ticks_usec() - queued_at)
+	await callback.call(request)
+	var metric := RouteMetric.TOTAL if request_is_current(request) else RouteMetric.CANCELLED
+	_measure_route(activity, metric, Time.get_ticks_usec() - queued_at)
 
 
 func cancel_route_request(resident_id: int) -> void:
-	_route_requests.erase(resident_id)
+	_erase_route_callback(resident_id)
 	var request: RouteRequest = _suspended_requests.get(resident_id)
 	if request != null:
 		_suspended_requests.erase(resident_id)
@@ -466,35 +554,114 @@ func _route_checkpoint(request: RouteRequest) -> bool:
 
 func _yield_route_request(request: RouteRequest) -> void:
 	_suspended_requests[request.resident_id] = request
-	_enqueue_route_callback(request.resident_id, _resume_route_request.bind(request))
+	if route_measurement:
+		request.resume_ready_at = Time.get_ticks_usec()
+	_enqueue_route_callback(request.resident_id, _resume_route_request.bind(request), _resume_priority(request))
 	await request.resumed
+
+
+func _resume_priority(request: RouteRequest) -> RoutePriority:
+	return RoutePriority.BACKGROUND if request.background else RoutePriority.READY
 
 
 func _resume_route_request(request: RouteRequest) -> void:
 	_suspended_requests.erase(request.resident_id)
+	if route_measurement and request.resume_ready_at > 0:
+		_measure_route(request.activity, RouteMetric.RESUME, Time.get_ticks_usec() - request.resume_ready_at)
+		request.resume_ready_at = 0
 	request.resumed.emit()
 
 
 func process_route_requests() -> void:
+	if route_measurement:
+		_report_route_timings()
 	_route_deadline = Time.get_ticks_usec() + ROUTE_BUDGET_USEC
 	_collect_path_tasks()
 	_dispatch_path_jobs()
-	_deliver_path_results()
-	var sequence_limit := _route_sequence
 	for processed in MAX_REQUESTS_PER_FRAME:
-		if _route_requests.is_empty() or (processed > 0 and Time.get_ticks_usec() >= _route_deadline):
+		if processed > 0 and Time.get_ticks_usec() >= _route_deadline:
 			return
-		# Dictionary conserva el orden de inserción. Solo se consulta la primera entrada.
-		var resident_id := 0
-		for queued_id: int in _route_requests:
-			resident_id = queued_id
-			break
-		var queued := _route_requests[resident_id]
-		if queued.sequence >= sequence_limit:
+		var delivered := _deliver_path_result()
+		if not _process_route_callback() and not delivered:
 			return
-		_route_requests.erase(resident_id)
-		if queued.callback.is_valid():
-			queued.callback.call()
+
+
+func _process_route_callback() -> bool:
+	# La rueda reserva turnos para las tres colas. Si una está vacía, se cede el turno.
+	for offset in ROUTE_TURN_ORDER.size():
+		var turn := (_route_turn + offset) % ROUTE_TURN_ORDER.size()
+		var queue := _route_queues[ROUTE_TURN_ORDER[turn]]
+		for resident_id: int in queue:
+			var queued: QueuedRoute = queue[resident_id]
+			_route_turn = (turn + 1) % ROUTE_TURN_ORDER.size()
+			_erase_route_callback(resident_id)
+			if queued.callback.is_valid():
+				queued.callback.call()
+			return true
+	return false
+
+
+func measure_security_route(started_at: int) -> void:
+	_measure_route("seguridad", RouteMetric.SYNCHRONOUS, Time.get_ticks_usec() - started_at)
+
+
+func _measure_route(activity_name: String, metric: RouteMetric, duration: int) -> void:
+	var activity: Dictionary = _route_timings.get(activity_name, {})
+	var timings: PackedInt64Array = activity.get(metric, PackedInt64Array())
+	if timings.is_empty():
+		timings.resize(ROUTE_TIMING_BUCKETS + 2)
+	var bucket := 0
+	var upper_usec := 1000
+	while duration > upper_usec and bucket < ROUTE_TIMING_BUCKETS - 1:
+		upper_usec *= 2
+		bucket += 1
+	timings[bucket] += 1
+	timings[ROUTE_TIMING_BUCKETS] += 1
+	timings[ROUTE_TIMING_BUCKETS + 1] += duration
+	activity[metric] = timings
+	_route_timings[activity_name] = activity
+
+
+func _report_route_timings() -> void:
+	var now := Time.get_ticks_usec()
+	if _route_report_since == 0:
+		_route_report_since = now
+		return
+	var elapsed := now - _route_report_since
+	if elapsed < ROUTE_REPORT_USEC:
+		return
+	var summary: Dictionary = {}
+	for activity in _route_timings:
+		var phases: Dictionary = {}
+		for metric: int in _route_timings[activity]:
+			var timings: PackedInt64Array = _route_timings[activity][metric]
+			var count := timings[ROUTE_TIMING_BUCKETS]
+			var target := ceili(count * 0.95)
+			var seen := 0
+			for bucket in ROUTE_TIMING_BUCKETS:
+				seen += timings[bucket]
+				if seen >= target:
+					phases[ROUTE_METRIC_NAMES[metric]] = {
+						"muestras": count,
+						"media_ms": snappedf(float(timings[ROUTE_TIMING_BUCKETS + 1]) / (count * 1000.0), 0.01),
+						"p95_hasta_ms": 1 << bucket if bucket < ROUTE_TIMING_BUCKETS - 1 else null,
+					}
+					break
+			if metric == RouteMetric.TOTAL:
+				phases["completadas_por_segundo"] = snappedf(float(count) * 1_000_000.0 / elapsed, 0.01)
+		summary[activity] = phases
+	print("Rutas ", JSON.stringify({
+		"actividades": summary,
+		"fps": Engine.get_frames_per_second(),
+		"viajes_pendientes_de_planificar": _route_queues[RoutePriority.ACTIVE].size(),
+		"reanudaciones_prioritarias_pendientes": _route_queues[RoutePriority.READY].size(),
+		"callbacks_en_segundo_plano": _route_queues[RoutePriority.BACKGROUND].size(),
+		"trabajos_esperando_hilo": _waiting_path_jobs.size(),
+		"trabajos_con_resultados_pendientes": _completed_path_jobs.size(),
+		"acumulados": route_measurements,
+	}))
+	_route_timings.clear()
+	_route_report_since = now
 
 
 func has_pending_route_requests() -> bool:
@@ -524,7 +691,7 @@ func refresh_frequent_visits(day: int, hour: float) -> void:
 		var entry: SharedVisit = _shared_visits.get(key)
 		if entry != null and not _shared_visit_is_current(key, entry):
 			_shared_refresh_minute = minute
-			queue_route_request(SHARED_VISIT_REFRESH_ID, _refresh_shared_visit.bind(key))
+			queue_route_request(SHARED_VISIT_REFRESH_ID, _refresh_shared_visit.bind(key), "refresco nocturno", true)
 			return
 
 
@@ -617,27 +784,33 @@ func _forget_path_job(job: PathJob) -> void:
 
 func _complete_path_job(job: PathJob, points: PackedVector2Array) -> void:
 	job.points = points
+	if route_measurement:
+		job.completed_at = Time.get_ticks_usec()
 	_completed_path_jobs[job] = true
 
 
-func _deliver_path_results() -> void:
-	for delivered in MAX_REQUESTS_PER_FRAME:
-		if _completed_path_jobs.is_empty() or (delivered > 0 and Time.get_ticks_usec() >= _route_deadline):
-			return
-		var job: PathJob
-		for completed: PathJob in _completed_path_jobs:
-			job = completed
-			break
-		var request := job.requests[job.result_index]
-		job.requests[job.result_index] = null
-		job.result_index += 1
-		if job.result_index == job.requests.size():
-			_completed_path_jobs.erase(job)
-			_forget_path_job(job)
-		var resident_id := request.resident_id
-		if _suspended_requests.get(resident_id) == request:
-			request.path_result = job.points
-			_enqueue_route_callback(resident_id, _resume_route_request.bind(request))
+func _deliver_path_result() -> bool:
+	if _completed_path_jobs.is_empty():
+		return false
+	var job: PathJob
+	for completed: PathJob in _completed_path_jobs:
+		job = completed
+		break
+	var request := job.requests[job.result_index]
+	job.requests[job.result_index] = null
+	job.result_index += 1
+	if job.result_index == job.requests.size():
+		_completed_path_jobs.erase(job)
+		_forget_path_job(job)
+	var resident_id := request.resident_id
+	if _suspended_requests.get(resident_id) == request:
+		request.path_result = job.points
+		if route_measurement:
+			if job.dispatched_at > 0:
+				_measure_route(request.activity, RouteMetric.WORKER, maxi(0, job.dispatched_at - request.worker_queued_at))
+			request.resume_ready_at = job.completed_at
+		_enqueue_route_callback(resident_id, _resume_route_request.bind(request), _resume_priority(request))
+	return true
 
 
 func finish_path_tasks() -> void:
@@ -696,6 +869,8 @@ func _dispatch_path_jobs() -> void:
 			worker.solver._geometry_revision = _navigation_snapshot.revision
 			worker.geometry_revision = _geometry_revision
 		worker.job = job
+		if route_measurement:
+			job.dispatched_at = Time.get_ticks_usec()
 		worker.task_id = WorkerThreadPool.add_task(worker.solve.bind(job.start, job.end))
 
 
@@ -716,6 +891,8 @@ func _find_threaded_path(start: Vector2, end: Vector2, request: RouteRequest) ->
 		_waiting_path_jobs[job] = true
 	elif _completed_path_jobs.has(job):
 		return job.points
+	if route_measurement:
+		request.worker_queued_at = Time.get_ticks_usec()
 	job.requests.append(request)
 	_suspended_requests[request.resident_id] = request
 	await request.resumed
@@ -735,15 +912,15 @@ static func access_area(location: Vector2, entrance_turns: int) -> Rect2:
 
 func add_building(building: Polygon2D, footprint: Rect2, entrance_open := true) -> void:
 	_buildings.append(building)
-	if not _buildings_by_color.has(building.color):
-		_buildings_by_color[building.color] = []
-	_buildings_by_color[building.color].append(building)
+	_destination_order[building] = _next_destination_order
+	_next_destination_order += 1
 	var obstacle := clearance_rect(footprint)
 	_obstacles.append(obstacle)
 	_update_obstacle_cells(obstacle, true)
 	if entrance_open:
 		_register_fixed_point(access_point(building))
 		_index_service_building(building, true)
+		_index_visit_building(building, true)
 	else:
 		_closed_buildings[building] = true
 	_record_geometry_change(obstacle, true)
@@ -755,10 +932,7 @@ func remove_building(building: Polygon2D) -> void:
 		return
 	_door_exit_frames.erase(building)
 	_buildings.remove_at(index)
-	var same_color := _buildings_by_color[building.color]
-	same_color.erase(building)
-	if same_color.is_empty():
-		_buildings_by_color.erase(building.color)
+	_destination_order.erase(building)
 	var removed := _obstacles[index]
 	_update_obstacle_cells(removed, false)
 	_obstacles.remove_at(index)
@@ -770,6 +944,7 @@ func remove_building(building: Polygon2D) -> void:
 	if not _closed_buildings.erase(building):
 		_unregister_fixed_point(access_point(building))
 		_index_service_building(building, false)
+		_index_visit_building(building, false)
 
 
 func close_building_entrance(building: Polygon2D) -> void:
@@ -778,52 +953,112 @@ func close_building_entrance(building: Polygon2D) -> void:
 	_closed_buildings[building] = true
 	_unregister_fixed_point(access_point(building))
 	_index_service_building(building, false)
+	_index_visit_building(building, false)
 	revision += 1
 
 
 func add_park(park: Polygon2D) -> void:
-	if not _parks.has(park):
-		_parks.append(park)
+	if _destination_order.has(park):
+		return
+	_destination_order[park] = _next_destination_order
+	_next_destination_order += 1
+	_index_service_cell(_park_cells, _service_cell(park.global_position), park, true)
+	_register_fixed_point(park.global_position)
+	_park_revision += 1
 
 
 func remove_park(park: Polygon2D) -> void:
-	_parks.erase(park)
+	if not _destination_order.erase(park):
+		return
+	_index_service_cell(_park_cells, _service_cell(park.global_position), park, false)
+	_unregister_fixed_point(park.global_position)
+	_park_revision += 1
 
 
-func find_park_visit(start: Vector2, home: Polygon2D, preferences: TransportPreferences,
-		fare_budget: int, request: RouteRequest) -> Visit:
-	var nearest: Array[Polygon2D] = []
-	var distances: Array[float] = []
-	var selection_revision := revision
-	for node in _parks:
-		if not await _route_checkpoint(request) or revision != selection_revision:
-			return null
-		if not is_instance_valid(node) or not node.has_method("has_space") or not node.has_space():
-			continue
-		var distance := start.distance_squared_to(node.global_position)
-		var position := distances.bsearch(distance, false)
-		if position >= NEARBY_DESTINATION_COUNT:
-			continue
-		distances.insert(position, distance)
-		nearest.insert(position, node)
-		if nearest.size() > NEARBY_DESTINATION_COUNT:
-			distances.pop_back()
-			nearest.pop_back()
-	if nearest.is_empty():
+func find_park_visit(start: Vector2, request: RouteRequest) -> Visit:
+	var destination := await _pick_nearby_destination(start, _park_cells, null, request, 0, true)
+	if destination == null or not destination.has_space():
 		return null
-	var destination: Polygon2D = nearest.pick_random()
-	# Ruta simple a pie hasta el centro del parque; sin tranvía para reducir coste.
-	var path := await _find_uncached_path(start, destination.global_position, true, request)
-	if not request_is_current(request) or revision != selection_revision:
+	return await plan_park_visit(start, destination, request)
+
+
+func plan_park_visit(start: Vector2, park: Polygon2D, request: RouteRequest) -> Visit:
+	if not request_is_current(request) or not is_instance_valid(park):
 		return null
-	if path.is_empty():
+	var end := park.global_position
+	if not _park_cells.get(_service_cell(end), {}).has(park):
+		return null
+	var path := await _find_path(start, end, request, false)
+	if not request_is_current(request) or not is_instance_valid(park) \
+			or not _park_cells.get(_service_cell(end), {}).has(park) or path.is_empty():
 		return null
 	var visit := Visit.new()
-	visit.building = destination
+	visit.building = park
 	visit.origin = start
-	visit.points = RoutePoints.new(path)
-	visit.travel_time = path.size() * 0.1
+	visit.points = path
+	visit.travel_time = _walking_time(start, path)
 	return visit
+
+
+func _service_cell(point: Vector2) -> Vector2i:
+	return Vector2i((point / SERVICE_CELL_SIZE).floor())
+
+
+func _index_visit_building(building: Polygon2D, adding: bool) -> void:
+	if adding and not _visit_cells.has(building.color):
+		_visit_cells[building.color] = {}
+	var cells := _visit_cells[building.color]
+	_index_service_cell(cells, _service_cell(access_point(building)), building, adding)
+	if cells.is_empty():
+		_visit_cells.erase(building.color)
+
+
+func _pick_nearby_destination(start: Vector2, cells: Dictionary, home: Polygon2D,
+		request: RouteRequest, shopping_units: int, parks: bool) -> Polygon2D:
+	var selection_revision := revision
+	var park_revision := _park_revision
+	var ordered_cells: Array[DestinationCell] = []
+	for coordinate: Vector2i in cells.keys():
+		if not await _route_checkpoint(request) or revision != selection_revision \
+				or (parks and park_revision != _park_revision):
+			return null
+		var first := Vector2(coordinate) * SERVICE_CELL_SIZE
+		var last := first + Vector2.ONE * SERVICE_CELL_SIZE
+		var distance := start.distance_squared_to(start.clamp(first, last))
+		ordered_cells.append(DestinationCell.new(coordinate, distance))
+	ordered_cells.sort_custom(func(a: DestinationCell, b: DestinationCell) -> bool: return a.distance < b.distance)
+	var nearest: Array[Polygon2D] = []
+	var distances: Array[float] = []
+	for cell in ordered_cells:
+		if distances.size() == NEARBY_DESTINATION_COUNT and cell.distance > distances.back():
+			break
+		var buildings: Dictionary = cells[cell.coordinate]
+		for building: Polygon2D in buildings.keys():
+			if not await _route_checkpoint(request) or revision != selection_revision \
+					or (parks and park_revision != _park_revision):
+				return null
+			if not is_instance_valid(building) or building == home:
+				continue
+			if parks and not building.has_space():
+				continue
+			if shopping_units > 0 and _available_shop_service(building, shopping_units) == null:
+				continue
+			var point := building.global_position if parks else access_point(building)
+			var distance := start.distance_squared_to(point)
+			var position := distances.bsearch(distance, true)
+			while position < distances.size() and distances[position] == distance \
+					and _destination_order[nearest[position]] > _destination_order[building]:
+				position += 1
+			if position >= NEARBY_DESTINATION_COUNT:
+				continue
+			distances.insert(position, distance)
+			nearest.insert(position, building)
+			if nearest.size() > NEARBY_DESTINATION_COUNT:
+				distances.pop_back()
+				nearest.pop_back()
+	if nearest.is_empty():
+		return null
+	return nearest.pick_random()
 
 
 func open_building_entrance(building: Polygon2D) -> void:
@@ -831,6 +1066,7 @@ func open_building_entrance(building: Polygon2D) -> void:
 		return
 	_register_fixed_point(access_point(building))
 	_index_service_building(building, true)
+	_index_visit_building(building, true)
 	revision += 1
 
 
@@ -890,6 +1126,8 @@ func _update_job_opening(building: Polygon2D) -> void:
 
 func add_tram_line(line: TramLine) -> void:
 	_tram_lines.append(line)
+	_nearest_tram_stops.clear()
+	_update_affordable_fares()
 	line.fare_changed.connect(_on_tram_fare_changed)
 	for stop in line.stop_count():
 		_register_fixed_point(line.stop_position(stop))
@@ -901,6 +1139,8 @@ func remove_tram_line(line: TramLine) -> void:
 	if not _tram_lines.has(line):
 		return
 	_tram_lines.erase(line)
+	_nearest_tram_stops.clear()
+	_update_affordable_fares()
 	line.fare_changed.disconnect(_on_tram_fare_changed)
 	for stop in line.stop_count():
 		_unregister_fixed_point(line.stop_position(stop))
@@ -909,12 +1149,14 @@ func remove_tram_line(line: TramLine) -> void:
 
 
 func _on_tram_fare_changed() -> void:
+	_update_affordable_fares()
 	_fare_revision += 1
 	commute_network_revision += 1
 
 
 func commute_leg_is_current(leg: Visit, checked_revision: int, preferences: TransportPreferences) -> bool:
-	if checked_revision < _forgotten_removal_revision or not commute_leg_is_passable(leg):
+	if checked_revision < _forgotten_removal_revision or not commute_leg_is_passable(leg) \
+			or checked_revision < _last_street_revision:
 		return false
 	var target := access_point(leg.building)
 	for area: Rect2 in _removed_obstacles:
@@ -976,10 +1218,35 @@ func preferred_commute_fare(leg: Visit, preferences: TransportPreferences, reque
 
 func add_street_area(area: Rect2) -> void:
 	_update_street_cells(area, true)
+	_update_paving_cells(area, 1)
+	revision += 1
+	_last_street_revision = revision
 
 
 func remove_street_area(area: Rect2) -> void:
 	_update_street_cells(area, false)
+	_update_paving_cells(area, -1)
+	revision += 1
+	_last_street_revision = revision
+
+
+func _update_paving_cells(area: Rect2, change: int) -> void:
+	var first := _paving_cell(area.position)
+	var end := _paving_cell(area.end)
+	for y in range(first.y, end.y):
+		for x in range(first.x, end.x):
+			var cell := Vector2i(x, y)
+			var count := int(_paving_cells.get(cell, 0)) + change
+			if _paving_cells.has(cell) != (count > 0):
+				_sidewalk_dirty_cells[cell] = true
+			if count == 0:
+				_paving_cells.erase(cell)
+			else:
+				_paving_cells[cell] = count
+
+
+static func _paving_cell(point: Vector2) -> Vector2i:
+	return Vector2i((point / CobblestoneStreet.LATTICE).floor())
 
 
 func _update_street_cells(area: Rect2, added: bool) -> void:
@@ -997,6 +1264,290 @@ func _update_street_cells(area: Rect2, added: bool) -> void:
 				areas.erase(area)
 				if areas.is_empty():
 					_street_areas_by_cell.erase(cell)
+
+
+# La red se deriva de las mismas celdas que usa el pavimento dibujado.
+# Solo hay acera junto a una celda vacía, incluso si se solapan dos módulos.
+func _rebuild_sidewalk_graph() -> void:
+	_sidewalk_graph.clear()
+	_next_sidewalk_point = 2
+	_sidewalk_crossings.clear()
+	_sidewalk_nodes_by_cell.clear()
+	_sidewalk_edges.clear()
+	_sidewalk_vertices.clear()
+	var cells: Dictionary[Vector2i, bool] = {}
+	for cell in _paving_cells:
+		cells[cell] = true
+	_update_sidewalk_graph(cells, cells)
+
+
+func _refresh_sidewalk_graph() -> void:
+	var local: Dictionary[Vector2i, bool] = {}
+	var crossing_sources: Dictionary[Vector2i, bool] = {}
+	# Un cruce puede atravesar celdas que no aportan ningún borde de acera.
+	# Solo se reconsideran los cruces situados a su alcance de la obra.
+	for center in _sidewalk_dirty_cells:
+		for y in range(-2, 3):
+			for x in range(-2, 3):
+				local[center + Vector2i(x, y)] = true
+		for offset in range(-SIDEWALK_CROSSING_LIMIT - 2, SIDEWALK_CROSSING_LIMIT + 3):
+			for shift in range(-2, 3):
+				crossing_sources[center + Vector2i(offset, shift)] = true
+				crossing_sources[center + Vector2i(shift, offset)] = true
+
+	# Los enlaces que atraviesan la obra pueden tener ambos extremos fuera
+	# de las celdas cuyos bordes se regeneran.
+	for cell in crossing_sources:
+		for side in SIDEWALK_DIRECTIONS.size():
+			var edge := Vector3i(cell.x, cell.y, side)
+			if not _sidewalk_edges.has(edge):
+				continue
+			var middle := _sidewalk_edges[edge][1]
+			if _sidewalk_crossings.has(middle):
+				var other := _sidewalk_crossings[middle]
+				_sidewalk_graph.disconnect_points(middle, other)
+				_sidewalk_crossings.erase(middle)
+				_sidewalk_crossings.erase(other)
+	for cell in local:
+		for side in SIDEWALK_DIRECTIONS.size():
+			_remove_sidewalk_edge(cell, side)
+	_update_sidewalk_graph(local, crossing_sources)
+
+
+func _update_sidewalk_graph(cells: Dictionary[Vector2i, bool], crossing_sources: Dictionary[Vector2i, bool]) -> void:
+	var vertices: Dictionary[Vector2i, bool] = {}
+	for cell in cells:
+		if not _paving_cells.has(cell):
+			continue
+		for side in SIDEWALK_DIRECTIONS.size():
+			var outward: Vector2i = SIDEWALK_DIRECTIONS[side]
+			if _paving_cells.has(cell + outward):
+				continue
+			var edge := Vector3i(cell.x, cell.y, side)
+			var tangent := Vector2i(-outward.y, outward.x)
+			var first := _sidewalk_vertex(cell, outward, tangent)
+			var last := first + tangent
+			var inset := Vector2(-outward) * SIDEWALK_INSET
+			var a := Vector2(first) * CobblestoneStreet.LATTICE + inset + Vector2(tangent) * SIDEWALK_INSET
+			var b := Vector2(last) * CobblestoneStreet.LATTICE + inset - Vector2(tangent) * SIDEWALK_INSET
+			var start := _add_sidewalk_point(a)
+			var middle := _add_sidewalk_point(a.lerp(b, 0.5))
+			var end := _add_sidewalk_point(b)
+			_sidewalk_edges[edge] = PackedInt64Array([start, middle, end])
+			_connect_sidewalk_points(start, middle)
+			_connect_sidewalk_points(middle, end)
+			for vertex in [first, last]:
+				if not _sidewalk_vertices.has(vertex):
+					_sidewalk_vertices[vertex] = {}
+				vertices[vertex] = true
+			_sidewalk_vertices[first][start] = cell
+			_sidewalk_vertices[last][end] = cell
+
+	for vertex in vertices:
+		var contacts := _sidewalk_vertices[vertex]
+		var ids := contacts.keys()
+		for i in ids.size():
+			for j in range(i + 1, ids.size()):
+				var first: Vector2i = contacts[ids[i]]
+				var last: Vector2i = contacts[ids[j]]
+				# Dos piezas que solo se tocan en diagonal no comparten acera.
+				if first.x != last.x and first.y != last.y \
+						and not _paving_cells.has(Vector2i(first.x, last.y)) \
+						and not _paving_cells.has(Vector2i(last.x, first.y)):
+					continue
+				_connect_sidewalk_points(ids[i], ids[j])
+
+	for cell in crossing_sources:
+		for side in SIDEWALK_DIRECTIONS.size():
+			_update_sidewalk_crossing(cell, side)
+	_sidewalk_dirty_cells.clear()
+	_sidewalk_street_revision = _last_street_revision
+
+
+static func _sidewalk_vertex(cell: Vector2i, outward: Vector2i, tangent: Vector2i) -> Vector2i:
+	return cell + Vector2i((Vector2.ONE + Vector2(outward - tangent)) * 0.5)
+
+
+func _remove_sidewalk_edge(cell: Vector2i, side: int) -> void:
+	var edge := Vector3i(cell.x, cell.y, side)
+	if not _sidewalk_edges.has(edge):
+		return
+	var points := _sidewalk_edges[edge]
+	var outward: Vector2i = SIDEWALK_DIRECTIONS[side]
+	var tangent := Vector2i(-outward.y, outward.x)
+	var first := _sidewalk_vertex(cell, outward, tangent)
+	_remove_sidewalk_vertex_contact(first, points[0])
+	_remove_sidewalk_vertex_contact(first + tangent, points[2])
+	for id in points:
+		var bucket := _paving_cell(_sidewalk_graph.get_point_position(id))
+		_sidewalk_nodes_by_cell[bucket].erase(id)
+		if _sidewalk_nodes_by_cell[bucket].is_empty():
+			_sidewalk_nodes_by_cell.erase(bucket)
+		_sidewalk_graph.remove_point(id)
+	_sidewalk_edges.erase(edge)
+
+
+func _remove_sidewalk_vertex_contact(vertex: Vector2i, id: int) -> void:
+	_sidewalk_vertices[vertex].erase(id)
+	if _sidewalk_vertices[vertex].is_empty():
+		_sidewalk_vertices.erase(vertex)
+
+
+func _update_sidewalk_crossing(cell: Vector2i, side: int) -> void:
+	var edge := Vector3i(cell.x, cell.y, side)
+	if not _sidewalk_edges.has(edge):
+		return
+	var outward: Vector2i = SIDEWALK_DIRECTIONS[side]
+	var tangent := Vector2i(-outward.y, outward.x)
+	var opposite_cell := cell
+	for width in SIDEWALK_CROSSING_LIMIT:
+		if not _paving_cells.has(opposite_cell - outward):
+			var opposite := Vector3i(opposite_cell.x, opposite_cell.y, (side + 2) % 4)
+			if _is_sidewalk_crossing_corner(cell, outward, tangent) \
+					or _is_sidewalk_crossing_corner(opposite_cell, -outward, tangent):
+				var first := _sidewalk_edges[edge][1]
+				var last := _sidewalk_edges[opposite][1]
+				_connect_sidewalk_points(first, last)
+				if _sidewalk_graph.are_points_connected(first, last):
+					_sidewalk_crossings[first] = last
+					_sidewalk_crossings[last] = first
+			return
+		opposite_cell -= outward
+
+
+func _is_sidewalk_crossing_corner(cell: Vector2i, outward: Vector2i, tangent: Vector2i) -> bool:
+	return not _paving_cells.has(cell + tangent) or not _paving_cells.has(cell - tangent) \
+		or _paving_cells.has(cell + outward + tangent) or _paving_cells.has(cell + outward - tangent)
+
+
+func _add_sidewalk_point(point: Vector2) -> int:
+	var id := _next_sidewalk_point
+	_next_sidewalk_point += 1
+	_sidewalk_graph.add_point(id, point)
+	var cell := _paving_cell(point)
+	if not _sidewalk_nodes_by_cell.has(cell):
+		_sidewalk_nodes_by_cell[cell] = []
+	_sidewalk_nodes_by_cell[cell].append(id)
+	return id
+
+
+func _connect_sidewalk_points(a: int, b: int) -> void:
+	var first := _sidewalk_graph.get_point_position(a)
+	var last := _sidewalk_graph.get_point_position(b)
+	if is_walkable(first) and is_walkable(last) and _segment_is_clear(first, last):
+		_sidewalk_graph.connect_points(a, b)
+
+
+func _sidewalk_accesses(point: Vector2, nearest_only: bool) -> PackedInt64Array:
+	var accesses := PackedInt64Array()
+	var best := INF
+	var reach := Vector2.ONE * SIDEWALK_ACCESS_RADIUS
+	var first := _paving_cell(point - reach)
+	var last := _paving_cell(point + reach)
+	for y in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			for id: int in _sidewalk_nodes_by_cell.get(Vector2i(x, y), []):
+				var target := _sidewalk_graph.get_point_position(id)
+				var distance := point.distance_squared_to(target)
+				if distance > SIDEWALK_ACCESS_RADIUS * SIDEWALK_ACCESS_RADIUS or distance >= best:
+					continue
+				if is_walkable(target) and _segment_is_clear(point, target):
+					if nearest_only:
+						best = distance
+						accesses.clear()
+					accesses.append(id)
+	return accesses
+
+
+func prepare_sidewalk_routes() -> void:
+	if _sidewalk_street_revision == -2:
+		_rebuild_sidewalk_graph()
+	elif _sidewalk_street_revision != _last_street_revision:
+		_refresh_sidewalk_graph()
+
+
+func intersection_crossing_segments() -> PackedVector2Array:
+	prepare_sidewalk_routes()
+	var segments := PackedVector2Array()
+	for first in _sidewalk_crossings:
+		var last := _sidewalk_crossings[first]
+		if first >= last:
+			continue
+		var start := _sidewalk_graph.get_point_position(first)
+		var end := _sidewalk_graph.get_point_position(last)
+		var outward := Vector2i(end.direction_to(start).round())
+		var tangent := Vector2i(-outward.y, outward.x)
+		var start_cell := _paving_cell(start)
+		var end_cell := _paving_cell(end)
+		for side: int in [-1, 1]:
+			var along := tangent * side
+			var start_branch := _has_crossing_branch(start_cell, outward, along)
+			var end_branch := _has_crossing_branch(end_cell, -outward, along)
+			if not ((start_branch and end_branch) \
+					or (start_branch and _street_continues_past_branch(start_cell, outward, along)) \
+					or (end_branch and _street_continues_past_branch(end_cell, -outward, along))):
+				continue
+			segments.append(start)
+			segments.append(end)
+			break
+	return segments
+
+
+func _has_crossing_branch(cell: Vector2i, outward: Vector2i, along: Vector2i) -> bool:
+	var corner := cell + along + outward
+	return _paving_cells.has(corner) and _paving_cells.has(corner + outward)
+
+
+func _street_continues_past_branch(cell: Vector2i, outward: Vector2i, along: Vector2i) -> bool:
+	# Si la calzada termina al otro lado de una única rama, es un giro.
+	for step in range(1, SIDEWALK_CROSSING_LIMIT + 2):
+		var next := cell + along * step
+		if not _paving_cells.has(next):
+			return false
+		if not _paving_cells.has(next + outward):
+			return true
+	return false
+
+
+func _find_sidewalk_path(start: Vector2, end: Vector2) -> PackedVector2Array:
+	if _paving_cells.is_empty() or start == end or not is_walkable(start) or not is_walkable(end):
+		return PackedVector2Array()
+	prepare_sidewalk_routes()
+	var origins := _sidewalk_accesses(start, true)
+	var destinations := _sidewalk_accesses(end, true)
+	if origins.is_empty() or destinations.is_empty():
+		return PackedVector2Array()
+
+	var path := _search_sidewalk_path(start, end, origins, destinations)
+	if path.is_empty():
+		# La acera más próxima puede quedar en un tramo aislado.
+		path = _search_sidewalk_path(start, end, _sidewalk_accesses(start, false), _sidewalk_accesses(end, false))
+
+	var result := PackedVector2Array()
+	for point in path:
+		if not result.is_empty() and result[-1] == point:
+			continue
+		if result.size() >= 2:
+			var before := result[-1] - result[-2]
+			var after := point - result[-1]
+			if before.dot(after) > 0.0 and is_zero_approx(before.normalized().cross(after.normalized())):
+				result[-1] = point
+				continue
+		result.append(point)
+	return result
+
+
+func _search_sidewalk_path(start: Vector2, end: Vector2, origins: PackedInt64Array, destinations: PackedInt64Array) -> PackedVector2Array:
+	_sidewalk_graph.add_point(START_ID, start)
+	_sidewalk_graph.add_point(ARRIVAL_ID, end)
+	for origin in origins:
+		_sidewalk_graph.connect_points(START_ID, origin, false)
+	for destination in destinations:
+		_sidewalk_graph.connect_points(destination, ARRIVAL_ID, false)
+	var path := _sidewalk_graph.get_point_path(START_ID, ARRIVAL_ID)
+	_sidewalk_graph.remove_point(START_ID)
+	_sidewalk_graph.remove_point(ARRIVAL_ID)
+	return path
 
 
 func _street_cell(point: Vector2) -> Vector2i:
@@ -1026,6 +1577,14 @@ func is_clear_of_street_cells(start: Vector2, end: Vector2) -> bool:
 
 func _record_geometry_change(area: Rect2, added: bool) -> void:
 	_advance_geometry_revision()
+	var access_area := area.grow(SIDEWALK_ACCESS_RADIUS)
+	if not _paving_cells.is_empty() and not is_clear_of_street_cells(access_area.position, access_area.end):
+		_last_street_revision = revision
+		var first := _paving_cell(area.position)
+		var last := _paving_cell(area.end)
+		for y in range(first.y, last.y + 1):
+			for x in range(first.x, last.x + 1):
+				_sidewalk_dirty_cells[Vector2i(x, y)] = true
 	_geometry_changes[_geometry_revision] = GeometryChange.new(area, added)
 	_geometry_changes.erase(_geometry_revision - MAX_GEOMETRY_CHANGES)
 
@@ -1052,9 +1611,12 @@ func walking_route_is_passable(start: Vector2, points: RoutePoints, next_point: 
 
 
 func can_keep_walking_visit(visit: Visit, position: Vector2, waypoint: int) -> bool:
-	return visit.tram == null and is_instance_valid(visit.building) \
-			and _buildings.has(visit.building) and not _closed_buildings.has(visit.building) \
-			and walking_route_is_passable(position, visit.points, waypoint)
+	if visit.tram != null or not is_instance_valid(visit.building):
+		return false
+	var building := visit.building
+	var accessible := _buildings.has(building) and not _closed_buildings.has(building)
+	var park: bool = _park_cells.get(_service_cell(building.global_position), {}).has(building)
+	return (accessible or park) and walking_route_is_passable(position, visit.points, waypoint)
 
 
 func _register_fixed_point(point: Vector2) -> void:
@@ -1068,6 +1630,8 @@ func _unregister_fixed_point(point: Vector2) -> void:
 		_fixed_points[point] = references - 1
 		return
 	_fixed_points.erase(point)
+	_nearest_tram_stops.erase(point)
+	_destination_approaches.erase(point)
 	for key: Vector4 in _walking_paths.keys():
 		if Vector2(key.x, key.y) == point or Vector2(key.z, key.w) == point:
 			_erase_walking_path(key)
@@ -1111,30 +1675,11 @@ func find_random_visit(start: Vector2, color: Color, home: Polygon2D, preference
 
 func _plan_nearby_visit(start: Vector2, color: Color, home: Polygon2D, preferences: TransportPreferences,
 		fare_budget: int, request: RouteRequest, shopping_units := 0) -> Visit:
-	var nearest: Array[Polygon2D] = []
-	var distances: Array[float] = []
 	var selection_revision := revision
-	var buildings: Array = _buildings_by_color.get(color, [])
-	for index in buildings.size():
-		if not await _route_checkpoint(request) or revision != selection_revision:
-			return null
-		var building: Polygon2D = buildings[index]
-		if building == home or _closed_buildings.has(building):
-			continue
-		if shopping_units > 0 and _available_shop_service(building, shopping_units) == null:
-			continue
-		var distance := start.distance_squared_to(access_point(building))
-		var position := distances.bsearch(distance, false)
-		if position >= NEARBY_DESTINATION_COUNT:
-			continue
-		distances.insert(position, distance)
-		nearest.insert(position, building)
-		if nearest.size() > NEARBY_DESTINATION_COUNT:
-			distances.pop_back()
-			nearest.pop_back()
-	if nearest.is_empty():
+	var destination := await _pick_nearby_destination(start, _visit_cells.get(color, {}),
+			home, request, shopping_units, false)
+	if destination == null:
 		return null
-	var destination: Polygon2D = nearest.pick_random()
 	var trip := await _evaluate_round_trip(start, destination, home, preferences, fare_budget, request)
 	if trip.is_empty() or revision != selection_revision or not request_is_current(request):
 		return null
@@ -1335,7 +1880,9 @@ func _find_visit(start: Vector2, building: Polygon2D, preferences: TransportPref
 		pending.visit = visit
 		for waiter in pending.waiting:
 			if _suspended_requests.get(waiter.resident_id) == waiter:
-				_enqueue_route_callback(waiter.resident_id, _resume_route_request.bind(waiter))
+				if route_measurement:
+					waiter.resume_ready_at = Time.get_ticks_usec()
+				_enqueue_route_callback(waiter.resident_id, _resume_route_request.bind(waiter), _resume_priority(waiter))
 	if not request_is_current(request):
 		return null
 	if visit != null:
@@ -1363,11 +1910,35 @@ func _find_visit(start: Vector2, building: Polygon2D, preferences: TransportPref
 	return visit
 
 
-func _shared_visit_key(start: Vector2, building: Polygon2D, preferences: TransportPreferences, fare_budget: int) -> Array:
-	var affordable_fare := -1
+func _update_affordable_fares() -> void:
+	var fares: Dictionary[int, bool] = {}
 	for line in _tram_lines:
-		if line.fare <= fare_budget:
-			affordable_fare = maxi(affordable_fare, line.fare)
+		fares[line.fare] = true
+	_affordable_fares = PackedInt32Array(fares.keys())
+	_affordable_fares.sort()
+
+
+func _nearest_tram_stop(start: Vector2, line: TramLine) -> int:
+	var fixed := _fixed_points.has(start)
+	var stops: Dictionary = _nearest_tram_stops.get(start, {})
+	if stops.has(line):
+		return stops[line]
+	var closest := 0
+	var best_distance := INF
+	for stop in line.stop_count():
+		var distance := start.distance_squared_to(line.stop_position(stop))
+		if distance < best_distance:
+			best_distance = distance
+			closest = stop
+	if fixed:
+		stops[line] = closest
+		_nearest_tram_stops[start] = stops
+	return closest
+
+
+func _shared_visit_key(start: Vector2, building: Polygon2D, preferences: TransportPreferences, fare_budget: int) -> Array:
+	var index := _affordable_fares.bsearch(fare_budget, false) - 1
+	var affordable_fare := _affordable_fares[index] if index >= 0 else -1
 	var preference := preferences.tram - preferences.walking if preferences != null and affordable_fare >= 0 else 0
 	return [start, building.get_instance_id(), preference, affordable_fare]
 
@@ -1377,7 +1948,8 @@ func _shared_visit_is_current(key: Array, entry: SharedVisit) -> bool:
 		return false
 	if entry.revision == revision:
 		return true
-	if entry.visit == null or not _fixed_points.has(key[0]) or not commute_leg_is_passable(entry.visit):
+	if entry.visit == null or not _fixed_points.has(key[0]) or not commute_leg_is_passable(entry.visit) \
+			or entry.revision < _last_street_revision:
 		return false
 	entry.revision = revision
 	return true
@@ -1398,13 +1970,8 @@ func _find_trip(start: Vector2, destination: Vector2, preferences: TransportPref
 	for tram in _tram_lines:
 		if tram.fare > fare_budget or tram.stop_count() < 2:
 			continue
-		var closest := 0
-		var access := INF
-		for stop in tram.stop_count():
-			var distance := start.distance_to(tram.stop_position(stop)) / WALK_SPEED
-			if distance < access:
-				access = distance
-				closest = stop
+		var closest := _nearest_tram_stop(start, tram)
+		var access := start.distance_to(tram.stop_position(closest)) / WALK_SPEED
 		for stop in tram.stop_count():
 			if stop == closest:
 				continue
@@ -1554,7 +2121,10 @@ func _remember_walking_path(key: Vector4, entry: WalkingPath) -> void:
 func _find_path(start: Vector2, end: Vector2, request: RouteRequest, skip_origin := true) -> RoutePoints:
 	var skip := int(skip_origin)
 	if not _fixed_points.has(start) or not _fixed_points.has(end):
-		return RoutePoints.new(await _find_uncached_path(start, end, true, request), false, skip)
+		var points := _find_sidewalk_path(start, end)
+		if points.is_empty():
+			points = await _find_uncached_path(start, end, true, request)
+		return RoutePoints.new(points, false, skip)
 
 	# Guarda una única ruta para la ida y la vuelta, incluso si no hay conexión.
 	var reverse := _reverse_path(start, end)
@@ -1564,16 +2134,22 @@ func _find_path(start: Vector2, end: Vector2, request: RouteRequest, skip_origin
 	var cached: WalkingPath = _walking_paths.get(key)
 	if cached != null:
 		_erase_walking_path(key)
-		if not _cached_path_is_current(cached, first, last):
+		if cached.street_revision < _last_street_revision \
+				or not _cached_path_is_current(cached, first, last):
 			cached = null
 	if cached == null:
 		var entry := WalkingPath.new()
-		entry.points = _try_walked_trail(first, last)
-		entry.uses_shared_trail = not entry.points.is_empty()
-		if not entry.uses_shared_trail:
+		entry.points = _find_sidewalk_path(first, last)
+		entry.uses_sidewalk = not entry.points.is_empty()
+		if not entry.uses_sidewalk:
+			entry.points = _try_walked_trail(first, last)
+			entry.uses_shared_trail = not entry.points.is_empty()
+		if entry.points.is_empty():
 			entry.points = await _find_uncached_path(first, last, false, request)
 			if not request_is_current(request):
 				return RoutePoints.new()
+			if not _fixed_points.has(first) or not _fixed_points.has(last):
+				return entry.view(reverse, skip)
 		cached = _walking_paths.get(key)
 		if cached == null:
 			cached = entry
@@ -1581,7 +2157,8 @@ func _find_path(start: Vector2, end: Vector2, request: RouteRequest, skip_origin
 		else:
 			_erase_walking_path(key)
 	cached.geometry_revision = _geometry_revision
-	if _walking_region_size <= 0.0 and not cached.uses_shared_trail and not cached.points.is_empty() and not _used_trails.is_empty() and cached.trail_day != _trail_day:
+	cached.street_revision = revision
+	if _walking_region_size <= 0.0 and not cached.uses_sidewalk and not cached.uses_shared_trail and not cached.points.is_empty() and not _used_trails.is_empty() and cached.trail_day != _trail_day:
 		cached.trail_day = _trail_day
 		if cached.duration < 0.0:
 			cached.duration = _measure_walking_time(first, cached.points)
@@ -1643,10 +2220,12 @@ func _find_uncached_path(start: Vector2, end: Vector2, try_trails: bool, request
 			var points := await _find_threaded_path(end, start, request)
 			if not request_is_current(request) or points.is_empty():
 				return PackedVector2Array()
-			_remember_destination_approach(start, points)
+			if _fixed_points.has(start):
+				_remember_destination_approach(start, points)
 			points = points.duplicate()
 			points.reverse()
-			_remember_destination_approach(end, points)
+			if _fixed_points.has(end):
+				_remember_destination_approach(end, points)
 			return points
 		return await _find_threaded_path(start, end, request)
 	return _find_obstacle_path(start, end)

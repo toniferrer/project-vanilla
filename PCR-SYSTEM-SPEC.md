@@ -994,7 +994,7 @@ func _draw_active_criminals() -> void:
 En `ui/game_ui.tscn`, añadir botón de escudo junto a los existentes:
 
 ```
-[📊 Balances] [💰 Economía] [📜 Leyes] [🛡️ Seguridad] [📖 Wiki]
+[📊 Balances] [💰 Economía] [📜 Leyes] [🛡️ Seguridad] [📖 Ayuda]
 										↑
 								   Icono de escudo
 								   alterna el overlay

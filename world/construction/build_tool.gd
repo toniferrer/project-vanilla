@@ -292,7 +292,8 @@ func _street_placement(map_pointer: Vector2) -> Vector2:
 	var existing := _isometric.streets.module_at(world_pointer)
 	if existing != null:
 		return buildings.to_local(existing.global_position)
-	var nearest := map_pointer.snapped(CobblestoneStreet.SIZE)
+	# Las calles se colocan en la rejilla de 24 px (media baldosa).
+	var nearest := map_pointer.snapped(Vector2.ONE * CobblestoneStreet.LATTICE)
 	var best_distance := MODULE_SNAP_DISTANCE * MODULE_SNAP_DISTANCE
 	for center in _isometric.streets.adjacent_centers(world_pointer, MODULE_SNAP_DISTANCE):
 		var candidate := buildings.to_local(center)
@@ -300,7 +301,30 @@ func _street_placement(map_pointer: Vector2) -> Vector2:
 		if distance < best_distance and _can_place_street.call(candidate):
 			nearest = candidate
 			best_distance = distance
+	# Imán a los bordes de los edificios cercanos, solo en posiciones de la rejilla.
+	for module in buildings.get_children():
+		if not module is Building:
+			continue
+		var footprint := Building.module_footprint(module.position, module.kind())
+		var offset: Vector2 = (map_pointer - footprint.get_center()).abs()
+		if offset.x > footprint.size.x * 0.5 + CobblestoneStreet.HALF_SIZE.x + MODULE_SNAP_DISTANCE \
+				or offset.y > footprint.size.y * 0.5 + CobblestoneStreet.HALF_SIZE.y + MODULE_SNAP_DISTANCE:
+			continue
+		for side: Vector2 in MODULE_SIDES:
+			var candidate: Vector2 = footprint.get_center() \
+				+ side * (footprint.size * 0.5 + CobblestoneStreet.HALF_SIZE)
+			if not _on_street_lattice(candidate):
+				continue
+			var distance := map_pointer.distance_squared_to(candidate)
+			if distance < best_distance and _can_place_street.call(candidate):
+				nearest = candidate
+				best_distance = distance
 	return nearest
+
+
+static func _on_street_lattice(position: Vector2) -> bool:
+	return is_zero_approx(fposmod(position.x, CobblestoneStreet.LATTICE)) \
+		and is_zero_approx(fposmod(position.y, CobblestoneStreet.LATTICE))
 
 
 func _current_outline() -> PackedVector2Array:

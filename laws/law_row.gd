@@ -26,6 +26,9 @@ func setup(laws: CityLaws, id: String, icon: Texture2D) -> void:
 	_slider.max_value = _rule.max
 	_slider.step = _rule.step
 	_slider.visible = _rule.min != _rule.max
+	if _rule.has("options"):
+		_slider.tick_count = int(_rule.max) - int(_rule.min) + 1
+		_slider.ticks_on_borders = true
 	_slider.tooltip_text = _rule.title
 	_slider.value_changed.connect(_refresh_draft.unbind(1))
 	%Edit.pressed.connect(_set_editing.bind(true))
@@ -78,6 +81,8 @@ func _refresh_draft() -> void:
 
 
 func _format_value(value: int) -> String:
+	if _rule.has("options"):
+		return str(_rule.options.get(value, value))
 	if _rule.min == _rule.max:
 		return _rule.format
 	if _rule.format == "currency":

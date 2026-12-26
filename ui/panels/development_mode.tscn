@@ -9,9 +9,9 @@ anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
 offset_left = -180.0
-offset_top = -105.0
+offset_top = -145.0
 offset_right = 180.0
-offset_bottom = 105.0
+offset_bottom = 145.0
 grow_horizontal = 2
 grow_vertical = 2
 theme = ExtResource("1_theme")
@@ -67,7 +67,7 @@ theme_override_constants/separation = 10
 [node name="Caption" type="Label" parent="Content/RouteStates/Planning"]
 layout_mode = 2
 size_flags_horizontal = 3
-text = "Planificando ruta"
+text = "Plan compartido en curso"
 
 [node name="Meter" type="ProgressBar" parent="Content/RouteStates/Planning"]
 custom_minimum_size = Vector2(100, 8)
@@ -92,7 +92,7 @@ theme_override_constants/separation = 10
 [node name="Caption" type="Label" parent="Content/RouteStates/Queued"]
 layout_mode = 2
 size_flags_horizontal = 3
-text = "En cola"
+text = "Por planificar"
 
 [node name="Meter" type="ProgressBar" parent="Content/RouteStates/Queued"]
 custom_minimum_size = Vector2(100, 8)
@@ -103,6 +103,56 @@ mouse_filter = 2
 show_percentage = false
 
 [node name="Count" type="Label" parent="Content/RouteStates/Queued"]
+custom_minimum_size = Vector2(48, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.898, 0.663, 0.235, 1)
+theme_override_font_sizes/font_size = 22
+text = "0"
+horizontal_alignment = 2
+
+[node name="WaitingForWorker" type="HBoxContainer" parent="Content/RouteStates"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Caption" type="Label" parent="Content/RouteStates/WaitingForWorker"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Esperando hilo"
+
+[node name="Meter" type="ProgressBar" parent="Content/RouteStates/WaitingForWorker"]
+custom_minimum_size = Vector2(100, 8)
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"HudWellbeingMeter"
+mouse_filter = 2
+show_percentage = false
+
+[node name="Count" type="Label" parent="Content/RouteStates/WaitingForWorker"]
+custom_minimum_size = Vector2(48, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.898, 0.663, 0.235, 1)
+theme_override_font_sizes/font_size = 22
+text = "0"
+horizontal_alignment = 2
+
+[node name="Ready" type="HBoxContainer" parent="Content/RouteStates"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Caption" type="Label" parent="Content/RouteStates/Ready"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Listos para reanudar"
+
+[node name="Meter" type="ProgressBar" parent="Content/RouteStates/Ready"]
+custom_minimum_size = Vector2(100, 8)
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"HudWellbeingMeter"
+mouse_filter = 2
+show_percentage = false
+
+[node name="Count" type="Label" parent="Content/RouteStates/Ready"]
 custom_minimum_size = Vector2(48, 0)
 layout_mode = 2
 theme_override_colors/font_color = Color(0.898, 0.663, 0.235, 1)

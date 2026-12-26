@@ -14,11 +14,13 @@ const ServiceQueue := preload("res://buildings/service_queue.gd")
 const CriminalProfile := preload("res://crime/criminal_profile.gd")
 const MAP_GROUP := &"map_inhabitants"
 const MAX_INITIAL_AGE := 67
-const GIVEN_NAMES := [
-	"Adriana", "Alba", "Alejandro", "Álvaro", "Ana", "Andrés", "Beatriz", "Carmen",
-	"Clara", "Daniel", "Diego", "Elena", "Hugo", "Inés", "Isabel", "Javier",
-	"José", "Laura", "Lucía", "Manuel", "María", "Mateo", "Miguel", "Nuria",
-	"Pablo", "Paula", "Raúl", "Sara", "Sergio", "Sofía", "Teresa", "Víctor",
+const MEN_NAMES: Array[String] = [
+	"Alejandro", "Álvaro", "Andrés", "Daniel", "Diego", "Hugo", "Javier", "José",
+	"Manuel", "Mateo", "Miguel", "Pablo", "Raúl", "Sergio", "Víctor",
+]
+const WOMEN_NAMES: Array[String] = [
+	"Adriana", "Alba", "Ana", "Beatriz", "Carmen", "Clara", "Elena", "Inés", "Isabel",
+	"Laura", "Lucía", "María", "Nuria", "Paula", "Sara", "Sofía", "Teresa",
 ]
 const SURNAMES := [
 	"Alonso", "Álvarez", "Castro", "Delgado", "Díaz", "Fernández", "García", "Gil",
@@ -62,12 +64,16 @@ const FOOD_PRICE := Currency.UNIT
 const FOOD_PURCHASE_UNITS := 15
 const FOOD_RESTOCK_THRESHOLD := 10
 const LEGACY_DEPARTURE_DAYS_WITHOUT_FOOD := 3
-const DEPARTURE_COLOR := Color("#343840")
 const PURCHASE_DURATION := 5.0
 const SERVICE_RETRY_DELAY := 2.0
+const HOME_SERVICE_RETRY_MIN := 4.0
+const HOME_SERVICE_RETRY_SPREAD := 2.0
 
+enum Sex { MAN, WOMAN }
 enum Movement { EXITING, TRAVELING, ENTERING, PARKING, WAITING_FOR_TRAM, RIDING_TRAM }
 enum Activity { WORK, RENT_HOME, FREE_TIME, BUY_FOOD, VISIT_NEIGHBOR, RETURN_HOME, SLEEP_HOME, REST_HOME, LEGACY_STROLL = 8, PARK = 9 }
+const ROUTE_ACTIVITY_NAMES := ["trabajo", "alquiler", "ocio", "compra", "visita vecinal",
+	"vuelta a casa", "dormir", "descanso", "paseo", "parque"]
 enum NeighborVisitDecision { PENDING, SKIP, VISIT }
 
 static var _identity_rng := RandomNumberGenerator.new()
@@ -90,10 +96,8 @@ var _security_waypoint := 0
 var _security_revision := -1
 var _security_routes: Routes
 var _prison_confined := false
-var full_name := "%s %s" % [
-	GIVEN_NAMES[_identity_rng.randi_range(0, GIVEN_NAMES.size() - 1)],
-	SURNAMES[_identity_rng.randi_range(0, SURNAMES.size() - 1)],
-]
+var sex := _identity_rng.randi_range(Sex.MAN, Sex.WOMAN) as Sex
+var full_name := _random_full_name()
 
 # El generador asigna el color, el sistema de rutas y el cuadrado de origen.
 var color := Color.RED
@@ -118,6 +122,7 @@ var city_door := Vector2.INF
 const CityLaws := preload("res://laws/city_laws.gd")
 var minimum_working_age := CityLaws.DEFAULT_WORKING_AGE
 var retirement_age := CityLaws.NO_RETIREMENT_AGE
+var work_bans := 0
 const ADULT_AGE := 18
 const MAX_FAMILY_SIZE := 4
 
@@ -225,6 +230,7 @@ var _inbound := false
 var _visual_previous := Vector2.ZERO
 var _visual_current := Vector2.ZERO
 var _visual_tick := -1
+var _visual_facing := 0
 
 
 func _enter_tree() -> void:
@@ -270,6 +276,20 @@ func _track_visual_position() -> void:
 		_visual_previous = _visual_current
 		_visual_tick = tick
 	_visual_current = global_position
+	var movement := _visual_current - _visual_previous
+	if movement == Vector2.ZERO:
+		return
+	if absf(movement.x) >= absf(movement.y):
+		_visual_facing = 0 if movement.x > 0.0 else 2
+	else:
+		_visual_facing = 1 if movement.y > 0.0 else 3
+
+
+func visual_facing(tick: int) -> int:
+	# Las filas 0–3 siguen los ejes +X, +Y, −X y −Y del mapa.
+	if _visual_tick == tick and _visual_current != _visual_previous:
+		return _visual_facing
+	return _visual_facing + 4
 
 
 func visual_position(tick: int, fraction: float) -> Vector2:
@@ -400,7 +420,16 @@ func record_rent_payment(affordable: bool) -> void:
 
 
 func can_work() -> bool:
+	return is_working_age() and not is_work_banned()
+
+
+func is_working_age() -> bool:
 	return age >= minimum_working_age and not is_retired()
+
+
+func is_work_banned() -> bool:
+	var ban := CityLaws.WORK_BAN_WOMAN if sex == Sex.WOMAN else CityLaws.WORK_BAN_MAN
+	return (work_bans & ban) != 0
 
 
 func is_retired() -> bool:
@@ -431,6 +460,10 @@ func duty_workplace() -> Polygon2D:
 
 func is_inside_building(building: Polygon2D) -> bool:
 	return not _prison_confined and _door_building == building and not visible and _movement != Movement.RIDING_TRAM
+
+
+func current_inside_building() -> Polygon2D:
+	return _door_building if _door_building != null and is_inside_building(_door_building) else null
 
 
 func is_in_prison() -> bool:
@@ -564,10 +597,12 @@ func work_start_minute() -> int:
 	return _workplace.work_shift_start(_work_shift) if _work_shift >= 0 and has_job() else -1
 
 
-func update_working_ages(minimum_age: int, maximum_age: int) -> void:
+func update_working_ages(minimum_age: int, maximum_age: int, bans := -1) -> void:
 	var could_work := can_work()
 	minimum_working_age = minimum_age
 	retirement_age = maximum_age
+	if bans >= 0:
+		work_bans = bans
 	_refresh_work_eligibility(could_work)
 	_refresh_home_wake()
 
@@ -637,8 +672,8 @@ func _refresh_work_eligibility(could_work: bool) -> void:
 				_cancel_route_request()
 				_route_revision = -1
 	else:
-		if age >= minimum_working_age and is_retired() and _arrival_activity == Activity.WORK \
-				and _service != null and _wait_remaining > 0.0:
+		if not is_work_banned() and age >= minimum_working_age and is_retired() \
+				and _arrival_activity == Activity.WORK and _service != null and _wait_remaining > 0.0:
 			return
 		_set_workplace(null)
 		if _activity == Activity.WORK:
@@ -827,7 +862,7 @@ func _walk_to_city_exit(delta: float) -> void:
 		var access := Routes.access_point(_door_building)
 		# Prepara el trayecto antes de ocupar el acceso.
 		if _route_revision != routes.revision:
-			routes.queue_route_request(get_instance_id(), _plan_migration.bind(city_exit, home_building, access))
+			routes.queue_route_request(get_instance_id(), _plan_migration.bind(city_exit, home_building, access), "salida de la ciudad")
 			return
 		if _visit != null and _move_to_access(access, delta):
 			_movement = Movement.TRAVELING
@@ -873,7 +908,7 @@ func _advance_migration(destination: Vector2, anchor: Polygon2D, delta: float) -
 		_wait_for_tram(true)
 		return false
 	if _route_revision != routes.revision:
-		routes.queue_route_request(get_instance_id(), _plan_migration.bind(destination, anchor))
+		routes.queue_route_request(get_instance_id(), _plan_migration.bind(destination, anchor), "migración")
 		return false
 	if _visit == null:
 		return false
@@ -1023,7 +1058,7 @@ func _move_for_activity(delta: float) -> void:
 					and routes.commute_leg_is_passable(_visit):
 				_route_revision = routes.revision
 			else:
-				routes.queue_route_request(get_instance_id(), _resolve_route_request.bind(true))
+				routes.queue_route_request(get_instance_id(), _resolve_route_request.bind(true), ROUTE_ACTIVITY_NAMES[_activity])
 				return
 		if _visit == null:
 			if _is_inside_home() and _can_retry_daytime_trip():
@@ -1061,7 +1096,7 @@ func _move_for_activity(delta: float) -> void:
 				and routes.can_keep_walking_visit(_visit, global_position, _waypoint):
 			_route_revision = routes.revision
 		else:
-			routes.queue_route_request(get_instance_id(), _resolve_route_request)
+			routes.queue_route_request(get_instance_id(), _resolve_route_request, ROUTE_ACTIVITY_NAMES[_activity])
 			return
 	if _visit == null:
 		if _activity in [Activity.WORK, Activity.FREE_TIME]:
@@ -1153,7 +1188,10 @@ func _advance_security_trip(delta: float) -> void:
 			show()
 		return
 	if _security_revision != _security_routes.revision:
+		var started_at := Time.get_ticks_usec() if routes.route_measurement else 0
 		_security_path = _security_routes.find_path(global_position, _security_destination)
+		if routes.route_measurement:
+			routes.measure_security_route(started_at)
 		_security_waypoint = 0
 		_security_revision = _security_routes.revision
 	var remaining := delta
@@ -1307,7 +1345,7 @@ func _finished_daily_activities() -> bool:
 
 
 func _wants_to_visit_neighbor() -> bool:
-	if not can_work() or not _ate_today or _visited_neighbor_today:
+	if not is_working_age() or not _ate_today or _visited_neighbor_today:
 		return false
 	if _neighbor_visit_decision == NeighborVisitDecision.PENDING:
 		_neighbor_visit_decision = NeighborVisitDecision.VISIT \
@@ -1344,6 +1382,9 @@ func _work_is_due() -> bool:
 func _prioritize_work_over_leisure(work_due: Variant = null) -> bool:
 	if work_due == null:
 		work_due = _work_is_due()
+	# Deja terminar el regreso tras una búsqueda fallida antes de intentar trabajar otra vez.
+	if _activity == Activity.REST_HOME and not _is_inside_home():
+		return false
 	if not work_due or _wait_remaining > 0.0:
 		return false
 	if _activity != Activity.PARK and (_activity not in [
@@ -1545,7 +1586,7 @@ func _queue_night_work_route() -> void:
 	if _has_current_commute() and _can_pay_commute() and not _job_review_due() \
 			and _work_commute.preferred_fare >= 0 and _work_commute.return_visit.preferred_fare >= 0:
 		return
-	routes.queue_route_request(get_instance_id(), _warm_work_route)
+	routes.queue_route_request(get_instance_id(), _warm_work_route, "preparación nocturna", true)
 
 
 func queue_loading_trip(hour: float, upcoming_hour: float) -> void:
@@ -1553,20 +1594,20 @@ func queue_loading_trip(hour: float, upcoming_hour: float) -> void:
 		return
 	if _movement == Movement.TRAVELING and _route_revision != routes.revision:
 		if is_leaving_city():
-			routes.queue_route_request(get_instance_id(), _plan_migration.bind(city_exit, home_building))
+			routes.queue_route_request(get_instance_id(), _plan_migration.bind(city_exit, home_building), "salida de la ciudad")
 		elif _route_revision >= 0 and _visit != null and routes.can_keep_walking_visit(_visit, global_position, _waypoint):
 			_route_revision = routes.revision
 		elif _activity != Activity.WORK or hour >= _work_departure_hour():
-			routes.queue_route_request(get_instance_id(), _resolve_route_request)
+			routes.queue_route_request(get_instance_id(), _resolve_route_request, ROUTE_ACTIVITY_NAMES[_activity])
 	elif _movement == Movement.EXITING and _door_building == home_building and _activity == Activity.WORK \
 			and _visit == null and is_instance_valid(_workplace) and _work_departure_hour() <= upcoming_hour \
 			and (not _has_current_commute() or not _can_pay_commute()):
-		routes.queue_route_request(get_instance_id(), _prepare_commute)
+		routes.queue_route_request(get_instance_id(), _prepare_commute, "preparación tras cargar")
 
 
 func queue_loading_arrival(entrance: Polygon2D) -> void:
 	if not _crossing_border and _movement == Movement.TRAVELING and _route_revision != routes.revision:
-		routes.queue_route_request(get_instance_id(), _plan_migration.bind(Routes.access_point(entrance), entrance))
+		routes.queue_route_request(get_instance_id(), _plan_migration.bind(Routes.access_point(entrance), entrance), "llegada a la ciudad")
 
 
 func _prepare_commute(request: Routes.RouteRequest) -> void:
@@ -1657,7 +1698,12 @@ func _plan_route(request: Routes.RouteRequest, start: Vector2) -> void:
 	var budget := maxi(0, money)
 	if _visit != null:
 		# Si cambia el mapa, intenta conservar el destino del trayecto actual.
-		var updated_visit := await routes.find_requested_visit(start, _visit.building, transport_preferences, budget, request)
+		var updated_visit: Routes.Visit
+		if _arrival_activity == Activity.PARK:
+			if is_instance_valid(_visit.building):
+				updated_visit = await routes.plan_park_visit(start, _visit.building, request)
+		else:
+			updated_visit = await routes.find_requested_visit(start, _visit.building, transport_preferences, budget, request)
 		if not routes.request_is_current(request):
 			return
 		_visit = updated_visit
@@ -1707,13 +1753,19 @@ func _resolve_route_request(request: Routes.RouteRequest, from_home := false) ->
 		if _visit.commute_leg and _visit.preferred_fare >= 0:
 			if _visit.preferred_fare > maxi(0, money) and _prepaid_line == 0:
 				_afforded_transport_today = false
-		else:
+		elif _arrival_activity != Activity.PARK:
 			await _check_transport_affordability(start, request)
 	if not routes.request_is_current(request) or _movement != movement:
 		return
 	_route_revision = routes.revision
-	_service_retry_remaining = SERVICE_RETRY_DELAY
-	if _visit != null:
+	_service_retry_remaining = 0.0
+	if _visit == null:
+		_service_retry_remaining = SERVICE_RETRY_DELAY
+		if from_home:
+			# Escalona los reintentos de quienes se quedaron en casa tras el mismo pico.
+			var phase := float(get_instance_id() % 101) / 100.0
+			_service_retry_remaining = HOME_SERVICE_RETRY_MIN + phase * HOME_SERVICE_RETRY_SPREAD
+	else:
 		routes.record_shared_visit(_visit, _arrival_activity in [Activity.BUY_FOOD, Activity.VISIT_NEIGHBOR, Activity.RETURN_HOME])
 
 
@@ -1749,8 +1801,7 @@ func _plan_food_trip(request: Routes.RouteRequest, start: Vector2) -> void:
 
 
 func _plan_park_trip(request: Routes.RouteRequest, start: Vector2) -> void:
-	var visit := await routes.find_park_visit(start, home_building, transport_preferences,
-		maxi(0, money), request)
+	var visit := await routes.find_park_visit(start, request)
 	if not routes.request_is_current(request):
 		return
 	_visit = visit
@@ -1836,7 +1887,7 @@ func restore_workplace(building: Polygon2D, motion: Variant, preferred_shift := 
 	if _legacy_police_shift:
 		var minute := floori(_hour_now() * 60.0)
 		preferred_shift = posmod(minute - int(building.work_shift_start(0)), MINUTES_PER_DAY) / WORK_SHIFT_MINUTES
-	_set_workplace(building, age >= minimum_working_age and is_retired() and working, preferred_shift)
+	_set_workplace(building, not is_work_banned() and age >= minimum_working_age and is_retired() and working, preferred_shift)
 
 
 static func saved_shift_in_progress(motion: Variant) -> bool:
@@ -2167,11 +2218,44 @@ func _walk_to(target: Vector2, duration: float) -> void:
 
 
 func visual_appearance() -> Color:
-	var coat := DEPARTURE_COLOR if is_leaving_city() else color
-	var identity := full_name.hash()
-	# El shader comparte tres accesorios y tres colores. La altura deja de variar a los 85.
-	var appearance := clampi(age, 0, 85) * 9 + posmod(identity, 3) * 3 + posmod(identity >> 4, 3)
-	return Color(coat.r, coat.g, coat.b, float(appearance))
+	# A partir de la fila 8, las figuras del andén y del vagón usan una pose fija.
+	return Color(age, _visual_facing + 8, int(sex) * 4, visual_uniform_variant())
+
+
+func assign_sex(value: Sex) -> void:
+	sex = value
+	full_name = _random_full_name()
+
+
+func _random_full_name() -> String:
+	var names := WOMEN_NAMES if sex == Sex.WOMAN else MEN_NAMES
+	return "%s %s" % [
+		names[_identity_rng.randi_range(0, names.size() - 1)],
+		SURNAMES[_identity_rng.randi_range(0, SURNAMES.size() - 1)],
+	]
+
+
+func restore_identity(state: Dictionary) -> void:
+	if state.has("sex"):
+		sex = int(state.sex) as Sex
+	elif state.has("full_name"):
+		var given_name: String = state.full_name.get_slice(" ", 0)
+		if given_name in WOMEN_NAMES:
+			sex = Sex.WOMAN
+		elif given_name in MEN_NAMES:
+			sex = Sex.MAN
+		else:
+			sex = posmod(String(state.full_name).hash(), 2) as Sex
+	if state.has("full_name"):
+		full_name = state.full_name
+	elif state.has("sex"):
+		full_name = _random_full_name()
+
+
+func visual_uniform_variant() -> int:
+	if duty_workplace() is PoliceStation:
+		return 1
+	return 2 if is_leaving_city() else 0
 
 
 func save_progress(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
@@ -2181,6 +2265,7 @@ func save_progress(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 		"age": age,
 		"health": health,
 		"age_limit_day": age_limit_day,
+		"sex": int(sex),
 		"full_name": full_name,
 		"walking": transport_preferences.walking, "tram": transport_preferences.tram,
 		"activity": _activity, "birth": _birth_day, "ate": _ate_today,
@@ -2330,7 +2415,8 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 				_visit.boarding_stop = int(trip.boarding)
 				_visit.alighting_stop = int(trip.alighting)
 				_visit.after_tram = save_games.read_route_points(trip.after_tram, restored_paths)
-	var finishing_shift := is_retired() and age >= minimum_working_age and saved_shift_in_progress(motion)
+	var finishing_shift := not is_work_banned() and is_retired() and age >= minimum_working_age \
+		and saved_shift_in_progress(motion)
 	if motion.service and (_arrival_activity != Activity.WORK or can_work() or finishing_shift):
 		var destination := _visit.building if _visit != null else _door_building
 		_service = destination.employment_service() if _arrival_activity == Activity.WORK else destination.get("service")
@@ -2446,7 +2532,7 @@ func restore_progress(state: Dictionary, day: int) -> void:
 	save_id = state.get("id", save_id)
 	health = int(state.get("health", 100))
 	age_limit_day = int(state.get("age_limit_day", 0))
-	full_name = state.get("full_name", full_name)
+	restore_identity(state)
 	_activity = int(state.activity) as Activity
 	_ate_today = state.ate
 	_leaving_city = saved_leaving_city(state)

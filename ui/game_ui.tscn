@@ -9,7 +9,7 @@
 [ext_resource type="Script" uid="uid://bvx0tx0rqh7n" path="res://ui/notifications.gd" id="7_notifications"]
 [ext_resource type="PackedScene" path="res://ui/panels/development_mode.tscn" id="8_development"]
 [ext_resource type="PackedScene" path="res://ui/panels/citizen_panel.tscn" id="9_citizen"]
-[ext_resource type="PackedScene" path="res://ui/panels/wiki_panel.tscn" id="10_wiki"]
+[ext_resource type="PackedScene" path="res://ui/panels/help_panel.tscn" id="10_help"]
 
 [ext_resource type="PackedScene" path="res://ui/panels/building_panel.tscn" id="11_building"]
 
@@ -17,6 +17,7 @@
 
 [ext_resource type="PackedScene" path="res://ui/panels/balances_panel.tscn" id="13_balances"]
 [ext_resource type="Texture2D" path="res://ui/hammer.svg" id="14_hammer"]
+[ext_resource type="Texture2D" path="res://ui/bulldozer.svg" id="15_bulldozer"]
 
 [sub_resource type="ShaderMaterial" id="GlassMaterial"]
 shader = ExtResource("3_glass")
@@ -294,47 +295,65 @@ offset_top = 120.0
 mouse_force_pass_scroll_events = false
 theme = ExtResource("2_theme")
 
-[node name="Details" type="VBoxContainer" parent="PopulationDetails" unique_id=1074886755]
-custom_minimum_size = Vector2(386, 0)
+[node name="PopulationScroll" type="ScrollContainer" parent="PopulationDetails"]
 layout_mode = 2
+unique_name_in_owner = true
+custom_minimum_size = Vector2(452, 0)
+follow_focus = true
+horizontal_scroll_mode = 0
+
+[node name="PopulationContent" type="VBoxContainer" parent="PopulationDetails/PopulationScroll" unique_id=1074886755]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
 mouse_filter = 2
 theme_override_constants/separation = 9
 
-[node name="Title" type="Label" parent="PopulationDetails/Details" unique_id=1561100810]
+[node name="Heading" type="HBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent"]
 layout_mode = 2
+mouse_filter = 2
+
+[node name="Title" type="Label" parent="PopulationDetails/PopulationScroll/PopulationContent/Heading" unique_id=1561100810]
+layout_mode = 2
+size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 25
 text = "Población"
 
-[node name="WellbeingCard" type="PanelContainer" parent="PopulationDetails/Details" unique_id=1568156110]
+[node name="PopulationTotal" type="Label" parent="PopulationDetails/PopulationScroll/PopulationContent/Heading"]
+layout_mode = 2
+unique_name_in_owner = true
+text = "0 habitantes"
+theme_override_font_sizes/font_size = 18
+
+[node name="WellbeingCard" type="PanelContainer" parent="PopulationDetails/PopulationScroll/PopulationContent" unique_id=1568156110]
 layout_mode = 2
 mouse_filter = 2
 theme_type_variation = &"EconomyInset"
 
-[node name="Values" type="VBoxContainer" parent="PopulationDetails/Details/WellbeingCard" unique_id=1049096862]
+[node name="Values" type="VBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/WellbeingCard" unique_id=1049096862]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 4
 
-[node name="Headline" type="HBoxContainer" parent="PopulationDetails/Details/WellbeingCard/Values" unique_id=1026135146]
+[node name="Headline" type="HBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/WellbeingCard/Values" unique_id=1026135146]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 12
 
-[node name="Caption" type="Label" parent="PopulationDetails/Details/WellbeingCard/Values/Headline" unique_id=2048489008]
+[node name="Caption" type="Label" parent="PopulationDetails/PopulationScroll/PopulationContent/WellbeingCard/Values/Headline" unique_id=2048489008]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 17
 text = "Bienestar"
-autowrap_mode = 3
 
-[node name="Wellbeing" type="Label" parent="PopulationDetails/Details/WellbeingCard/Values/Headline" unique_id=673801592]
+[node name="Wellbeing" type="Label" parent="PopulationDetails/PopulationScroll/PopulationContent/WellbeingCard/Values/Headline" unique_id=673801592]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
 text = "—"
 horizontal_alignment = 2
 
-[node name="WellbeingMeter" type="ProgressBar" parent="PopulationDetails/Details/WellbeingCard/Values" unique_id=1329383123]
+[node name="WellbeingMeter" type="ProgressBar" parent="PopulationDetails/PopulationScroll/PopulationContent/WellbeingCard/Values" unique_id=1329383123]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 7)
 layout_mode = 2
@@ -342,26 +361,30 @@ mouse_filter = 2
 theme_type_variation = &"HudWellbeingMeter"
 show_percentage = false
 
-[node name="Wealth" type="PanelContainer" parent="PopulationDetails/Details" unique_id=1844257976]
+[node name="Indicators" type="HBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent"]
 layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 9
+
+[node name="Wealth" type="PanelContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/Indicators" unique_id=1844257976]
+layout_mode = 2
+size_flags_horizontal = 3
 mouse_filter = 2
 theme_type_variation = &"EconomyInset"
 
-[node name="Row" type="HBoxContainer" parent="PopulationDetails/Details/Wealth" unique_id=1314989740]
+[node name="Row" type="HBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/Indicators/Wealth" unique_id=1314989740]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 12
 
-[node name="Caption" type="Label" parent="PopulationDetails/Details/Wealth/Row" unique_id=1228359234]
+[node name="Caption" type="Label" parent="PopulationDetails/PopulationScroll/PopulationContent/Indicators/Wealth/Row" unique_id=1228359234]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 17
 text = "Riqueza media"
-autowrap_mode = 3
 
-[node name="WealthStat" type="RichTextLabel" parent="PopulationDetails/Details/Wealth/Row" unique_id=42016769]
+[node name="WealthStat" type="RichTextLabel" parent="PopulationDetails/PopulationScroll/PopulationContent/Indicators/Wealth/Row" unique_id=42016769]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(138, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
@@ -369,102 +392,92 @@ mouse_filter = 2
 theme_type_variation = &"BalanceText"
 theme_override_font_sizes/normal_font_size = 17
 bbcode_enabled = true
+autowrap_mode = 0
 fit_content = true
 scroll_active = false
 horizontal_alignment = 2
 
-[node name="Jobs" type="PanelContainer" parent="PopulationDetails/Details" unique_id=1730477620]
+[node name="Jobs" type="PanelContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/Indicators" unique_id=1730477620]
 layout_mode = 2
+size_flags_horizontal = 3
 mouse_filter = 2
 theme_type_variation = &"EconomyInset"
 
-[node name="Row" type="HBoxContainer" parent="PopulationDetails/Details/Jobs" unique_id=2016834726]
+[node name="Row" type="HBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/Indicators/Jobs" unique_id=2016834726]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 12
 
-[node name="Caption" type="Label" parent="PopulationDetails/Details/Jobs/Row" unique_id=155939636]
+[node name="Caption" type="Label" parent="PopulationDetails/PopulationScroll/PopulationContent/Indicators/Jobs/Row" unique_id=155939636]
 layout_mode = 2
 size_flags_horizontal = 3
 tooltip_text = "Puestos de trabajo menos habitantes con edad legal para trabajar. Un valor negativo indica que faltan puestos."
 mouse_filter = 1
 theme_override_font_sizes/font_size = 17
 text = "Empleos disponibles"
-autowrap_mode = 3
 
-[node name="UnemploymentStat" type="Label" parent="PopulationDetails/Details/Jobs/Row" unique_id=1792111404]
+[node name="UnemploymentStat" type="Label" parent="PopulationDetails/PopulationScroll/PopulationContent/Indicators/Jobs/Row" unique_id=1792111404]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
 text = "—"
 horizontal_alignment = 2
 
-[node name="DemographicBalanceCard" type="PanelContainer" parent="PopulationDetails/Details"]
+[node name="DemographicBalanceCard" type="PanelContainer" parent="PopulationDetails/PopulationScroll/PopulationContent"]
 layout_mode = 2
 mouse_filter = 2
 theme_type_variation = &"EconomyInset"
 
-[node name="Row" type="HBoxContainer" parent="PopulationDetails/Details/DemographicBalanceCard"]
+[node name="Row" type="HBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/DemographicBalanceCard"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 12
 
-[node name="Caption" type="Label" parent="PopulationDetails/Details/DemographicBalanceCard/Row"]
+[node name="Caption" type="Label" parent="PopulationDetails/PopulationScroll/PopulationContent/DemographicBalanceCard/Row"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 1
 theme_override_font_sizes/font_size = 17
 text = "Balance demográfico"
-autowrap_mode = 3
 
-[node name="DemographicBalance" type="Label" parent="PopulationDetails/Details/DemographicBalanceCard/Row"]
+[node name="DemographicBalance" type="Label" parent="PopulationDetails/PopulationScroll/PopulationContent/DemographicBalanceCard/Row"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
 text = "+0 último año"
 horizontal_alignment = 2
 
-[node name="NegativeBalancesToggle" type="Button" parent="PopulationDetails/Details"]
-unique_name_in_owner = true
+[node name="BirthToggle" type="Button" parent="PopulationDetails/PopulationScroll/PopulationContent"]
 layout_mode = 2
+unique_name_in_owner = true
 theme_type_variation = &"HUDButton"
 toggle_mode = true
-text = "▸ Familias con saldo negativo ayer · —"
+text = "▸ Índice anual de natalidad"
 alignment = 0
 
-[node name="NegativeFamiliesDetails" type="VBoxContainer" parent="PopulationDetails/Details"]
+[node name="BirthIndex" type="Label" parent="PopulationDetails/PopulationScroll/PopulationContent/BirthToggle"]
+layout_mode = 1
+unique_name_in_owner = true
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_right = -10.0
+mouse_filter = 2
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="BirthDetails" type="PanelContainer" parent="PopulationDetails/PopulationScroll/PopulationContent"]
+layout_mode = 2
 unique_name_in_owner = true
 visible = false
-layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"EconomyInset"
 
-[node name="NegativeFamiliesMessage" type="Label" parent="PopulationDetails/Details/NegativeFamiliesDetails"]
+[node name="BirthFactors" type="VBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/BirthDetails"]
+layout_mode = 2
 unique_name_in_owner = true
-layout_mode = 2
-autowrap_mode = 3
+mouse_filter = 2
 
-[node name="NegativeFamiliesScroll" type="ScrollContainer" parent="PopulationDetails/Details/NegativeFamiliesDetails"]
-unique_name_in_owner = true
-layout_mode = 2
-follow_focus = true
-horizontal_scroll_mode = 0
-
-[node name="NegativeFamiliesList" type="VBoxContainer" parent="PopulationDetails/Details/NegativeFamiliesDetails/NegativeFamiliesScroll"]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-
-[node name="BirthIndex" type="Label" parent="PopulationDetails/Details"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Índice anual de natalidad  2,00 %"
-
-[node name="BirthFactors" type="Label" parent="PopulationDetails/Details"]
-unique_name_in_owner = true
-layout_mode = 2
-autowrap_mode = 2
-text = "Vivienda +0,00 · Comida +0,00 · Saldo +0,00\nBienestar +0,00 · Empleo +0,00"
-
-[node name="PopulationAgeToggle" type="Button" parent="PopulationDetails/Details" unique_id=920229218]
+[node name="PopulationAgeToggle" type="Button" parent="PopulationDetails/PopulationScroll/PopulationContent" unique_id=920229218]
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"HUDButton"
@@ -472,18 +485,46 @@ toggle_mode = true
 text = "▸ Ver por edades"
 alignment = 0
 
-[node name="AgeDetails" type="PanelContainer" parent="PopulationDetails/Details" unique_id=2089443481]
+[node name="AgeDetails" type="PanelContainer" parent="PopulationDetails/PopulationScroll/PopulationContent" unique_id=2089443481]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
 mouse_filter = 2
 theme_type_variation = &"EconomyInset"
 
-[node name="PopulationAges" type="Label" parent="PopulationDetails/Details/AgeDetails" unique_id=32524845]
+[node name="PopulationAges" type="VBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/AgeDetails" unique_id=32524845]
 unique_name_in_owner = true
 layout_mode = 2
-theme_type_variation = &"StatLabel"
-theme_override_font_sizes/font_size = 16
+mouse_filter = 2
+
+[node name="NegativeBalancesToggle" type="Button" parent="PopulationDetails/PopulationScroll/PopulationContent"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"HUDButton"
+toggle_mode = true
+text = "▸ Familias con saldo negativo ayer · —"
+alignment = 0
+
+[node name="NegativeFamiliesDetails" type="VBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="NegativeFamiliesMessage" type="Label" parent="PopulationDetails/PopulationScroll/PopulationContent/NegativeFamiliesDetails"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+
+[node name="NegativeFamiliesScroll" type="ScrollContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/NegativeFamiliesDetails"]
+unique_name_in_owner = true
+layout_mode = 2
+follow_focus = true
+horizontal_scroll_mode = 0
+
+[node name="NegativeFamiliesList" type="VBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/NegativeFamiliesDetails/NegativeFamiliesScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
 
 [node name="RightHUD" type="HBoxContainer" parent="." unique_id=825046171]
 anchors_preset = 1
@@ -497,13 +538,13 @@ mouse_filter = 2
 theme = ExtResource("2_theme")
 theme_override_constants/separation = 8
 
-[node name="WikiButtonPanel" type="PanelContainer" parent="RightHUD"]
+[node name="HelpButtonPanel" type="PanelContainer" parent="RightHUD"]
 material = SubResource("GlassMaterial")
 theme_type_variation = &"PixelSurface"
 layout_mode = 2
 size_flags_vertical = 0
 
-[node name="WikiButton" type="Button" parent="RightHUD/WikiButtonPanel"]
+[node name="HelpButton" type="Button" parent="RightHUD/HelpButtonPanel"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 31)
 layout_mode = 2
@@ -511,7 +552,7 @@ size_flags_vertical = 0
 tooltip_text = "Abrir la guía del juego"
 theme_type_variation = &"HUDButton"
 toggle_mode = true
-text = "Wiki"
+text = "Ayuda"
 
 [node name="SessionPanel" type="PanelContainer" parent="RightHUD" unique_id=2055314854]
 material = SubResource("GlassMaterial")
@@ -679,7 +720,7 @@ theme_override_constants/separation = 10
 
 [node name="CategoryScroll" type="ScrollContainer" parent="BuildControls/Content/Catalog"]
 layout_mode = 2
-custom_minimum_size = Vector2(160, 0)
+custom_minimum_size = Vector2(200, 0)
 follow_focus = true
 horizontal_scroll_mode = 0
 
@@ -723,6 +764,7 @@ tooltip_text = "Pulsa un módulo o una vía para demolerlo. Esc para salir."
 theme_type_variation = &"DemolishButton"
 toggle_mode = true
 text = "Demoler"
+icon = ExtResource("15_bulldozer")
 
 [node name="SecurityButtons" type="HBoxContainer" parent="."]
 anchors_preset = 3
@@ -738,7 +780,7 @@ grow_horizontal = 0
 grow_vertical = 0
 theme = ExtResource("2_theme")
 
-[node name="WikiPanel" parent="." instance=ExtResource("10_wiki")]
+[node name="HelpPanel" parent="." instance=ExtResource("10_help")]
 material = SubResource("GlassMaterial")
 theme_type_variation = &"PixelSurface"
 anchors_preset = 8

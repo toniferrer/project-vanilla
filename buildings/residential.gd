@@ -4,11 +4,13 @@ signal resident_count_changed(delta: int)
 
 const MapCamera := preload("res://world/map_camera.gd")
 const CAPACITY := 3
+const HIGH_DENSITY_CAPACITY := 30
 
 enum Slot { FREE, RESERVED, OCCUPIED }
 
 const POLLUTION_WARNING_THRESHOLD := 0.3
 
+var upgraded_to_high_density := false
 var _slots: Dictionary[int, Slot] = {}
 var _residents := 0
 var _vacancy_warning: Node2D
@@ -17,7 +19,7 @@ var _pollution_level := 0.0
 
 
 func kind() -> Kind:
-	return Kind.RESIDENTIAL
+	return Kind.HIGH_DENSITY_RESIDENTIAL if upgraded_to_high_density else Kind.RESIDENTIAL
 
 
 func module_capacity() -> int:
@@ -25,7 +27,12 @@ func module_capacity() -> int:
 
 
 static func family_capacity(building_kind: Kind) -> int:
-	return 1 if building_kind == Kind.LOW_DENSITY_RESIDENTIAL else CAPACITY
+	match building_kind:
+		Kind.LOW_DENSITY_RESIDENTIAL:
+			return 1
+		Kind.HIGH_DENSITY_RESIDENTIAL:
+			return HIGH_DENSITY_CAPACITY
+	return CAPACITY
 
 
 func resident_count() -> int:
@@ -133,10 +140,12 @@ func settle_arrival(inhabitant: Inhabitant, slot: int) -> void:
 	inhabitant_spawned.emit(inhabitant)
 
 
-func restore_resident(state: Dictionary, day: int, working_age: int, retirement_age := -1) -> Inhabitant:
+func restore_resident(state: Dictionary, day: int, working_age: int, retirement_age := -1,
+		work_bans := 0) -> Inhabitant:
 	var inhabitant := Inhabitant.new()
 	inhabitant.minimum_working_age = working_age
 	inhabitant.retirement_age = retirement_age
+	inhabitant.work_bans = work_bans
 	_configure_resident(inhabitant, int(state.slot))
 	inhabitant.position = to_local(_entrance.global_position)
 	inhabitant.restore_progress(state, day)

@@ -1,0 +1,231 @@
+{
+  "schemaVersion": 1,
+  "projectSchemaVersion": 2,
+  "delivery": "building-studio-animated-sprites",
+  "formatVersion": 1,
+  "name": "Edificio industrial",
+  "id": "building_137e1d1d",
+  "animations": {
+    "door": false,
+    "beacon": false,
+    "smoke": true
+  },
+  "playback": {
+    "framesPerView": 6,
+    "fps": 6,
+    "loop": true,
+    "layout": "horizontal-strip"
+  },
+  "frameSize": {
+    "width": 384,
+    "height": 384
+  },
+  "pixelsPerMeter": 20,
+  "transparentBackground": true,
+  "anchor": {
+    "reference": "top-left",
+    "target": "center-footprint-ground",
+    "worldPosition": [
+      0,
+      0,
+      0
+    ]
+  },
+  "views": [
+    {
+      "file": "anim_view_01.png",
+      "framesFile": "view_01.tres",
+      "label": "Orientación 1 · 45° / 35.264°",
+      "anchor": {
+        "x": 192,
+        "y": 244.011
+      },
+      "frameRegions": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 384,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 768,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 1152,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 1536,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 1920,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        }
+      ]
+    },
+    {
+      "file": "anim_view_02.png",
+      "framesFile": "view_02.tres",
+      "label": "Orientación 2 · 135° / 35.264°",
+      "anchor": {
+        "x": 192,
+        "y": 244.011
+      },
+      "frameRegions": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 384,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 768,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 1152,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 1536,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 1920,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        }
+      ]
+    },
+    {
+      "file": "anim_view_03.png",
+      "framesFile": "view_03.tres",
+      "label": "Orientación 3 · 225° / 35.264°",
+      "anchor": {
+        "x": 192,
+        "y": 244.011
+      },
+      "frameRegions": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 384,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 768,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 1152,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 1536,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 1920,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        }
+      ]
+    },
+    {
+      "file": "anim_view_04.png",
+      "framesFile": "view_04.tres",
+      "label": "Orientación 4 · 315° / 35.264°",
+      "anchor": {
+        "x": 192,
+        "y": 244.011
+      },
+      "frameRegions": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 384,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 768,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 1152,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 1536,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        },
+        {
+          "x": 1920,
+          "y": 0,
+          "width": 384,
+          "height": 384
+        }
+      ]
+    }
+  ],
+  "godotScene": {
+    "file": "animated.tscn",
+    "version": 4,
+    "nodeType": "AnimatedSprite2D",
+    "defaultView": "anim_view_01.png"
+  },
+  "usage": "Un AnimatedSprite2D visible por instancia; selecciona el nodo de la orientación activa y comparte los SpriteFrames entre instancias del mismo modelo."
+}

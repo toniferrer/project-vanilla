@@ -11,12 +11,22 @@ const PARK_RADIUS := 4.0
 const INDUSTRIAL_EMISSION := 0.8
 const PARK_REDUCTION := 0.5
 const MAX_SEARCH_RADIUS := 10
+const BARE_GROUND_LEVEL := 0.05
+const TERRAIN_EDGE_OFFSET := 105.0
+const TERRAIN_EDGE_FREQUENCY := 0.009
 
 var _industries: Dictionary[Node2D, Vector2] = {}
 var _parks: Dictionary[Node2D, Vector2] = {}
 var _source_cells := {}
 var _pollution_cache: Dictionary[Vector2i, float] = {}
+var _terrain_edge_noise := FastNoiseLite.new()
 var revision := 0
+
+
+func _init() -> void:
+	_terrain_edge_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_terrain_edge_noise.frequency = TERRAIN_EDGE_FREQUENCY
+	_terrain_edge_noise.fractal_octaves = 2
 
 
 func register_module(module: Node2D, footprint: Rect2) -> void:
@@ -67,6 +77,43 @@ func pollution_at(position: Vector2) -> float:
 	var cell := _cell(position)
 	if _pollution_cache.has(cell):
 		return _pollution_cache[cell]
+	var result := _sample_pollution(position)
+	_pollution_cache[cell] = result
+	return result
+
+
+func terrain_levels(bounds: Rect2i) -> Image:
+	var levels := Image.create_empty(bounds.size.x, bounds.size.y, false, Image.FORMAT_RF)
+	var affected := {}
+	var radius := Vector2i.ONE * int(ceilf(INDUSTRIAL_RADIUS + TERRAIN_EDGE_OFFSET / CELL_SIZE))
+	for industry: Node2D in _industries:
+		if not is_instance_valid(industry):
+			continue
+		var area := Rect2i(_cell(industry.global_position) - radius, radius * 2 + Vector2i.ONE)
+		area = area.intersection(bounds)
+		for y in range(area.position.y, area.end.y):
+			for x in range(area.position.x, area.end.x):
+				affected[Vector2i(x, y)] = true
+	for cell: Vector2i in affected:
+		var center := (Vector2(cell) + Vector2(0.5, 0.5)) * CELL_SIZE
+		levels.set_pixelv(cell - bounds.position, Color(_terrain_pollution(center), 0.0, 0.0))
+	return levels
+
+
+func terrain_is_bare(position: Vector2) -> bool:
+	return _terrain_pollution(position) >= BARE_GROUND_LEVEL
+
+
+func _terrain_pollution(position: Vector2) -> float:
+	if _industries.is_empty():
+		return 0.0
+	var offset := Vector2(
+		_terrain_edge_noise.get_noise_2d(position.x, position.y),
+		_terrain_edge_noise.get_noise_2d(position.x + 1137.0, position.y + 821.0))
+	return _sample_pollution(position + offset * TERRAIN_EDGE_OFFSET)
+
+
+func _sample_pollution(position: Vector2) -> float:
 	var total := 0.0
 	var nearby := _nearby_sources(position)
 	for industry: Node2D in nearby["industries"]:
@@ -85,9 +132,7 @@ func pollution_at(position: Vector2) -> float:
 		if dist <= radius:
 			var falloff := 1.0 - (dist / radius)
 			total -= PARK_REDUCTION * falloff * falloff
-	var result := clampf(total, 0.0, 1.0)
-	_pollution_cache[cell] = result
-	return result
+	return clampf(total, 0.0, 1.0)
 
 
 func building_pollution(entrance: Node2D) -> float:

@@ -1,0 +1,71 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="SpriteFrames" path="res://buildings/industrial_isometric/view_01.tres" id="frames_1"]
+[ext_resource type="SpriteFrames" path="res://buildings/industrial_isometric/view_02.tres" id="frames_2"]
+[ext_resource type="SpriteFrames" path="res://buildings/industrial_isometric/view_03.tres" id="frames_3"]
+[ext_resource type="SpriteFrames" path="res://buildings/industrial_isometric/view_04.tres" id="frames_4"]
+
+[node name="Edificio_industrial_animado" type="Node2D"]
+metadata/asset_kind = "module"
+metadata/representation = "Módulo individual"
+metadata/footprint_tiles = Vector2i(1, 1)
+metadata/footprint_meters = Vector2(8, 8)
+metadata/entrance_orientation = "front"
+metadata/reference_pixels_per_meter = 20
+metadata/tile_diamond_pixels = Vector2(226.274, 130.638)
+metadata/usage = "Animación de humo con trabajadores dentro; compartir SpriteFrames entre instancias"
+
+[node name="View01EntrancePositiveY" type="AnimatedSprite2D" parent="."]
+position = Vector2(0, 0)
+scale = Vector2(1, 1)
+sprite_frames = ExtResource("frames_1")
+animation = &"default"
+centered = false
+offset = Vector2(-192, -244.011)
+metadata/orientation = "Orientación 1 · 45° / 35.264°"
+metadata/azimuth_degrees = 45
+metadata/elevation_degrees = 35.264
+metadata/anchor_pixels = Vector2(192, 244.011)
+metadata/pixels_per_meter = 20
+
+[node name="View02EntranceNegativeX" type="AnimatedSprite2D" parent="."]
+position = Vector2(0, 0)
+scale = Vector2(1, 1)
+sprite_frames = ExtResource("frames_2")
+animation = &"default"
+centered = false
+offset = Vector2(-192, -244.011)
+metadata/orientation = "Orientación 2 · 135° / 35.264°"
+metadata/azimuth_degrees = 135
+metadata/elevation_degrees = 35.264
+metadata/anchor_pixels = Vector2(192, 244.011)
+metadata/pixels_per_meter = 20
+visible = false
+
+[node name="View03EntranceNegativeY" type="AnimatedSprite2D" parent="."]
+position = Vector2(0, 0)
+scale = Vector2(1, 1)
+sprite_frames = ExtResource("frames_3")
+animation = &"default"
+centered = false
+offset = Vector2(-192, -244.011)
+metadata/orientation = "Orientación 3 · 225° / 35.264°"
+metadata/azimuth_degrees = 225
+metadata/elevation_degrees = 35.264
+metadata/anchor_pixels = Vector2(192, 244.011)
+metadata/pixels_per_meter = 20
+visible = false
+
+[node name="View04EntrancePositiveX" type="AnimatedSprite2D" parent="."]
+position = Vector2(0, 0)
+scale = Vector2(1, 1)
+sprite_frames = ExtResource("frames_4")
+animation = &"default"
+centered = false
+offset = Vector2(-192, -244.011)
+metadata/orientation = "Orientación 4 · 315° / 35.264°"
+metadata/azimuth_degrees = 315
+metadata/elevation_degrees = 35.264
+metadata/anchor_pixels = Vector2(192, 244.011)
+metadata/pixels_per_meter = 20
+visible = false

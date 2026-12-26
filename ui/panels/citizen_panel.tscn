@@ -40,6 +40,11 @@ theme_type_variation = &"HUDButton"
 icon = SubResource("InspectorClose")
 icon_alignment = 1
 
+[node name="CitizenSex" type="Label" parent="Details"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StatLabel"
+
 [node name="CitizenActivity" type="Label" parent="Details"]
 unique_name_in_owner = true
 layout_mode = 2

@@ -46,9 +46,9 @@ func set_group_capacity(capacity: int, residents: int, jobs: int) -> void:
 	if jobs == 0:
 		_employment = null
 	elif _employment == null:
-		_employment = ServiceQueue.new(jobs, employment_shift_count(), jobs_per_shift())
+		_employment = ServiceQueue.new(jobs, shift_job_capacities())
 	else:
-		_employment.set_capacity(jobs, jobs_per_shift())
+		_employment.set_capacity(jobs, shift_job_capacities())
 
 
 func stock_target() -> int:

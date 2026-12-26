@@ -7,18 +7,20 @@ const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const ServiceQueue := preload("res://buildings/service_queue.gd")
 const Currency := preload("res://world/economy/currency.gd")
 const CONSTRUCTION_COST := 50 * Currency.UNIT
+const HIGH_DENSITY_CONSTRUCTION_COST := 250 * Currency.UNIT
 const MEDIUM_DENSITY_MIN_POPULATION := 200
+const HIGH_DENSITY_MIN_POPULATION := 500
 const MODULE_SIZE := 48.0
 const SECURITY_MODULE_SIZE := 12.0
 
 # Los valores coinciden con los identificadores de las partidas guardadas.
 enum Kind { RESIDENTIAL = 0, INDUSTRIAL = 1, COMMERCIAL = 2, CENTRAL_BANK = 3,
 	POLICE_STATION = 4, PRISON = 5, SECURITY_CAMERA = 6, SECURITY_FENCE = 7, SECURITY_LIGHT = 8, CEMETERY = 9,
-	LOW_DENSITY_RESIDENTIAL = 10, GOVERNMENT_HOUSE = 11 }
+	LOW_DENSITY_RESIDENTIAL = 10, GOVERNMENT_HOUSE = 11, HIGH_DENSITY_RESIDENTIAL = 12 }
 
 const COLORS := [Color.RED, Routes.WORK_COLOR, Routes.FOOD_COLOR, Color("#b99b62"),
 	Color("#6495bf"), Color("#7d768b"), Color("#8ab2ab"), Color("#9ca5af"), Color("#b3a873"), Color("#739c88"),
-	Color("#c86f64"), Color("#C85A17")]
+	Color("#c86f64"), Color("#C85A17"), Color("#7A2E0E")]
 const SECURITY_CONSTRUCTION_COSTS := [150, 200, 30, 10, 15]
 const SecurityUpgrades := preload("res://crime/security_upgrades.gd")
 const LEGACY_OPENING_RANGES := {
@@ -46,6 +48,8 @@ static func construction_cost(building_kind: Kind) -> int:
 		return 0
 	if building_kind == Kind.LOW_DENSITY_RESIDENTIAL:
 		return 20 * Currency.UNIT
+	if building_kind == Kind.HIGH_DENSITY_RESIDENTIAL:
+		return HIGH_DENSITY_CONSTRUCTION_COST
 	if building_kind == Kind.CEMETERY:
 		return 50 * Currency.UNIT
 	if building_kind >= Kind.POLICE_STATION and building_kind <= Kind.SECURITY_LIGHT:
@@ -58,7 +62,7 @@ static func is_business(building_kind: Kind) -> bool:
 
 
 static func is_residential(building_kind: Kind) -> bool:
-	return building_kind in [Kind.RESIDENTIAL, Kind.LOW_DENSITY_RESIDENTIAL]
+	return building_kind in [Kind.RESIDENTIAL, Kind.LOW_DENSITY_RESIDENTIAL, Kind.HIGH_DENSITY_RESIDENTIAL]
 
 
 static func is_security_module(building_kind: Kind) -> bool:
@@ -71,7 +75,7 @@ static func module_footprint(center: Vector2, building_kind: Kind) -> Rect2:
 
 
 func _enable_service(capacity: int) -> void:
-	service = ServiceQueue.new(capacity, employment_shift_count(), jobs_per_shift())
+	service = ServiceQueue.new(capacity, shift_job_capacities())
 	service.occupancy_changed.connect(_update_occupancy)
 	_update_occupancy(0)
 
@@ -109,8 +113,15 @@ func work_shift_start(shift: int) -> int:
 	return employment_schedule(kind())[shift]
 
 
-func jobs_per_shift() -> int:
+func jobs_per_shift(_shift: int) -> int:
 	return group_job_capacity() / employment_shift_count()
+
+
+func shift_job_capacities() -> PackedInt32Array:
+	var capacities := PackedInt32Array()
+	for shift in employment_shift_count():
+		capacities.append(jobs_per_shift(shift))
+	return capacities
 
 
 func resident_count() -> int:
@@ -167,7 +178,7 @@ func set_group_capacity(capacity: int, residents: int, jobs: int) -> void:
 	elif service == null:
 		_enable_service(capacity)
 	else:
-		service.set_capacity(capacity, jobs_per_shift())
+		service.set_capacity(capacity, shift_job_capacities())
 
 
 func _update_occupancy(used: int) -> void:
@@ -208,5 +219,6 @@ func _read_business_stats(defaults: Dictionary, saved: Dictionary) -> Dictionary
 	return result
 
 
-func restore_resident(_state: Dictionary, _day: int, _working_age: int, _retirement_age := -1) -> Inhabitant:
+func restore_resident(_state: Dictionary, _day: int, _working_age: int, _retirement_age := -1,
+		_work_bans := 0) -> Inhabitant:
 	return null

@@ -134,6 +134,12 @@ layout_mode = 2
 theme_type_variation = &"StatLabel"
 text = "Empleos"
 
+[node name="UpgradeHousing" type="Button" parent="Details/Scroll/Body"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+autowrap_mode = 2
+
 [node name="ResidentsToggle" type="Button" parent="Details/Scroll/Body" unique_id=1313524691]
 unique_name_in_owner = true
 visible = false

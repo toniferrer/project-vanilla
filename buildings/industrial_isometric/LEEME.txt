@@ -1,0 +1,27 @@
+BUILDING STUDIO — ENTREGA GODOT / PROJECTVANILLA
+
+Modelo: Edificio industrial
+Carpeta integrada: buildings/industrial_isometric
+Identificador original: building_137e1d1d
+Representación en el juego: Módulo individual
+Huella: 1 × 1 casillas (8 × 8 m)
+Entrada: Fachada frontal (+Z), centrada
+Escala de referencia: 20 px/m
+
+CONTENIDO
+- view_01.png a view_04.png: PNG RGBA diurnos recortados al contenido con 16 px de margen.
+- view_01_night.png a view_04_night.png: las mismas cuatro vistas con los cristales iluminados en amarillo; comparten recorte, anclaje y escala con los diurnos.
+- anim_view_01.png a anim_view_04.png: hojas horizontales con seis fotogramas de 384 × 384 px por orientación. Animan el humo de la chimenea.
+- view_01.tres a view_04.tres: SpriteFrames en bucle a 6 fps para las cuatro hojas de animación.
+- tile_01.png a tile_04.png: rombos de una casilla para validar el encaje; no son sprites del edificio.
+- building.tscn: escena de referencia con ocho Sprite2D (4 diurnos + 4 nocturnos). Solo View01EntrancePositiveY está visible.
+- animated.tscn: escena de referencia con cuatro AnimatedSprite2D. Solo View01EntrancePositiveY está visible.
+- building.json y animation.json: orientaciones, anclajes, huella, entrada, escala, fotogramas y medidas de los rombos.
+- project.json: proyecto editable de Building Studio.
+
+USO
+Las rutas de las escenas y los recursos usan res://buildings/industrial_isometric/. Cada sprite tiene centered = false y un offset negativo de su anclaje. El anclaje se mide desde la esquina superior izquierda del PNG hasta el centro de la huella en el suelo [0, 0, 0].
+
+En el juego se usa un solo sprite visible por módulo y se seleccionan sus texturas según la orientación activa. Las texturas y los SpriteFrames se comparten entre instancias; no se instancian los ocho sprites de referencia en cada edificio del mapa. La vista previa y los módulos vacíos usan las vistas diurnas estáticas. Con trabajadores dentro, durante el día se reproduce la animación de humo; durante la noche completa se muestran las vistas nocturnas estáticas.
+
+La escala se mantiene constante. Los PNG estáticos se recortaron sin cambiar los px/m y los fotogramas conservan el mismo anclaje de la huella. building.json conserva offsets de recorte y anclajes para generar atlas posteriormente.

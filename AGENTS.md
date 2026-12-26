@@ -32,6 +32,12 @@
 - En Godot, comprueba el encaje sobre la cuadrícula, la rotación,
   la posición de la entrada y el solapamiento con módulos vecinos.
   Actualiza el inventario de README.md cuando incorpores los recursos.
+- Cuando el usuario entregue los PNG de un edificio, siempre habrá
+  cuatro más con `night` en el nombre (uno por orientación). Esas
+  texturas nocturnas son las que se deben mostrar en el juego cuando
+  es de noche y hay alguien dentro del edificio; las diurnas se usan
+  el resto del tiempo. Registra ambas en la configuración visual del
+  módulo y en el inventario de README.md.
 
 ## Interfaz del juego
 

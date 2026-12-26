@@ -9,6 +9,9 @@ const COMMERCIAL_RENT := "commercial_rent"
 const MINIMUM_WAGE := "minimum_wage"
 const WORKING_AGE := "working_age"
 const RETIREMENT_AGE := "retirement_age"
+const MEN_WORK_BAN := "men_work_ban"
+const WOMEN_WORK_BAN := "women_work_ban"
+const ARRIVAL_SEX_RESTRICTION := "arrival_sex_restriction"
 const PUBLIC_PENSION := "public_pension"
 const CHILD_ALLOWANCE := "child_allowance"
 const UNEMPLOYMENT_BENEFIT := "unemployment_benefit"
@@ -36,6 +39,11 @@ const MAX_POLICE_WAGE := 20 * Currency.UNIT
 const DICTATORSHIP := 1
 const DEFAULT_WORKING_AGE := 6
 const NO_RETIREMENT_AGE := -1
+# Coinciden con Building.Inhabitant.Sex; las prohibiciones usan marcas de bits.
+const SEX_MAN := 0
+const SEX_WOMAN := 1
+const WORK_BAN_MAN := 1
+const WORK_BAN_WOMAN := 2
 const DEFAULT_RENT := Currency.UNIT
 const MAX_RENT := 5 * Currency.UNIT
 const MAX_MINIMUM_WAGE := 20 * Currency.UNIT
@@ -141,6 +149,18 @@ const CATALOG := {
 		"title": "Edad de jubilación", "description": "A partir de esta edad se libera el puesto de trabajo al terminar el turno en curso.",
 		"min": 0, "max": 100, "step": 1, "format": "%d años", "initial": null, "proposal": 65,
 	},
+	WOMEN_WORK_BAN: {
+		"scope": "work",
+		"title": "Las mujeres no pueden trabajar",
+		"description": "Al activarla se cancelan los empleos y trayectos al trabajo de las mujeres. Al derogarla pueden volver a buscar empleo.",
+		"min": 1, "max": 1, "step": 1, "format": "Prohibición vigente", "initial": null,
+	},
+	MEN_WORK_BAN: {
+		"scope": "work",
+		"title": "Los hombres no pueden trabajar",
+		"description": "Al activarla se cancelan los empleos y trayectos al trabajo de los hombres. Al derogarla pueden volver a buscar empleo.",
+		"min": 1, "max": 1, "step": 1, "format": "Prohibición vigente", "initial": null,
+	},
 	PUBLIC_PENSION: {
 		"scope": "work",
 		"title": "Pensión pública de jubilación", "description": "Importe diario por jubilado a cargo del ayuntamiento. Requiere una edad de jubilación vigente.",
@@ -155,7 +175,7 @@ const CATALOG := {
 	UNEMPLOYMENT_BENEFIT: {
 		"scope": "work",
 		"title": "Prestación por desempleo",
-		"description": "Importe diario por residente que puede trabajar y no tiene puesto asignado. Excluye encarcelados y quienes salen de la ciudad.",
+		"description": "Importe diario por residente en edad laboral y sin puesto asignado, incluso si una ley le prohíbe trabajar. Excluye encarcelados y quienes salen de la ciudad.",
 		"min": 0, "max": MAX_DAILY_FAMILY_BENEFIT, "step": 1, "format": "currency", "initial": null, "proposal": Currency.UNIT,
 	},
 	UNIVERSAL_BASIC_INCOME: {
@@ -168,6 +188,13 @@ const CATALOG := {
 		"scope": "population",
 		"title": "Suspensión de nuevas llegadas", "description": "Pausa las nuevas entradas. Quienes ya van de camino pueden ocupar su plaza reservada.",
 		"min": 1, "max": 1, "step": 1, "format": "Llegadas suspendidas", "initial": null,
+	},
+	ARRIVAL_SEX_RESTRICTION: {
+		"scope": "population",
+		"title": "Acceso fronterizo por sexo",
+		"description": "En las nuevas llegadas solo se admiten personas del sexo seleccionado; se rechaza la familia si no queda un adulto admitido. Quienes ya están en camino terminan de entrar.",
+		"min": SEX_MAN, "max": SEX_WOMAN, "step": 1, "format": "%d", "initial": null, "proposal": SEX_MAN,
+		"options": {SEX_MAN: "Solo hombres", SEX_WOMAN: "Solo mujeres"},
 	},
 	BIRTH_CONTROL: {
 		"scope": "population",
@@ -230,6 +257,19 @@ func working_age() -> int:
 
 func retirement_age() -> int:
 	return saved_retirement_age(_active)
+
+
+func work_bans() -> int:
+	return saved_work_bans(_active)
+
+
+static func saved_work_bans(state: Dictionary) -> int:
+	var bans := 0
+	if state.get(MEN_WORK_BAN) != null:
+		bans = bans | WORK_BAN_MAN
+	if state.get(WOMEN_WORK_BAN) != null:
+		bans = bans | WORK_BAN_WOMAN
+	return bans
 
 
 static func saved_retirement_age(state: Dictionary) -> int:

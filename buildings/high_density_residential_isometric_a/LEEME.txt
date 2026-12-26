@@ -1,0 +1,23 @@
+BUILDING STUDIO — ENTREGA GODOT / PROJECTVANILLA
+
+Modelo: Edificio residencial
+Carpeta: building_4d083cad
+Representación: Edificio completo / conjunto
+Huella: 1 × 1 casillas (8 × 8 m)
+Entrada: Fachada frontal (+Z)
+Escala de referencia: 30 px/m
+
+CONTENIDO
+- view_01.png a view_04.png: PNG RGBA diurnos recortados al contenido con 16 px de margen.
+- view_01_night.png a view_04_night.png: las mismas cuatro vistas con los cristales iluminados en amarillo (luces encendidas); comparten recorte, anclaje y escala con los diurnos.
+- tile_01.png a tile_04.png: rombos de una casilla para validar el encaje; no son sprites del edificio.
+- building.tscn: escena de referencia con ocho Sprite2D (4 diurnos + 4 nocturnos). Solo View01 está visible.
+- building.json: orientaciones, anclajes, huella, entrada, escala y medidas de los rombos.
+- project.json: proyecto editable de Building Studio.
+
+USO
+Coloca esta carpeta dentro de res:// y abre building.tscn. Cada Sprite2D usa centered = false y un offset negativo de su anclaje. El anclaje se mide desde la esquina superior izquierda del PNG hasta el centro de la huella en el suelo [0, 0, 0].
+
+En el juego, usa un solo sprite visible por módulo o edificio y selecciona la textura de la orientación activa. Cada orientación tiene versión diurna (view_0X.png) y nocturna (view_0X_night.png): elige una según el momento del día. Comparte las texturas entre instancias del mismo modelo. No instancies los ocho Sprite2D de referencia en cada edificio del mapa.
+
+La escala se mantiene constante. El lienzo de trabajo pudo ampliarse internamente; los PNG finales se recortaron sin cambiar los px/m. building.json conserva offsets de recorte y anclajes para generar atlas posteriormente.

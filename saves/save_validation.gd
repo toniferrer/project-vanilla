@@ -77,13 +77,15 @@ static func _valid_walking_marks(marks: Variant) -> bool:
 static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := false,
 		compact_security := false, low_density := false, cobblestone_streets := false,
 		energy_needs := false, home_wait_needs := false, government_house := false,
-		visual_variants := false) -> bool:
+		visual_variants := false, high_density := false) -> bool:
 	if not city is Dictionary or not integer(city.get("day"), 1) \
 			or not _number(city.get("elapsed")) or city.elapsed < 0 or city.elapsed >= DAY_DURATION \
 			or not integer(city.get("game_speed", 1), 1, 4) \
 			or not integer(city.get("balance")) \
 			or not _vector(city.get("camera")) or not _number(city.get("zoom")) \
 			or city.zoom < 0.25 or city.zoom > 4.0 or not integer(city.get("next_line"), 1):
+		return false
+	if city.get("connected_sidewalk_routes", false) is not bool:
 		return false
 	var route_points: Variant = city.get("route_points", [])
 	if route_points is not Array:
@@ -177,6 +179,7 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 	var families := {}
 	var working_age := CityLaws.saved_working_age(city.get("laws", {}))
 	var retirement_age := CityLaws.saved_retirement_age(city.get("laws", {}))
+	var work_bans := CityLaws.saved_work_bans(city.get("laws", {}))
 	var resident_keys := {}
 	var resident_states := {}
 	var resident_slots := {}
@@ -188,8 +191,9 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 	var positions := {}
 	var has_central_bank := false
 	var has_government_house := false
-	var last_kind := Building.Kind.GOVERNMENT_HOUSE if government_house \
-		else (Building.Kind.LOW_DENSITY_RESIDENTIAL if low_density else Building.Kind.CEMETERY)
+	var last_kind := Building.Kind.HIGH_DENSITY_RESIDENTIAL if high_density \
+			else (Building.Kind.GOVERNMENT_HOUSE if government_house \
+			else (Building.Kind.LOW_DENSITY_RESIDENTIAL if low_density else Building.Kind.CEMETERY))
 	for index in city.buildings.size():
 		var building: Variant = city.buildings[index]
 		if not building is Dictionary or not _vector(building.get("position")) \
@@ -205,7 +209,8 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 		var kind := int(building.kind) as Building.Kind
 		if positions.has(position) or (not Building.is_residential(kind) and not building.residents.is_empty()):
 			return false
-		if kind == Building.Kind.LOW_DENSITY_RESIDENTIAL and building.entrance != index:
+		if (kind == Building.Kind.LOW_DENSITY_RESIDENTIAL or kind == Building.Kind.HIGH_DENSITY_RESIDENTIAL) \
+				and building.entrance != index:
 			return false
 		if Building.is_residential(kind):
 			var entrance_index := int(building.entrance)
@@ -279,7 +284,10 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 					return false
 			var age := int(resident.get("age", working_age))
 			var retired := retirement_age != CityLaws.NO_RETIREMENT_AGE and age >= retirement_age
-			if int(workplace) >= 0 and age >= working_age \
+			var sex := int(resident.get("sex", Resident.Sex.MAN)) as Resident.Sex
+			var sex_ban := CityLaws.WORK_BAN_WOMAN if sex == Resident.Sex.WOMAN else CityLaws.WORK_BAN_MAN
+			var work_banned := (work_bans & sex_ban) != 0
+			if int(workplace) >= 0 and age >= working_age and not work_banned \
 					and (not retired or Resident.saved_shift_in_progress(resident.get("motion"))):
 				var workplace_index := int(workplace)
 				assigned_jobs[workplace_index] = int(assigned_jobs.get(workplace_index, 0)) + 1
@@ -314,7 +322,11 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 	for key: Vector2i in assigned_work_shifts:
 		var workplace: Dictionary = city.buildings[key.x]
 		var shifts := Building.employment_schedule(int(workplace.kind) as Building.Kind).size()
-		if not allow_excess_jobs and assigned_work_shifts[key] * shifts > int(job_capacities.get(key.x, 0)):
+		var capacity := int(job_capacities.get(key.x, 0))
+		var shift_capacity := capacity / shifts
+		if int(workplace.kind) == Building.Kind.INDUSTRIAL:
+			shift_capacity = Industry.shift_job_capacity(capacity, key.y)
+		if not allow_excess_jobs and assigned_work_shifts[key] > shift_capacity:
 			return false
 	if not _valid_arrivals(city.get("arrivals", []), city.buildings, resident_keys, resident_slots, stable_ids):
 		return false
@@ -643,17 +655,23 @@ static func _valid_cobblestone_streets(streets: Variant, occupied: Array) -> boo
 	if not streets is Array:
 		return false
 	var map_bounds := Rect2(-6144, -6144, 12288, 12288)
+	var centers: Array[Vector2] = []
 	for entry in streets:
 		if not entry is Dictionary or not _vector(entry.get("position")) \
 				or not integer(entry.get("turns", 0), 0, 3):
 			return false
-		var footprint := CobblestoneStreet.footprint(read_vector(entry.position))
+		var center := read_vector(entry.position)
+		var footprint := CobblestoneStreet.footprint(center)
 		if not map_bounds.encloses(footprint):
 			return false
 		for other in occupied:
 			if footprint.intersects(other):
 				return false
-		occupied.append(footprint)
+		# Las calles pueden solaparse parcialmente entre sí, pero no duplicar centro.
+		for other_center: Vector2 in centers:
+			if center.is_equal_approx(other_center):
+				return false
+		centers.append(center)
 	return true
 
 
@@ -865,6 +883,7 @@ static func _valid_arrivals(
 			if not member is Dictionary or not integer(member.get("age", 0), 0, 84 if stable_ids else 9007199254740991) \
 					or not integer(member.get("prepaid_line", 0), 0) or not _vector(member.get("position")) \
 					or ((stable_ids or member.has("full_name")) and not valid_name(member.get("full_name"))) \
+					or not integer(member.get("sex", Resident.Sex.MAN), Resident.Sex.MAN, Resident.Sex.WOMAN) \
 					or (stable_ids and not _valid_save_id(member.get("id"))):
 				return false
 			var key: String = member.get("id", slot_key) if stable_ids else slot_key
@@ -907,6 +926,7 @@ static func _valid_resident(resident: Variant, day: int, energy_needs := false,
 			or not integer(resident.get("health", 100), 0, 100) \
 			or not integer(resident.get("age_limit_day", 0), 0, day + 29) \
 			or (resident.has("full_name") and not valid_name(resident.full_name)) \
+			or not integer(resident.get("sex", Resident.Sex.MAN), Resident.Sex.MAN, Resident.Sex.WOMAN) \
 			or not integer(resident.get("prepaid_line"), 0) or not integer(resident.get("walking"), 1, 50) \
 			or not integer(resident.get("tram"), 1, 50) or not integer(resident.get("birth"), 1, day) \
 			or not integer(resident.get("activity"), Resident.Activity.WORK, Resident.Activity.PARK) \

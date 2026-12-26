@@ -68,6 +68,7 @@ func refresh() -> void:
 		return
 	var age := "1 año" if _citizen.age == 1 else "%d años" % _citizen.age
 	_update_text(%CitizenName, "%s · %s" % [_citizen.full_name, age])
+	_update_text(%CitizenSex, "Sexo: %s" % ("Mujer" if _citizen.sex == Inhabitant.Sex.WOMAN else "Hombre"))
 	_update_text(%CitizenActivity, _activity_text())
 	var balance_label := "Saldo familiar" if _citizen.family != null else "Saldo personal"
 	_update_text(%CitizenBalance, "%s · %s" % [balance_label,
@@ -148,6 +149,9 @@ func _refresh_work() -> void:
 	elif _citizen.is_retired():
 		summary = "Jubilado"
 		details = "En edad de jubilación."
+	elif _citizen.is_work_banned():
+		summary = "Trabajo prohibido"
+		details = "La ley vigente le impide trabajar."
 	elif not _citizen.can_work():
 		summary = "Fuera de la edad laboral"
 		details = "Por debajo de la edad laboral."
