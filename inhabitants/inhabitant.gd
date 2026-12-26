@@ -73,6 +73,7 @@ enum NeighborVisitDecision { PENDING, SKIP, VISIT }
 static var _identity_rng := RandomNumberGenerator.new()
 static var _save_id_generator := Crypto.new()
 static var _park_rng := RandomNumberGenerator.new()
+static var _hour_generation := 0
 
 var save_id := _save_id_generator.generate_random_bytes(16).hex_encode()
 var age := _identity_rng.randi_range(0, MAX_INITIAL_AGE)
@@ -101,6 +102,9 @@ var home_building: Polygon2D  # Cuadrado al que vuelve tras cada visita.
 var parking_offset_y := 0.0
 var transport_preferences := Routes.TransportPreferences.new(WALK_PREFERENCE, TRAM_PREFERENCE)
 var current_hour: Callable
+var pollution_at: Callable
+var _hour_cache_generation := -1
+var _hour_cache_value := 0.0
 var indexed_price: Callable
 var food_subsidy_per_unit: Callable
 var defer_walking: Callable
@@ -580,10 +584,16 @@ func tick_needs() -> void:
 		return
 	if _sleeping:
 		energy = minf(100.0, energy + ENERGY_GAIN_PER_HOUR)
+		if pollution_at.is_valid() and home_building != null:
+			var pollution: float = pollution_at.call(home_building.global_position)
+			if pollution > 0.3:
+				var damage := 2 if pollution > 0.7 else 1
+				health = maxi(0, health - damage)
 		if energy >= 100.0:
 			_wake_up()
 		return
-	if _prioritize_work_over_leisure():
+	var work_due := _work_is_due()
+	if _prioritize_work_over_leisure(work_due):
 		return
 	if _activity == Activity.PARK and is_instance_valid(_park_module):
 		leisure = minf(100.0, leisure + LEISURE_GAIN_PER_HOUR)
@@ -593,7 +603,7 @@ func tick_needs() -> void:
 		leisure = maxf(0.0, leisure - LEISURE_DECAY_PER_HOUR)
 	energy = maxf(0.0, energy - ENERGY_DECAY_PER_HOUR)
 	if energy <= ENERGY_SEEK_THRESHOLD:
-		_check_sleep_need()
+		_check_sleep_need(work_due)
 
 
 func _clear_park_state() -> void:
@@ -925,7 +935,8 @@ func _advance_movement(delta: float) -> void:
 		return
 	var overlapping := _overlap_remaining > 0.0
 	_move_for_activity(delta)
-	_finish_pedestrian_step(delta, overlapping)
+	if _blocked_this_step or _blocked_target.is_finite() or overlapping:
+		_finish_pedestrian_step(delta, overlapping)
 
 
 func _move_for_activity(delta: float) -> void:
@@ -948,19 +959,22 @@ func _move_for_activity(delta: float) -> void:
 	# Si el habitante está de visita, espera antes de buscar otro destino.
 	if _door_building == null:
 		return
-	_queue_night_work_route()
 	if _wait_remaining > 0.0:
 		_wait_remaining -= delta
 		if _wait_remaining <= 0.0 and _service != null:
 			_complete_service()
 		return
-	_prioritize_work_over_leisure()
+	var work_due := _work_is_due()
+	_prioritize_work_over_leisure(work_due)
 
 	if _is_inside_home():
 		_eat_from_family_stock()
 
 	if _movement in [Movement.EXITING, Movement.TRAVELING, Movement.PARKING]:
-		_check_sleep_need()
+		var sleep_check_needed := work_due or _activity == Activity.SLEEP_HOME \
+			or (_activity != Activity.RENT_HOME and energy <= ENERGY_SEEK_THRESHOLD)
+		if sleep_check_needed:
+			_check_sleep_need(work_due)
 		if _sleeping:
 			return
 		if _activity == Activity.REST_HOME and _is_inside_home():
@@ -984,8 +998,8 @@ func _move_for_activity(delta: float) -> void:
 	var leaving_home := _movement == Movement.EXITING and _door_building == home_building
 	if _activity == Activity.WORK and (_visit == null or _arrival_activity == Activity.WORK) \
 			and (leaving_home or _movement == Movement.TRAVELING) \
-			and current_hour.is_valid() and float(current_hour.call()) < _work_departure_hour() \
-			and not _work_is_due() \
+			and current_hour.is_valid() and _hour_now() < _work_departure_hour() \
+			and not work_due \
 			and not (_work_shift_crosses_midnight() and _trip_day == _day - 1 and _visit != null):
 		if _visit == null and _is_inside_home() \
 				and (leisure < LEISURE_SEEK_THRESHOLD or _can_shop_for_family()):
@@ -1301,20 +1315,36 @@ func _wants_to_visit_neighbor() -> bool:
 	return _neighbor_visit_decision == NeighborVisitDecision.VISIT
 
 
+static func _invalidate_hour_caches() -> void:
+	_hour_generation += 1
+
+
+func _hour_now() -> float:
+	if not current_hour.is_valid():
+		_hour_cache_generation = -1
+		return 0.0
+	if _hour_cache_generation != _hour_generation:
+		_hour_cache_generation = _hour_generation
+		_hour_cache_value = float(current_hour.call())
+	return _hour_cache_value
+
+
 func _work_is_due() -> bool:
 	if not can_work() or _worked_today or not current_hour.is_valid():
 		return false
-	var minute := float(current_hour.call()) * 60.0
-	var departure := _work_departure_hour() * 60.0
 	var start := work_start_minute()
+	var minute := _hour_now() * 60.0
+	var departure := _work_departure_hour(start) * 60.0
 	var end := (float(start) if start >= 0 else departure) + WORK_SHIFT_MINUTES
 	var elapsed := posmod(minute - departure, MINUTES_PER_DAY)
 	var until_end := end - departure
 	return elapsed < until_end
 
 
-func _prioritize_work_over_leisure() -> bool:
-	if not _work_is_due() or _wait_remaining > 0.0:
+func _prioritize_work_over_leisure(work_due: Variant = null) -> bool:
+	if work_due == null:
+		work_due = _work_is_due()
+	if not work_due or _wait_remaining > 0.0:
 		return false
 	if _activity != Activity.PARK and (_activity not in [
 		Activity.FREE_TIME, Activity.RETURN_HOME, Activity.REST_HOME,
@@ -1337,12 +1367,16 @@ func _prioritize_work_over_leisure() -> bool:
 	return true
 
 
-func _check_sleep_need() -> void:
+func _check_sleep_need(work_due: Variant = null) -> void:
 	if _sleeping or _prison_confined or is_leaving_city() or _inbound or _funeral_trip \
 			or _security_destination.is_finite() or _wait_remaining > 0.0 \
 			or _movement in [Movement.ENTERING, Movement.WAITING_FOR_TRAM, Movement.RIDING_TRAM]:
 		return
-	var work_due := _work_is_due()
+	if work_due == null:
+		work_due = _work_is_due()
+	if energy > ENERGY_SEEK_THRESHOLD and _activity != Activity.SLEEP_HOME \
+			and _activity != Activity.RENT_HOME and not work_due:
+		return
 	if (_waiting_at_home or _activity == Activity.REST_HOME) and _is_inside_home() and work_due:
 		_wake_up()
 		return
@@ -1434,7 +1468,7 @@ func _schedule_home_wake() -> void:
 	if can_work() and current_hour.is_valid() and schedule_wait.is_valid():
 		var duration := 0.0
 		if not _work_is_due():
-			var minute := float(current_hour.call()) * 60.0
+			var minute := _hour_now() * 60.0
 			var departure := _work_departure_hour() * 60.0
 			if _worked_today or departure <= minute:
 				departure += MINUTES_PER_DAY
@@ -1505,7 +1539,7 @@ func _queue_night_work_route() -> void:
 	if _work_route_warmup_day == _day and _work_route_warmup_revision == routes.revision \
 			and _work_route_warmup_network == routes.commute_network_revision:
 		return
-	var minute := float(current_hour.call()) * 60.0
+	var minute := _hour_now() * 60.0
 	if minute < get_instance_id() % WORK_ROUTE_NIGHT_MINUTES or minute >= WORK_ROUTE_NIGHT_MINUTES:
 		return
 	if _has_current_commute() and _can_pay_commute() and not _job_review_due() \
@@ -1724,8 +1758,9 @@ func _plan_park_trip(request: Routes.RouteRequest, start: Vector2) -> void:
 		_arrival_activity = Activity.PARK
 
 
-func _work_departure_hour() -> float:
-	var start_minute := work_start_minute()
+func _work_departure_hour(start_minute: Variant = null) -> float:
+	if start_minute == null:
+		start_minute = work_start_minute()
 	if _work_shift >= 0:
 		var lead := 30.0
 		if _work_commute != null:
@@ -1741,7 +1776,7 @@ func _work_shift_crosses_midnight() -> bool:
 
 
 func _work_shift_elapsed() -> float:
-	var minute := float(current_hour.call()) * 60.0 if current_hour.is_valid() else 0.0
+	var minute := _hour_now() * 60.0 if current_hour.is_valid() else 0.0
 	return (_day - _trip_day) * MINUTES_PER_DAY + minute - work_start_minute()
 
 
@@ -1799,7 +1834,7 @@ func restore_workplace(building: Polygon2D, motion: Variant, preferred_shift := 
 	_legacy_police_shift = preferred_shift < 0 and working and building is PoliceStation
 	_legacy_business_commute = preferred_shift < 0 and not working and not (building is PoliceStation)
 	if _legacy_police_shift:
-		var minute := floori(float(current_hour.call()) * 60.0)
+		var minute := floori(_hour_now() * 60.0)
 		preferred_shift = posmod(minute - int(building.work_shift_start(0)), MINUTES_PER_DAY) / WORK_SHIFT_MINUTES
 	_set_workplace(building, age >= minimum_working_age and is_retired() and working, preferred_shift)
 
@@ -2111,6 +2146,8 @@ func _record_pedestrian_block(target: Vector2, delta: float) -> bool:
 
 
 func _finish_pedestrian_step(delta: float, overlapping: bool) -> void:
+	if not _blocked_this_step and not _blocked_target.is_finite() and not overlapping:
+		return
 	if not _blocked_this_step and _blocked_target.is_finite():
 		_reset_pedestrian_detour()
 	_blocked_this_step = false
@@ -2261,7 +2298,7 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 	_trip_day = int(motion.trip_day)
 	_wait_remaining = float(motion.wait)
 	if _legacy_police_shift and _work_shift >= 0:
-		var before_dawn := _work_shift_crosses_midnight() and float(current_hour.call()) < 6.0
+		var before_dawn := _work_shift_crosses_midnight() and _hour_now() < 6.0
 		_trip_day = _day - int(before_dawn)
 		_wait_remaining = maxf(0.0, (WORK_SHIFT_MINUTES - _work_shift_elapsed()) / MINUTES_PER_SECOND)
 	_legacy_police_shift = false

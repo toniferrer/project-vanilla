@@ -14,9 +14,10 @@ const PoliceStation := preload("res://buildings/police_station.gd")
 const SecurityManager := preload("res://crime/security_manager.gd")
 const PrisonPanel := preload("res://ui/panels/prison_panel.tscn")
 const BUILDING_TITLES := ["Vivienda de densidad media", "Industria", "Comercio", "Banco Central", "Comisaría",
-	"Cárcel", "Cámara de vigilancia", "Valla", "Farola", "Cementerio", "Vivienda de baja densidad"]
+	"Cárcel", "Cámara de vigilancia", "Valla", "Farola", "Cementerio", "Vivienda de baja densidad",
+	"Casa de Gobierno"]
 const BUILDING_CAPTIONS := ["Familias alojadas", "Capacidad", "En atención", "", "En turno", "", "", "", "",
-	"Cuerpos almacenados", "Familias alojadas"]
+	"Cuerpos almacenados", "Familias alojadas", ""]
 
 enum BusinessSection { TODAY, YESTERDAY, COSTS }
 
@@ -224,7 +225,7 @@ func update_details(building: Building, rent_rate: int, wage: int) -> void:
 	_security_content.visible = not is_cemetery and _security_toggle.button_pressed
 	_funeral_details.visible = is_cemetery and _city != null
 	if is_residential and _city != null:
-		used = _city._family_members(building).size()
+		used = _city._family_count(building)
 	elif _funeral_details.visible:
 		var counts: Vector2i = _city._funerals.counts(building)
 		used = counts.x

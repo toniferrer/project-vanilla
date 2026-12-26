@@ -260,7 +260,9 @@ layout_mode = 2
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 31)
 layout_mode = 2
+tooltip_text = "Construye la Casa de Gobierno en Gobierno para abrir Leyes."
 theme_type_variation = &"HUDButton"
+disabled = true
 toggle_mode = true
 text = "Leyes"
 

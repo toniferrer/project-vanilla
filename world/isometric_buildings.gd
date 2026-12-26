@@ -4,6 +4,7 @@ const Building := preload("res://buildings/building.gd")
 const Camera := preload("res://world/map_camera.gd")
 const Park := preload("res://buildings/park.gd")
 const StreetLayer := preload("res://world/transport/cobblestone_layer.gd")
+const SpriteSecurityTint := preload("res://world/sprite_security_tint.gdshader")
 const PARK_TREE := preload("res://buildings/park_tree/tree.tscn")
 const PARK_TREE_B := preload("res://buildings/park_tree_b/tree.tscn")
 const PARK_TREE_VIEWS := [&"View01", &"View02", &"View03", &"View04"]
@@ -55,6 +56,10 @@ var _modules: Dictionary[Building, Sprite2D] = {}
 var _preview: Array[Sprite2D] = []
 var _demolition_targets: Array[Sprite2D] = []
 var _build_mode_dim := false
+var _overview := false
+var _fence_sides: Array[MultiMeshInstance2D] = []
+var _highlighted_modules: Dictionary[Building, bool] = {}
+var _sprite_material: ShaderMaterial
 var streets := StreetLayer.new()
 @onready var _park_trees := Node2D.new()
 
@@ -62,6 +67,8 @@ var streets := StreetLayer.new()
 func _ready() -> void:
 	transform = Camera.UNPROJECT
 	y_sort_enabled = true
+	_sprite_material = ShaderMaterial.new()
+	_sprite_material.shader = SpriteSecurityTint
 	# Las calles son planas en el suelo: se dibujan sobre el terreno y bajo peatones y edificios.
 	add_child(streets)
 	for kind: Building.Kind in MODELS:
@@ -103,15 +110,11 @@ func _read_views(model: Node, view_names: Array, sprite_scale: float) -> ModelVi
 	return views
 
 
-# La variante visual se deriva de la posición de la casilla, como la distribución
-# de los árboles de los parques: aleatoria en apariencia y reproducible al cargar.
-static func variant_index(location: Vector2, count: int) -> int:
-	return posmod(hash(location), count)
-
-
-func _views_for(kind: Building.Kind, location: Vector2) -> ModelViews:
+# La variante visual se sortea al seleccionar el edificio en Construir, antes de
+# mostrar la vista previa, y se conserva en cada módulo: no depende de la casilla.
+func _views_for(kind: Building.Kind, variant: int) -> ModelViews:
 	var variants: Array = _models[kind]
-	return variants[variant_index(location, variants.size())]
+	return variants[posmod(variant, variants.size())]
 
 
 func update_park_trees(parks: Array[Node]) -> void:
@@ -131,6 +134,22 @@ func update_park_trees(parks: Array[Node]) -> void:
 
 func set_park_trees_visible(enabled: bool) -> void:
 	_park_trees.visible = enabled
+
+
+# En la vista general (zoom <= 0.5) se ocultan los sprites PNG y se muestran
+# los Polygon2D subyacentes con su color plano por tipo de edificio.
+func set_overview(enabled: bool) -> void:
+	if _overview == enabled:
+		return
+	_overview = enabled
+	for module in _modules:
+		module.self_modulate.a = 1.0 if enabled else 0.0
+	for sprite in _modules.values():
+		sprite.visible = not enabled
+	_park_trees.visible = not enabled
+	for fence in _fence_sides:
+		fence.visible = not enabled
+	streets.set_overview(enabled)
 
 
 # En el modo Construir los módulos ya colocados se dibujan semitransparentes
@@ -188,10 +207,15 @@ func _add_fence_side(positions: PackedVector2Array, view: int) -> void:
 	side.multimesh = mesh
 	side.texture = texture
 	add_child(side)
+	_fence_sides.append(side)
 
 
 static func supports(kind: Building.Kind) -> bool:
 	return MODELS.has(kind)
+
+
+static func variant_count(kind: Building.Kind) -> int:
+	return 1 + MODEL_VARIANTS.get(kind, []).size()
 
 
 func add_module(module: Building) -> void:
@@ -199,28 +223,61 @@ func add_module(module: Building) -> void:
 		return
 	var sprite := _new_sprite()
 	_modules[module] = sprite
-	module.self_modulate.a = 0.0
+	module.self_modulate.a = 1.0 if _overview else 0.0
+	sprite.visible = not _overview
 	_apply_build_mode_dim(sprite)
 	update_module(module)
 
 
 func update_module(module: Building) -> void:
 	if _modules.has(module):
-		_set_view(_modules[module], _views_for(module.kind(), module.global_position), module.global_position, module.entrance_turns)
+		_set_view(_modules[module], _views_for(module.kind(), module.variant), module.global_position, module.entrance_turns)
 
 
 func remove_module(module: Building) -> void:
 	var sprite: Sprite2D = _modules.get(module)
 	if sprite != null:
 		_modules.erase(module)
+		_highlighted_modules.erase(module)
 		remove_child(sprite)
 		sprite.queue_free()
 
 
 func set_highlighted(module: Building, highlighted: bool) -> void:
+	_highlighted_modules[module] = highlighted
+	_update_sprite_self_modulate(module)
+
+
+# Aplica el tinte de seguridad al sprite isométrico via instance uniform del
+# shader. En la vista normal los Polygon2D están ocultos, así que el tinte
+# debe aplicarse al sprite visible.
+func set_security_tint(module: Building, color: Color) -> void:
 	var sprite: Sprite2D = _modules.get(module)
 	if sprite != null:
-		sprite.self_modulate = Color(0.75, 0.93, 1.25) if highlighted else Color.WHITE
+		sprite.set_instance_shader_parameter(&"security_tint", color)
+
+
+func clear_security_tints() -> void:
+	for sprite in _modules.values():
+		sprite.set_instance_shader_parameter(&"security_tint", Color(1.0, 1.0, 1.0, 0.0))
+
+
+func set_pollution_tint(module: Building, color: Color) -> void:
+	var sprite: Sprite2D = _modules.get(module)
+	if sprite != null:
+		sprite.set_instance_shader_parameter(&"pollution_tint", color)
+
+
+func clear_pollution_tints() -> void:
+	for sprite in _modules.values():
+		sprite.set_instance_shader_parameter(&"pollution_tint", Color(1.0, 1.0, 1.0, 0.0))
+
+
+func _update_sprite_self_modulate(module: Building) -> void:
+	var sprite: Sprite2D = _modules.get(module)
+	if sprite == null:
+		return
+	sprite.self_modulate = Color(0.75, 0.93, 1.25) if _highlighted_modules.get(module, false) else Color.WHITE
 
 
 func set_demolition_targets(targets: Array[Node2D]) -> void:
@@ -251,7 +308,7 @@ func module_at(world_point: Vector2) -> Building:
 	return closest
 
 
-func show_preview(kind: Building.Kind, locations: Array[Vector2], turns: int, allowed: bool) -> void:
+func show_preview(kind: Building.Kind, locations: Array[Vector2], turns: int, allowed: bool, variant: int) -> void:
 	while _preview.size() > locations.size():
 		var sprite: Sprite2D = _preview.pop_back()
 		remove_child(sprite)
@@ -260,13 +317,14 @@ func show_preview(kind: Building.Kind, locations: Array[Vector2], turns: int, al
 		if index == _preview.size():
 			_preview.append(_new_sprite())
 		var sprite := _preview[index]
-		_set_view(sprite, _views_for(kind, locations[index]), locations[index], turns)
+		_set_view(sprite, _views_for(kind, variant), locations[index], turns)
 		sprite.self_modulate = Color(1.0, 1.0, 1.0, 0.55) if allowed else Color(1.0, 0.45, 0.45, 0.5)
 
 
 func _new_sprite() -> Sprite2D:
 	var sprite := Sprite2D.new()
 	sprite.centered = false
+	sprite.material = _sprite_material
 	add_child(sprite)
 	return sprite
 

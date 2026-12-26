@@ -20,6 +20,7 @@ var zoom := Vector2.ONE:
 var _dragging := false
 var _followed_citizen: Inhabitant
 var _crime_suspect_id := 0
+var _canvas_dirty := true
 
 
 func _ready() -> void:
@@ -64,11 +65,17 @@ func _process(delta: float) -> void:
 	)
 	if direction != Vector2.ZERO and not get_viewport().gui_get_focus_owner() is LineEdit:
 		_followed_citizen = null
+		var previous := position
 		position += UNPROJECT * (direction.normalized() * PAN_SPEED * delta / (zoom.x * Engine.time_scale))
+		_canvas_dirty = _canvas_dirty or position != previous
 	elif is_instance_valid(_followed_citizen) and not _followed_citizen.is_queued_for_deletion():
 		var fraction := Engine.get_physics_interpolation_fraction() if not get_tree().paused else 1.0
-		global_position = _followed_citizen.visual_position(Engine.get_physics_frames(), fraction)
-	_update_canvas()
+		var target := _followed_citizen.visual_position(Engine.get_physics_frames(), fraction)
+		if global_position != target:
+			global_position = target
+			_canvas_dirty = true
+	if _canvas_dirty:
+		_update_canvas()
 
 
 func _input(event: InputEvent) -> void:
@@ -117,3 +124,4 @@ func _update_canvas() -> void:
 	var projection := PROJECTION.scaled(zoom)
 	projection.origin = view_size * 0.5 - projection.basis_xform(global_position)
 	get_viewport().canvas_transform = projection
+	_canvas_dirty = false

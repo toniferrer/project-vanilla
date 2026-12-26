@@ -4,18 +4,22 @@ const Building := preload("res://buildings/building.gd")
 const IsometricBuildings := preload("res://world/isometric_buildings.gd")
 const Park := preload("res://buildings/park.gd")
 const CobblestoneStreet := preload("res://world/transport/cobblestone_street.gd")
+const PollutionManager := preload("res://pollution/pollution_manager.gd")
 const GRID_SPACING := 24.0
 const GRID_SNAP_DISTANCE := 6.0
 const MODULE_SNAP_DISTANCE := GRID_SPACING * 0.5
 const MODULE_SIDES := [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]
 const PREVIEW_OPACITY := 0.45
 const BLOCKED_COLOR := Color(0.25, 0.25, 0.25, PREVIEW_OPACITY)
+const POLLUTION_PREVIEW_COLOR := Color(0.651, 0.173, 0.133, 0.15)
+const POLLUTION_PREVIEW_BORDER := Color(0.651, 0.173, 0.133, 0.4)
 
 var active := false
 var placing_park := false
 var placing_street := false
 var kind := Building.Kind.RESIDENTIAL
 var turns := 0
+var variant := 0
 var prefer_module_entrance := false
 var dragging := false
 var drag_origin := Vector2.ZERO
@@ -32,6 +36,7 @@ var _can_place_park: Callable
 var _can_place_street: Callable
 var _parks: Node2D
 var _isometric: IsometricBuildings
+var _pollution_preview: Node2D
 
 
 func configure(
@@ -54,6 +59,14 @@ func configure(
 	_can_place_street = can_place_street
 	_parks = parks
 	_isometric = isometric
+	_pollution_preview = Node2D.new()
+	_pollution_preview.name = "PollutionPreview"
+	var unshaded := CanvasItemMaterial.new()
+	unshaded.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
+	_pollution_preview.material = unshaded
+	_pollution_preview.draw.connect(_draw_pollution_preview)
+	_pollution_preview.hide()
+	add_child(_pollution_preview)
 
 
 func start(building_kind: Building.Kind) -> void:
@@ -61,12 +74,16 @@ func start(building_kind: Building.Kind) -> void:
 	placing_park = false
 	placing_street = false
 	kind = building_kind
+	# La variante visual se sortea al seleccionar el edificio, antes de mostrar
+	# la vista previa, y no depende de la casilla donde se coloca.
+	variant = randi() % IsometricBuildings.variant_count(building_kind)
 	polygon = _current_outline()
 	material = null if Building.is_security_module(kind) else _building_material
 	_entrance.visible = not Building.is_security_module(kind)
 	turns = 0
 	prefer_module_entrance = false
 	active = true
+	_update_pollution_preview()
 
 
 func start_park() -> void:
@@ -77,6 +94,7 @@ func start_park() -> void:
 	placing_park = true
 	material = null
 	_entrance.hide()
+	_update_pollution_preview()
 
 
 func start_street() -> void:
@@ -89,6 +107,7 @@ func start_street() -> void:
 	_entrance.hide()
 	turns = 0
 	prefer_module_entrance = false
+	_update_pollution_preview()
 
 
 func finish() -> void:
@@ -97,8 +116,9 @@ func finish() -> void:
 	placing_park = false
 	placing_street = false
 	material = _building_material
-	_isometric.show_preview(kind, [], turns, false)
+	_isometric.show_preview(kind, [], turns, false, variant)
 	_isometric.streets.show_preview([], false)
+	_update_pollution_preview()
 	hide()
 
 
@@ -110,8 +130,9 @@ func begin_drag(pointer: Vector2) -> void:
 
 func cancel_drag() -> void:
 	dragging = false
-	_isometric.show_preview(kind, [], turns, false)
+	_isometric.show_preview(kind, [], turns, false, variant)
 	_isometric.streets.show_preview([], false)
+	_update_pollution_preview()
 	queue_redraw()
 
 
@@ -130,7 +151,7 @@ func drag_locations(pointer: Vector2, plan: Callable, refresh := false) -> Array
 		if placing_street:
 			_isometric.streets.show_preview(_drag_locations, true)
 		elif _uses_isometric_art():
-			_isometric.show_preview(kind, _drag_locations, turns, true)
+			_isometric.show_preview(kind, _drag_locations, turns, true, variant)
 	return _drag_locations
 
 
@@ -150,11 +171,26 @@ func handle_rotation(event: InputEvent) -> bool:
 	return true
 
 
+func _draw_pollution_preview() -> void:
+	var radius := PollutionManager.INDUSTRIAL_RADIUS * PollutionManager.CELL_SIZE
+	_pollution_preview.draw_circle(Vector2.ZERO, radius, POLLUTION_PREVIEW_COLOR, true, -1.0, true)
+	_pollution_preview.draw_arc(Vector2.ZERO, radius, 0.0, TAU, 64, POLLUTION_PREVIEW_BORDER, 2.0, true)
+
+
+func _update_pollution_preview() -> void:
+	var show_pollution: bool = active and not placing_park and not placing_street \
+		and kind == Building.Kind.INDUSTRIAL and visible and not dragging
+	_pollution_preview.visible = show_pollution
+	if show_pollution:
+		_pollution_preview.queue_redraw()
+
+
 func update_preview(pointer: Vector2) -> void:
 	visible = pointer_is_on_map(pointer)
 	if not visible:
-		_isometric.show_preview(kind, [], turns, false)
+		_isometric.show_preview(kind, [], turns, false, variant)
 		_isometric.streets.show_preview([], false)
+		_update_pollution_preview()
 		return
 	var isometric := _uses_isometric_art()
 	self_modulate.a = 0.0 if isometric and not dragging else 1.0
@@ -165,6 +201,7 @@ func update_preview(pointer: Vector2) -> void:
 			polygon = PackedVector2Array()
 		material = _drag_material
 		_entrance.hide()
+		_update_pollution_preview()
 		return
 	if polygon.is_empty():
 		polygon = _current_outline()
@@ -186,13 +223,14 @@ func update_preview(pointer: Vector2) -> void:
 		else:
 			_isometric.streets.show_preview([position], can_place)
 	elif isometric:
-		_isometric.show_preview(kind, [position], turns, can_place)
+		_isometric.show_preview(kind, [position], turns, can_place, variant)
 	else:
-		_isometric.show_preview(kind, [], turns, false)
+		_isometric.show_preview(kind, [], turns, false, variant)
 	if not can_place:
 		color = BLOCKED_COLOR
 	else:
 		color = Color(module_color, PREVIEW_OPACITY)
+	_update_pollution_preview()
 
 
 func _draw() -> void:

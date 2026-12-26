@@ -7,9 +7,13 @@ const CAPACITY := 3
 
 enum Slot { FREE, RESERVED, OCCUPIED }
 
+const POLLUTION_WARNING_THRESHOLD := 0.3
+
 var _slots: Dictionary[int, Slot] = {}
 var _residents := 0
 var _vacancy_warning: Node2D
+var _pollution_warning: Node2D
+var _pollution_level := 0.0
 
 
 func kind() -> Kind:
@@ -61,6 +65,40 @@ func _draw_vacancy_warning() -> void:
 	_vacancy_warning.draw_arc(Vector2.ZERO, 13.0, 0.0, TAU, 32, amber, 2.0, true)
 	_vacancy_warning.draw_line(Vector2(0, -6), Vector2(0, 1), amber, 3.0, true)
 	_vacancy_warning.draw_circle(Vector2(0, 6), 1.6, amber, true, -1.0, true)
+
+
+func _update_pollution_warning(pollution: float) -> void:
+	_pollution_level = pollution
+	var show_warning := pollution > POLLUTION_WARNING_THRESHOLD
+	if show_warning and _pollution_warning == null:
+		_pollution_warning = Node2D.new()
+		_pollution_warning.name = "PollutionWarning"
+		_pollution_warning.z_index = 2
+		_pollution_warning.transform = MapCamera.UNPROJECT.scaled_local(Vector2.ONE * 0.65)
+		_pollution_warning.position = MapCamera.UNPROJECT * Vector2(22, -42)
+		var unshaded := CanvasItemMaterial.new()
+		unshaded.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
+		_pollution_warning.material = unshaded
+		_pollution_warning.draw.connect(_draw_pollution_warning)
+		add_child(_pollution_warning)
+	if _pollution_warning != null:
+		_pollution_warning.visible = show_warning
+		if show_warning:
+			_pollution_warning.queue_redraw()
+
+
+func _draw_pollution_warning() -> void:
+	var color := Color("#E5A93C")
+	if _pollution_level >= 0.7:
+		color = Color("#A62C22")
+	elif _pollution_level >= 0.5:
+		color = Color("#F28C33")
+	_pollution_warning.draw_circle(Vector2.ZERO, 12.0, Color("#24364afa"), true, -1.0, true)
+	_pollution_warning.draw_arc(Vector2.ZERO, 11.0, 0.0, TAU, 32, color, 2.0, true)
+	for i in 3:
+		var y := -4.0 + i * 4.0
+		var alpha := 1.0 - i * 0.25
+		_pollution_warning.draw_arc(Vector2(0, y), 5.0 - i, PI, TAU, 8, Color(color, alpha), 1.5, true)
 
 
 func vacant_slot() -> int:

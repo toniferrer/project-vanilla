@@ -76,7 +76,8 @@ static func _valid_walking_marks(marks: Variant) -> bool:
 
 static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := false,
 		compact_security := false, low_density := false, cobblestone_streets := false,
-		energy_needs := false, home_wait_needs := false) -> bool:
+		energy_needs := false, home_wait_needs := false, government_house := false,
+		visual_variants := false) -> bool:
 	if not city is Dictionary or not integer(city.get("day"), 1) \
 			or not _number(city.get("elapsed")) or city.elapsed < 0 or city.elapsed >= DAY_DURATION \
 			or not integer(city.get("game_speed", 1), 1, 4) \
@@ -186,13 +187,17 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 	var prepaid_lines := []
 	var positions := {}
 	var has_central_bank := false
-	var last_kind := Building.Kind.LOW_DENSITY_RESIDENTIAL if low_density else Building.Kind.CEMETERY
+	var has_government_house := false
+	var last_kind := Building.Kind.GOVERNMENT_HOUSE if government_house \
+		else (Building.Kind.LOW_DENSITY_RESIDENTIAL if low_density else Building.Kind.CEMETERY)
 	for index in city.buildings.size():
 		var building: Variant = city.buildings[index]
 		if not building is Dictionary or not _vector(building.get("position")) \
 				or not integer(building.get("kind"), 0, last_kind) \
 				or not Building.SecurityUpgrades.valid_state(building.get("security_upgrades", {})) \
 				or not integer(building.get("entrance_turns", 0), 0, 3) \
+				or (visual_variants and not building.has("variant")) \
+				or not integer(building.get("variant", 0), 0, 2) \
 				or not integer(building.get("entrance"), 0, city.buildings.size() - 1) \
 				or not building.get("residents") is Array:
 			return false
@@ -209,6 +214,10 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 			if has_central_bank or building.entrance != index:
 				return false
 			has_central_bank = true
+		if kind == Building.Kind.GOVERNMENT_HOUSE:
+			if has_government_house or building.entrance != index:
+				return false
+			has_government_house = true
 		if building.has("business"):
 			if not Building.is_business(kind) or building.entrance != index \
 					or not _valid_business(building.business, kind):

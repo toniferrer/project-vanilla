@@ -14,11 +14,11 @@ const SECURITY_MODULE_SIZE := 12.0
 # Los valores coinciden con los identificadores de las partidas guardadas.
 enum Kind { RESIDENTIAL = 0, INDUSTRIAL = 1, COMMERCIAL = 2, CENTRAL_BANK = 3,
 	POLICE_STATION = 4, PRISON = 5, SECURITY_CAMERA = 6, SECURITY_FENCE = 7, SECURITY_LIGHT = 8, CEMETERY = 9,
-	LOW_DENSITY_RESIDENTIAL = 10 }
+	LOW_DENSITY_RESIDENTIAL = 10, GOVERNMENT_HOUSE = 11 }
 
 const COLORS := [Color.RED, Routes.WORK_COLOR, Routes.FOOD_COLOR, Color("#b99b62"),
 	Color("#6495bf"), Color("#7d768b"), Color("#8ab2ab"), Color("#9ca5af"), Color("#b3a873"), Color("#739c88"),
-	Color("#c86f64")]
+	Color("#c86f64"), Color("#C85A17")]
 const SECURITY_CONSTRUCTION_COSTS := [150, 200, 30, 10, 15]
 const SecurityUpgrades := preload("res://crime/security_upgrades.gd")
 const LEGACY_OPENING_RANGES := {
@@ -28,6 +28,7 @@ const LEGACY_OPENING_RANGES := {
 }
 
 var entrance_turns := 0
+var variant := 0
 var routes: Routes
 var service: ServiceQueue
 var security_upgrades := SecurityUpgrades.new()
@@ -41,11 +42,13 @@ func kind() -> Kind:
 
 
 static func construction_cost(building_kind: Kind) -> int:
+	if building_kind == Kind.GOVERNMENT_HOUSE:
+		return 0
 	if building_kind == Kind.LOW_DENSITY_RESIDENTIAL:
 		return 20 * Currency.UNIT
 	if building_kind == Kind.CEMETERY:
 		return 50 * Currency.UNIT
-	if building_kind >= Kind.POLICE_STATION:
+	if building_kind >= Kind.POLICE_STATION and building_kind <= Kind.SECURITY_LIGHT:
 		return SECURITY_CONSTRUCTION_COSTS[building_kind - Kind.POLICE_STATION] * Currency.UNIT
 	return 2000 * Currency.UNIT if building_kind == Kind.CENTRAL_BANK else CONSTRUCTION_COST
 
@@ -184,7 +187,8 @@ func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dict
 			residents.append(state)
 	var state := {
 		"position": [position.x, position.y], "kind": kind(),
-		"entrance": indices[_entrance], "entrance_turns": entrance_turns, "residents": residents,
+		"entrance": indices[_entrance], "entrance_turns": entrance_turns, "variant": variant,
+		"residents": residents,
 	}
 	var upgrades := security_upgrades.save_state()
 	if not upgrades.is_empty():

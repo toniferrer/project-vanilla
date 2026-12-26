@@ -2,6 +2,19 @@
 
 [ext_resource type="Texture2D" uid="uid://b04w4cwjk65le" path="res://ui/control_icons.svg" id="1_pixels"]
 
+[sub_resource type="StyleBoxFlat" id="build_selected"]
+content_margin_left = 12.0
+content_margin_top = 5.0
+content_margin_right = 12.0
+content_margin_bottom = 5.0
+bg_color = Color(0.478, 0.181, 0.055, 1)
+border_width_left = 4
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.784, 0.353, 0.09, 1)
+anti_aliasing = false
+
 [sub_resource type="StyleBoxFlat" id="tooltip"]
 content_margin_left = 10.0
 content_margin_top = 6.0
@@ -159,22 +172,8 @@ border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
-border_color = Color(0.110, 0.122, 0.102, 1)
+border_color = Color(0.11, 0.122, 0.102, 1)
 anti_aliasing = false
-
-[sub_resource type="StyleBoxFlat" id="build_selected"]
-content_margin_left = 12.0
-content_margin_top = 5.0
-content_margin_right = 12.0
-content_margin_bottom = 5.0
-bg_color = Color(0.478, 0.181, 0.055, 1)
-border_width_left = 4
-border_width_top = 2
-border_width_right = 2
-border_width_bottom = 2
-border_color = Color(0.784, 0.353, 0.090, 1)
-anti_aliasing = false
-
 
 [sub_resource type="StyleBoxFlat" id="economy_card"]
 content_margin_left = 20.0

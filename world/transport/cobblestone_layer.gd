@@ -10,6 +10,7 @@ const EDGE_TOLERANCE := 0.001
 const DEMOLITION_COLOR := Color(1.0, 0.38, 0.38)
 const BLOCKED_COLOR := Color(0.85, 0.43, 0.43)
 const PREVIEW_COLOR := Color(1.05, 1.18, 1.28)
+const OVERVIEW_COLOR := Color("#6b5d4f")
 
 static var _atlas: ImageTexture
 
@@ -22,6 +23,7 @@ var _preview_masks: Dictionary[Vector2, int] = {}
 var _preview_locations: Array[Vector2] = []
 var _preview_allowed := false
 var _demolition: Dictionary[Vector2, bool] = {}
+var _overview := false
 
 
 func _ready() -> void:
@@ -156,6 +158,16 @@ func set_demolition_targets(targets: Array[Node2D]) -> void:
 			RenderingServer.canvas_item_set_self_modulate(_tiles[center], DEMOLITION_COLOR)
 
 
+# En la vista general se dibujan las calles como rectángulos marrones planos
+# en lugar del atlas de texturas de adoquines.
+func set_overview(enabled: bool) -> void:
+	if _overview == enabled:
+		return
+	_overview = enabled
+	for center in _tiles:
+		_draw_tile(_tiles[center], center, _connection_mask(center, {}, {}))
+
+
 func show_preview(locations: Array[Vector2], allowed: bool) -> void:
 	if allowed == _preview_allowed and (is_same(locations, _preview_locations) or locations == _preview_locations):
 		return
@@ -236,9 +248,19 @@ func _new_item() -> RID:
 
 func _draw_tile(item: RID, center: Vector2, mask: int) -> void:
 	var rect := Rect2(Camera.PROJECTION * center - TILE_SIZE * 0.5, TILE_SIZE)
-	var region := Rect2(Vector2(mask % 4, mask >> 2) * Vector2(TILE_PIXELS), Vector2(TILE_PIXELS))
 	RenderingServer.canvas_item_clear(item)
-	RenderingServer.canvas_item_add_texture_rect_region(item, rect, _atlas.get_rid(), region)
+	if _overview:
+		RenderingServer.canvas_item_add_rect(item, rect, OVERVIEW_COLOR)
+	else:
+		var region := Rect2(Vector2(mask % 4, mask >> 2) * Vector2(TILE_PIXELS), Vector2(TILE_PIXELS))
+		RenderingServer.canvas_item_add_texture_rect_region(item, rect, _atlas.get_rid(), region)
+
+
+const PAVING_HALF_WIDTH := 0.36
+const SIDEWALK_OUTER := 0.48
+const SIDEWALK_COLOR := Color("#9a8f7d")
+const SIDEWALK_EDGE_COLOR := Color("#6b6156")
+const CURB_COLOR := Color("#5a5248")
 
 
 static func _make_atlas() -> ImageTexture:
@@ -251,34 +273,93 @@ static func _make_atlas() -> ImageTexture:
 				var point := Vector2(uv.y + uv.x, uv.y - uv.x)
 				if maxf(absf(point.x), absf(point.y)) > 0.5:
 					continue
-				var distance := _paving_distance(point, mask)
-				if distance > 0.0:
-					continue
-				var color := Color("#4c4438")
-				if distance < -0.015:
-					var row := floori(point.y * 12.0)
-					var stone := Vector2(point.x * 10.0 + 0.5 * posmod(row, 2), point.y * 12.0)
-					var joint := stone.x - floorf(stone.x) < 0.11 or stone.y - floorf(stone.y) < 0.14
-					var variation := float(posmod(hash(Vector2i(stone.floor())), 19)) / 100.0 - 0.09
-					if distance > -0.065:
-						color = Color("#948572").lightened(variation * 0.6)
-					elif not joint:
-						color = Color("#7d7568").lightened(variation)
-				image.set_pixelv(origin + Vector2i(x, y), color)
+				var color := _pixel_color(point, mask)
+				if color.a > 0.0:
+					image.set_pixelv(origin + Vector2i(x, y), color)
 	return ImageTexture.create_from_image(image)
 
 
+static func _pixel_color(point: Vector2, mask: int) -> Color:
+	var paving := _paving_distance(point, mask)
+	if paving <= 0.0:
+		# Calzada de adoquines
+		var color := Color("#4c4438")
+		if paving < -0.015:
+			var row := floori(point.y * 12.0)
+			var stone := Vector2(point.x * 10.0 + 0.5 * posmod(row, 2), point.y * 12.0)
+			var joint := stone.x - floorf(stone.x) < 0.11 or stone.y - floorf(stone.y) < 0.14
+			var variation := float(posmod(hash(Vector2i(stone.floor())), 19)) / 100.0 - 0.09
+			if paving > -0.065:
+				color = Color("#948572").lightened(variation * 0.6)
+			elif not joint:
+				color = Color("#7d7568").lightened(variation)
+		return color
+	# Aceras en los lados sin conexión de calle
+	var sidewalk := _sidewalk_distance(point, mask)
+	if sidewalk <= 0.0:
+		# Bordillo en el borde interior de la acera (lado de la calzada)
+		if _curb_distance(point, mask) <= 0.0:
+			return CURB_COLOR
+		# Textura de losas de acera
+		var row := floori(point.y * 16.0)
+		var slab := Vector2(point.x * 14.0 + 0.5 * posmod(row, 2), point.y * 16.0)
+		var joint := slab.x - floorf(slab.x) < 0.08 or slab.y - floorf(slab.y) < 0.10
+		var variation := float(posmod(hash(Vector2i(slab.floor())), 13)) / 100.0 - 0.06
+		if joint:
+			return SIDEWALK_EDGE_COLOR.lightened(variation * 0.5)
+		return SIDEWALK_COLOR.lightened(variation)
+	return Color.TRANSPARENT
+
+
+static func _curb_distance(point: Vector2, mask: int) -> float:
+	# Bordillo: franja estrecha en el borde interior de la acera.
+	var distance := INF
+	for index in SIDES.size():
+		if mask & (1 << index):
+			continue
+		var side: Vector2 = SIDES[index]
+		var along := point.dot(side)
+		if along <= 0.0:
+			continue
+		var across := absf(point.cross(side))
+		var d := absf(along - PAVING_HALF_WIDTH) - 0.02
+		d = maxf(d, across - 0.5)
+		distance = minf(distance, d)
+	return distance
+
+
 static func _paving_distance(point: Vector2, mask: int) -> float:
-	var distance := maxf(absf(point.x), absf(point.y)) - 0.32
+	var distance := maxf(absf(point.x), absf(point.y)) - PAVING_HALF_WIDTH
 	for index in SIDES.size():
 		if mask & (1 << index):
 			var side: Vector2 = SIDES[index]
 			var along := point.dot(side)
 			var across := absf(point.cross(side))
-			distance = minf(distance, maxf(-along - 0.32, across - 0.32))
+			distance = minf(distance, maxf(-along - PAVING_HALF_WIDTH, across - PAVING_HALF_WIDTH))
 	for index in SIDES.size():
 		var next := (index + 1) % SIDES.size()
 		if mask & (1 << index) and mask & (1 << next):
-			var corner: Vector2 = (SIDES[index] + SIDES[next]) * 0.33
+			var corner: Vector2 = (SIDES[index] + SIDES[next]) * (PAVING_HALF_WIDTH + 0.01)
 			distance = minf(distance, point.distance_to(corner) - 0.10)
+	return distance
+
+
+static func _sidewalk_distance(point: Vector2, mask: int) -> float:
+	# Distancia a la zona de acera. Devuelve <= 0 si el punto está en una acera.
+	# La acera es la franja entre PAVING_HALF_WIDTH y SIDEWALK_OUTER medida
+	# desde el centro hacia el borde, en los lados sin conexión de calle.
+	var distance := INF
+	for index in SIDES.size():
+		if mask & (1 << index):
+			continue
+		var side: Vector2 = SIDES[index]
+		var along := point.dot(side)
+		if along <= 0.0:
+			continue
+		var across := absf(point.cross(side))
+		# Franja en la dirección del lado: entre PAVING_HALF_WIDTH y SIDEWALK_OUTER
+		var d := maxf(PAVING_HALF_WIDTH - along, along - SIDEWALK_OUTER)
+		# Limitar al ancho de la casilla en la dirección perpendicular
+		d = maxf(d, across - 0.5)
+		distance = minf(distance, d)
 	return distance

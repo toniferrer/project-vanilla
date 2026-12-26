@@ -34,6 +34,7 @@ func set_active(enabled: bool) -> void:
 	else:
 		for tile: Building in city._building_entrances:
 			tile.set_instance_shader_parameter(&"security_tint", Color.TRANSPARENT)
+		city._isometric.clear_security_tints()
 	queue_redraw()
 
 
@@ -60,8 +61,9 @@ func _rebuild() -> void:
 		var security: float = city._crime.security.cached_building_security(entrance)
 		var color := _color_for(security)
 		for tile: Building in modules:
-			tile.set_instance_shader_parameter(&"security_tint",
-				Color("#3F4733bb") if kind == Building.Kind.SECURITY_FENCE else color)
+			var tint := Color("#3F4733bb") if kind == Building.Kind.SECURITY_FENCE else color
+			tile.set_instance_shader_parameter(&"security_tint", tint)
+			city._isometric.set_security_tint(tile, tint)
 			if kind == Building.Kind.SECURITY_CAMERA:
 				_radius_markers.append({"position": tile.global_position, "radius": Camera.DETECTION_RADIUS * 48.0,
 					"color": Color(SAFE, 0.14), "police": false})

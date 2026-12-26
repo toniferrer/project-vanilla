@@ -38,9 +38,12 @@ const Residential := preload("res://buildings/residential.gd")
 const Cemetery := preload("res://buildings/cemetery.gd")
 const CobblestoneStreet := preload("res://world/transport/cobblestone_street.gd")
 const SecurityPanel := preload("res://ui/panels/security_panel.tscn")
+const PollutionPanel := preload("res://ui/panels/pollution_panel.tscn")
 const CrimeSystem := preload("res://crime/crime_system.gd")
 const SecurityOverlay := preload("res://ui/security_overlay.gd")
+const PollutionOverlay := preload("res://pollution/pollution_overlay.gd")
 enum CatalogTool { STREET = -3, TRAM = -2, PARK = -1 }
+enum ViewMode { NONE, SECURITY, POLLUTION }
 
 const BUILD_CATALOG := {
 	"Edificios": {
@@ -60,6 +63,7 @@ const BUILD_CATALOG := {
 		Building.Kind.SECURITY_LIGHT: ["Farola", preload("res://buildings/security_light_isometric/view_01.png")],
 	},
 	"Gobierno": {
+		Building.Kind.GOVERNMENT_HOUSE: ["Casa de Gobierno", preload("res://buildings/central_bank_isometric/view_01.png")],
 		Building.Kind.CENTRAL_BANK: ["Banco Central", preload("res://buildings/central_bank_isometric/view_01.png")],
 		Building.Kind.POLICE_STATION: ["Comisaría", preload("res://buildings/police_station_isometric/view_01.png")],
 		Building.Kind.PRISON: ["Cárcel", preload("res://buildings/prison_isometric/view_01.png")],
@@ -77,12 +81,19 @@ var _economy: CityEconomy
 var _displayed_minute := -1
 var _simulation_minute := -1
 var _has_central_bank := false
+var _has_government_house := false
 var _population := 0
 var _security_panel: PanelContainer
 var _security_legend: PanelContainer
-var _security_button: Button
+var _pollution_panel: PanelContainer
+var _pollution_legend: PanelContainer
+var _views_button: Button
+var _views_menu: PopupMenu
 var _overlay_status: Label
 var _security_city: Node2D
+var _security_overlay: SecurityOverlay
+var _pollution_overlay: PollutionOverlay
+var _current_view: ViewMode = ViewMode.NONE
 
 var _negative_family_count := 0
 var _negative_families: Array[Dictionary] = []
@@ -185,26 +196,51 @@ func _show_crime_notification(crime_type: int, title: String, minute: int, point
 		%PauseSimulation.button_pressed = true
 
 
-func bind_security(city: Node2D, overlay: SecurityOverlay) -> void:
+func bind_views(city: Node2D, security_overlay: SecurityOverlay, pollution_overlay: PollutionOverlay) -> void:
 	_security_city = city
+	_security_overlay = security_overlay
+	_pollution_overlay = pollution_overlay
 	_building_panel.bind_security(city)
 	var glass: Material = $PolicyButtons/LawsButtonPanel.material
+	
+	# Panel de seguridad
 	_security_panel = SecurityPanel.instantiate()
 	_security_panel.material = glass
 	_security_panel.theme_type_variation = &"PixelSurface"
 	add_child(_security_panel)
+	_security_panel.close_requested.connect(_close_security)
+	
+	# Panel de contaminación
+	_pollution_panel = PollutionPanel.instantiate()
+	_pollution_panel.material = glass
+	_pollution_panel.theme_type_variation = &"PixelSurface"
+	add_child(_pollution_panel)
+	_pollution_panel.close_requested.connect(_close_pollution)
+	
+	# Botón Vistas con menú desplegable
 	var surface := PanelContainer.new()
 	surface.material = glass
 	surface.theme_type_variation = &"PixelSurface"
 	$SecurityButtons.add_child(surface)
-	_security_button = Button.new()
-	_security_button.text = "Seguridad"
-	_security_button.tooltip_text = "Mostrar estadísticas y mapa de seguridad"
-	_security_button.theme_type_variation = &"HUDButton"
-	_security_button.toggle_mode = true
-	_security_button.custom_minimum_size = Vector2(32.0, 31.0)
-	surface.add_child(_security_button)
-	_security_panel.close_requested.connect(_close_security)
+	_views_button = Button.new()
+	_views_button.text = "Vistas"
+	_views_button.tooltip_text = "Seleccionar vista del mapa"
+	_views_button.theme_type_variation = &"HUDButton"
+	_views_button.custom_minimum_size = Vector2(32.0, 31.0)
+	surface.add_child(_views_button)
+	
+	_views_menu = PopupMenu.new()
+	_views_menu.add_radio_check_item("Ninguna", ViewMode.NONE)
+	_views_menu.add_radio_check_item("Seguridad", ViewMode.SECURITY)
+	_views_menu.add_radio_check_item("Contaminación", ViewMode.POLLUTION)
+	_views_menu.set_item_checked(0, true)
+	_views_menu.id_pressed.connect(_on_view_selected)
+	_views_button.pressed.connect(func() -> void:
+		_views_menu.position = Vector2i(_views_button.global_position) + Vector2i(0, _views_button.size.y)
+		_views_menu.popup())
+	add_child(_views_menu)
+	
+	# Leyenda de seguridad
 	_security_legend = PanelContainer.new()
 	_security_legend.theme = $SecurityButtons.theme
 	_security_legend.material = glass
@@ -237,30 +273,93 @@ func bind_security(city: Node2D, overlay: SecurityOverlay) -> void:
 		check.button_pressed = true
 		var property: String = item[1]
 		check.toggled.connect(func(enabled: bool) -> void:
-			overlay.set(property, enabled)
-			overlay.queue_redraw())
+			security_overlay.set(property, enabled)
+			security_overlay.queue_redraw())
 		content.add_child(check)
 	_overlay_status = Label.new()
 	content.add_child(_overlay_status)
 	_security_legend.hide()
-	_security_button.toggled.connect(func(enabled: bool) -> void:
-		if enabled:
-			city.prepare_security_overlay()
-		overlay.set_active(enabled)
-		_security_panel.visible = enabled
-		_security_legend.visible = enabled
-		refresh_security()
-		_fit_security_panels.call_deferred())
-	get_viewport().size_changed.connect(_fit_security_panels)
-	_fit_security_panels()
+	
+	# Leyenda de contaminación
+	_pollution_legend = PanelContainer.new()
+	_pollution_legend.theme = $SecurityButtons.theme
+	_pollution_legend.material = glass
+	_pollution_legend.theme_type_variation = &"PixelSurface"
+	add_child(_pollution_legend)
+	var p_content := VBoxContainer.new()
+	_pollution_legend.add_child(p_content)
+	var p_header := HBoxContainer.new()
+	p_content.add_child(p_header)
+	var p_title := Label.new()
+	p_title.text = "Vista de contaminación"
+	p_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p_header.add_child(p_title)
+	var p_close := Button.new()
+	p_close.text = "Cerrar"
+	p_close.pressed.connect(_close_pollution)
+	p_header.add_child(p_close)
+	var p_legend := RichTextLabel.new()
+	p_legend.bbcode_enabled = true
+	p_legend.fit_content = true
+	p_legend.scroll_active = false
+	p_legend.custom_minimum_size.x = 275.0
+	p_legend.text = "[color=#6F8F4E]■[/color] Limpio  [color=#E5A93C]■[/color] Moderado  [color=#A62C22]■[/color] Severo\n" \
+		+ "Cada casilla muestra su nivel de contaminación.\n" \
+		+ "Los edificios se tiñen según su exposición."
+	p_content.add_child(p_legend)
+	_pollution_legend.hide()
+	
+	get_viewport().size_changed.connect(_fit_view_panels)
+	_fit_view_panels()
+
+
+func _on_view_selected(mode: ViewMode) -> void:
+	# Desactivar la vista anterior
+	match _current_view:
+		ViewMode.SECURITY:
+			_security_overlay.set_active(false)
+			_security_panel.hide()
+			_security_legend.hide()
+		ViewMode.POLLUTION:
+			_pollution_overlay.set_active(false)
+			_pollution_panel.hide()
+			_pollution_legend.hide()
+	
+	_current_view = mode
+	
+	# Actualizar el check del menú
+	for i in _views_menu.item_count:
+		_views_menu.set_item_checked(i, _views_menu.get_item_id(i) == mode)
+	
+	# Activar la nueva vista
+	match mode:
+		ViewMode.SECURITY:
+			_security_city.prepare_security_overlay()
+			_security_overlay.set_active(true)
+			_security_panel.show()
+			_security_legend.show()
+			refresh_security()
+		ViewMode.POLLUTION:
+			_pollution_overlay.set_active(true)
+			_pollution_panel.show()
+			_pollution_legend.show()
+			refresh_pollution()
+		ViewMode.NONE:
+			pass
+	_fit_view_panels.call_deferred()
 
 
 func _close_security() -> void:
-	_security_button.button_pressed = false
-	_security_button.grab_focus()
+	_on_view_selected(ViewMode.NONE)
+	_views_button.grab_focus()
 
 
-func _fit_security_panels() -> void:
+func _close_pollution() -> void:
+	_on_view_selected(ViewMode.NONE)
+	_views_button.grab_focus()
+
+
+func _fit_view_panels() -> void:
 	if not is_inside_tree():
 		return
 	var screen := get_viewport().get_visible_rect().size
@@ -269,6 +368,11 @@ func _fit_security_panels() -> void:
 	_security_legend.reset_size()
 	_security_legend.position = Vector2(maxf(16.0, screen.x - _security_legend.size.x - 16.0),
 		maxf(110.0, screen.y - _security_legend.size.y - 75.0))
+	_pollution_panel.get_node("Content/Scroll").custom_minimum_size.y = clampf(screen.y - 235.0, 120.0, 420.0)
+	_pollution_panel.reset_size()
+	_pollution_legend.reset_size()
+	_pollution_legend.position = Vector2(maxf(16.0, screen.x - _pollution_legend.size.x - 16.0),
+		maxf(110, screen.y - _pollution_legend.size.y - 75.0))
 
 
 func refresh_security() -> void:
@@ -282,6 +386,11 @@ func refresh_security() -> void:
 				fleeing += 1
 		_overlay_status.text = "Delincuentes activos · %d\n%d hacia el objetivo · %d en fuga" % [
 			active.size(), active.size() - fleeing, fleeing]
+
+
+func refresh_pollution() -> void:
+	if _pollution_panel.visible:
+		_pollution_panel.refresh(_security_city)
 
 
 func pauses_on_crime_alert() -> bool:
@@ -419,7 +528,8 @@ func update_money(amount: int) -> void:
 		var cost := _economy.indexed_price(card.get_meta("base_cost"))
 		var title: String = card.get_meta("title")
 		var detail: String = card.get_meta("detail")
-		var already_built: bool = id == Building.Kind.CENTRAL_BANK and _has_central_bank
+		var already_built: bool = (id == Building.Kind.CENTRAL_BANK and _has_central_bank) \
+			or (id == Building.Kind.GOVERNMENT_HOUSE and _has_government_house)
 		var population_locked: bool = id == Building.Kind.RESIDENTIAL \
 			and _population < Building.MEDIUM_DENSITY_MIN_POPULATION
 		if population_locked:
@@ -428,7 +538,8 @@ func update_money(amount: int) -> void:
 		card.disabled = already_built or population_locked or amount < cost
 		var description: String = card.get_meta("description")
 		if already_built:
-			description = "Ya hay un Banco Central en la ciudad."
+			description = "Ya hay una Casa de Gobierno en la ciudad." if id == Building.Kind.GOVERNMENT_HOUSE \
+				else "Ya hay un Banco Central en la ciudad."
 		elif population_locked:
 			description = "Requiere al menos %d habitantes. Población actual: %d/%d." % [
 				Building.MEDIUM_DENSITY_MIN_POPULATION, _population, Building.MEDIUM_DENSITY_MIN_POPULATION,
@@ -498,6 +609,8 @@ func _add_build_card(id: int, title: String, thumbnail: Texture2D) -> void:
 				detail = "Módulo de seguridad"
 			if kind == Building.Kind.CENTRAL_BANK:
 				description = "Desbloquea Economía. Pulsa R para girar el módulo."
+			if kind == Building.Kind.GOVERNMENT_HOUSE:
+				description = "Desbloquea Leyes. Solo se puede construir una. Pulsa R para girar el módulo."
 			card.pressed.connect(build_requested.emit.bind(kind))
 	card.text = "%s\n%s" % [title, detail]
 	card.tooltip_text = description
@@ -653,12 +766,20 @@ func _close_wiki() -> bool:
 
 
 func _toggle_laws() -> void:
+	if not _has_government_house:
+		return
 	if not close_laws():
-		close_economy()
-		_close_wiki()
-		_close_hud_popovers()
-		_laws_panel.open()
-		%LawsButton.set_pressed_no_signal(true)
+		open_laws()
+
+
+func open_laws() -> void:
+	if not _has_government_house:
+		return
+	close_economy()
+	_close_wiki()
+	_close_hud_popovers()
+	_laws_panel.open()
+	%LawsButton.set_pressed_no_signal(true)
 
 
 func close_laws() -> bool:
@@ -715,6 +836,15 @@ func set_central_bank_built(built: bool) -> void:
 		close_economy()
 	%EconomyButton.disabled = not built
 	%EconomyButton.tooltip_text = "" if built else "Construye un Banco Central en Gobierno para abrir Economía."
+	update_money(_economy.money)
+
+
+func set_government_house_built(built: bool) -> void:
+	_has_government_house = built
+	if not built:
+		close_laws()
+	%LawsButton.disabled = not built
+	%LawsButton.tooltip_text = "" if built else "Construye la Casa de Gobierno en Gobierno para abrir Leyes."
 	update_money(_economy.money)
 
 
@@ -1027,8 +1157,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _close_wiki():
 			get_viewport().set_input_as_handled()
 			return
-		if _security_button != null and _security_button.button_pressed:
-			_close_security()
+		if _current_view != ViewMode.NONE:
+			_on_view_selected(ViewMode.NONE)
 			get_viewport().set_input_as_handled()
 			return
 		for index in _hud_popovers.size():
