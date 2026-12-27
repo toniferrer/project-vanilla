@@ -24,6 +24,7 @@ const WEIGHTS := [45, 25, 12, 2, 5, 1, 10]
 var security := SecurityManager.new()
 var average_criminal_index := 0.0
 var active: Dictionary[Resident, Dictionary] = {}
+var executions: Dictionary[Resident, Resident] = {}
 var imprisoned: Dictionary[Resident, Dictionary] = {}
 var rehabilitating: Dictionary[Resident, int] = {}
 var arresting_officers: Dictionary[Resident, Array] = {}
@@ -79,6 +80,7 @@ func save_state(buildings: Dictionary, parks: Dictionary, residents: Dictionary)
 			damage.append({"park": parks[park], "until": damaged_parks[park]})
 	return {"history": history.duplicate(true), "today": Array(counts_today), "successful_today": Array(successful_today),
 		"scheduled": _resident_keys(scheduled, residents), "journeys": journeys, "sentences": sentences,
+		"executions": _resident_keys(executions.keys(), residents),
 		"rehabilitation": rehabilitation, "arrests": arrests, "attempts": attempts, "damage": damage,
 		"average_index": average_criminal_index, "next_occasional_day": _next_occasional_day}
 
@@ -107,6 +109,8 @@ func restore_state(state: Dictionary, buildings: Array, parks: Array, residents:
 	_next_occasional_day = int(state.get("next_occasional_day", 0))
 	for key: String in state.scheduled:
 		scheduled.append(residents[key])
+	for key: String in state.get("executions", []):
+		executions[residents[key]] = null
 	for key: String in state.arrests:
 		var officers := []
 		for officer_key: String in state.arrests[key]:
@@ -211,7 +215,80 @@ func tick(map) -> void:
 			_handle_pursuit(resident, event, map, now)
 		else:
 			_handle_approach(resident, event, map, now)
+	_update_executions(map)
 	map._police.continue_patrols(_responding_officers())
+
+
+func execution_status(target: Resident, map) -> String:
+	if executions.has(target):
+		return "Policía en camino" if is_instance_valid(executions[target]) else "Ejecución pendiente"
+	if target.is_leaving_city() or target.is_queued_for_deletion():
+		return "El habitante está abandonando la ciudad"
+	if map._police.available_officers(target, _responding_officers()).is_empty():
+		return "No hay policías de turno disponibles"
+	return ""
+
+
+func request_execution(target: Resident, map) -> void:
+	if execution_status(target, map).is_empty():
+		executions[target] = null
+		_update_execution(target, map)
+
+
+func _update_executions(map) -> void:
+	for target: Resident in executions.keys():
+		if executions.has(target):
+			_update_execution(target, map)
+
+
+func _update_execution(target: Resident, map) -> void:
+	if not is_instance_valid(target) or target.is_queued_for_deletion() or target.is_leaving_city():
+		_finish_execution(target)
+		return
+	var officer: Resident = executions[target]
+	if officer != null and not map._police.can_respond(officer):
+		_release_execution_officer(target)
+		officer = null
+	if target.is_in_prison() or target._movement == Resident.Movement.RIDING_TRAM:
+		_release_execution_officer(target)
+		return
+	var destination := target.global_position if target.visible else target.security_trip_origin()
+	if officer == null:
+		var candidates: Array[Resident] = map._police.available_officers(target, _responding_officers())
+		candidates.sort_custom(func(a: Resident, b: Resident) -> bool:
+			return a.global_position.distance_squared_to(destination) < b.global_position.distance_squared_to(destination))
+		for candidate: Resident in candidates:
+			if map._police.dispatch(candidate, destination):
+				executions[target] = candidate
+				officer = candidate
+				break
+		if officer == null:
+			return
+	if not target.visible:
+		target.come_out_for_execution(destination)
+	var contact_distance := 2.0 * Resident.RADIUS + 0.5
+	if target.visible and officer.visible \
+			and officer.global_position.distance_squared_to(destination) <= contact_distance ** 2 \
+			and map._police.routes.pedestrian_detour_is_clear(officer.global_position, destination, destination):
+		map._show_execution_shot(officer.global_position, destination)
+		_finish_execution(target)
+		map._record_death(target, map.DeathCause.EXECUTION, true, destination)
+	elif officer.security_trip_blocked() \
+			or officer.security_destination().distance_squared_to(destination) > Resident.RADIUS ** 2:
+		if not map._police.dispatch(officer, destination):
+			_release_execution_officer(target)
+
+
+func _release_execution_officer(target: Resident) -> void:
+	var officer: Resident = executions[target]
+	if is_instance_valid(officer):
+		officer.end_security_trip()
+	executions[target] = null
+
+
+func _finish_execution(target: Resident) -> void:
+	_release_execution_officer(target)
+	executions.erase(target)
 
 
 func _restart_occasional_interval(day: int) -> void:
@@ -271,6 +348,8 @@ func _execute_crime(resident: Resident, event: Dictionary, map, now: int) -> voi
 	var responders: Array = map._police.responders(location, _responding_officers(), crime.alerted,
 		global_alarm)
 	if global_alarm:
+		responders = responders.filter(func(officer: Resident) -> bool:
+			return not executions.has(officer) and officer not in executions.values())
 		for other: Dictionary in active.values():
 			if other.has("responders"):
 				other.responders.clear()
@@ -376,6 +455,11 @@ func _responding_officers() -> Dictionary:
 	for event: Dictionary in active.values():
 		for officer in event.get("responders", []):
 			responding[officer] = true
+	for target: Resident in executions:
+		responding[target] = true
+		var officer: Resident = executions[target]
+		if is_instance_valid(officer):
+			responding[officer] = true
 	return responding
 
 
@@ -396,6 +480,11 @@ func _finish_crime(resident: Resident) -> void:
 
 
 func remove_resident(resident: Resident) -> void:
+	if executions.has(resident):
+		_finish_execution(resident)
+	for target: Resident in executions:
+		if executions[target] == resident:
+			executions[target] = null
 	if active.has(resident):
 		_finish_crime(resident)
 	for suspect: Resident in active.keys():
@@ -608,7 +697,7 @@ func _evaluate(resident: Resident, day: int, wellbeing: float, inequality: float
 
 
 func plan_crime(resident: Resident, map, occasional := false) -> void:
-	if not resident.is_available_for_security_trip():
+	if not resident.is_available_for_security_trip() or executions.has(resident) or resident in executions.values():
 		return
 	var origin := resident.security_trip_origin()
 	var options := {}

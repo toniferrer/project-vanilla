@@ -88,6 +88,9 @@ const CONSTRUCTION_BORDER := 2.0 * BuildTool.GRID_SPACING
 enum LineTool { NONE, TRAM }
 
 enum DeathCause { NATURAL, AGE_LIMIT, HEALTH, MURDER, EXECUTION }
+const EXECUTION_SHOT_PATH := "res://assets/execution_shot.wav"
+const EXECUTION_SHOT_RANGE := 1440.0
+const EXECUTION_SHOT_VOLUME_DB := -6.0
 
 class Arrival:
 	var home: Residential
@@ -314,7 +317,8 @@ func _ready() -> void:
 	_ui.building_residents_requested.connect(_load_building_residents)
 	_ui.citizen_changed.connect(_select_citizen)
 	_ui.citizen_building_requested.connect(_show_citizen_building)
-	_ui.configure_citizen_panel(_citizen_household_names)
+	_ui.configure_citizen_panel(_citizen_household_names, _crime.execution_status.bind(self),
+		_crime.request_execution.bind(self))
 	_ui.negative_family_selected.connect(_show_negative_family)
 	_ui.stock_warning_activated.connect(_show_stock_shop)
 	_citizen_highlight.draw.connect(_draw_citizen_highlight)
@@ -350,6 +354,7 @@ func _ready() -> void:
 	if _loading_city:
 		await _prepare_loading_routes()
 		_loading_city = false
+		Building.Inhabitant.unwalkable_recoveries = 0
 		$LoadingScreen.hide()
 		_ui.show()
 		_ui.set_process_unhandled_input(true)
@@ -713,11 +718,14 @@ func _annual_mortality(age: int) -> float:
 	return 0.30
 
 
-func _record_death(resident: Building.Inhabitant, cause: DeathCause, close_family := true) -> void:
+func _record_death(resident: Building.Inhabitant, cause: DeathCause, close_family := true,
+		death_position := Vector2.INF) -> void:
 	if not is_instance_valid(resident) or resident.is_queued_for_deletion():
 		return
 	var position := resident.global_position
-	if resident.is_in_prison() and _crime.imprisoned.has(resident):
+	if death_position.is_finite():
+		position = death_position
+	elif resident.is_in_prison() and _crime.imprisoned.has(resident):
 		position = Routes.access_point(_crime.imprisoned[resident].prison)
 	elif not _routes.is_walkable(position) and is_instance_valid(resident.home_building):
 		var entrance := Routes.access_point(resident.home_building)
@@ -729,6 +737,43 @@ func _record_death(resident: Building.Inhabitant, cause: DeathCause, close_famil
 	if close_family:
 		_close_orphaned_families()
 		_update_demographic_panel()
+
+
+func _show_execution_shot(origin: Vector2, target: Vector2) -> void:
+	var projection := get_canvas_transform()
+	var height := projection.affine_inverse().basis_xform(Vector2.UP * projection.x.length() * 6.0)
+	var tracer := Line2D.new()
+	tracer.z_index = 9
+	tracer.width = 2.0
+	tracer.default_color = Color("#E6DEC8")
+	tracer.points = PackedVector2Array([origin + height, target + height])
+	add_child(tracer)
+	var flash := Polygon2D.new()
+	flash.position = origin + height
+	flash.color = Color("#F28C33")
+	flash.polygon = PackedVector2Array([Vector2(-6, 0), Vector2(0, -6), Vector2(6, 0), Vector2(0, 6)])
+	tracer.add_child(flash)
+	var effect := tracer.create_tween().set_ignore_time_scale()
+	effect.tween_property(tracer, "modulate:a", 0.0, 0.24)
+	effect.tween_callback(tracer.queue_free)
+	_play_execution_shot(origin)
+
+
+func _play_execution_shot(origin: Vector2) -> void:
+	if not ResourceLoader.exists(EXECUTION_SHOT_PATH, "AudioStream"):
+		return
+	var camera := $MapCamera
+	var distance: float = camera.global_position.distance_to(origin)
+	var proximity := clampf(1.0 - distance / EXECUTION_SHOT_RANGE, 0.0, 1.0)
+	if is_zero_approx(proximity):
+		return
+	var zoom_gain := minf(camera.zoom.x, 1.0)
+	var player := AudioStreamPlayer.new()
+	player.stream = load(EXECUTION_SHOT_PATH) as AudioStream
+	player.volume_db = EXECUTION_SHOT_VOLUME_DB + linear_to_db(proximity * proximity * zoom_gain)
+	player.finished.connect(player.queue_free)
+	add_child(player)
+	player.play()
 
 
 func _draw_body(position: Vector2) -> Polygon2D:
@@ -1231,23 +1276,24 @@ func _update_pedestrian_batch(delta: float) -> void:
 		var tick := Engine.get_physics_frames()
 		var fraction := 1.0 if paused else Engine.get_physics_interpolation_fraction()
 		var to_map := global_transform.affine_inverse()
-		for person: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
-			if not person.is_visible_in_tree() or person.is_queued_for_deletion():
+		for person: Building.Inhabitant in _routes.pedestrian_view.candidates(view):
+			if person.is_queued_for_deletion():
 				continue
 			var point := person.visual_position(tick, fraction)
-			if view.has_point(point):
-				var phase_and_atlas := ((person.get_instance_id() >> 2) & 3) + int(person.sex) * 4
-				var projected := MapCamera.PROJECTION * point
-				var depth := _isometric.pedestrian_foreground_depth(projected)
-				var batch := _pedestrian_batch
-				var position_in_batch: Vector2
-				if depth != -INF:
-					batch = _pedestrian_depth_batch(depth)
-					position_in_batch = Vector2(projected.x, projected.y - depth - 0.01)
-				else:
-					position_in_batch = to_map * point
-				batch.append(position_in_batch, person.age, person.visual_facing(tick),
-						phase_and_atlas, person.visual_uniform_variant())
+			if not view.has_point(point):
+				continue
+			var phase_and_atlas := ((person.get_instance_id() >> 2) & 3) + int(person.sex) * 4
+			var projected := MapCamera.PROJECTION * point
+			var depth := _isometric.pedestrian_foreground_depth(projected)
+			var batch := _pedestrian_batch
+			var position_in_batch: Vector2
+			if depth != -INF:
+				batch = _pedestrian_depth_batch(depth)
+				position_in_batch = Vector2(projected.x, projected.y - depth - 0.01)
+			else:
+				position_in_batch = to_map * point
+			batch.append(position_in_batch, person.age, person.visual_facing(tick),
+					phase_and_atlas, person.visual_uniform_variant())
 	_pedestrian_batch.publish()
 	for index in _pedestrian_depth_used:
 		var batch := _pedestrian_depth_pool[index]
@@ -1391,6 +1437,7 @@ func _draw_courtyard_planting(center: Vector2, variant: int) -> void:
 
 	var foliage := Color("#30552d") if variant == 0 else Color("#526931")
 	var highlights := Color("#568440") if variant == 0 else Color("#919847")
+	_isometric.draw_courtyard_tree_shadow(_courtyard_trees, center)
 	_courtyard_trees.draw_circle(center, 6.0, foliage, true, -1.0, true)
 	_courtyard_trees.draw_circle(center + Vector2(-2, -2), 4.0, foliage.lerp(highlights, 0.7), true, -1.0, true)
 	_courtyard_trees.draw_circle(center + Vector2(2, -1), 3.0, highlights, true, -1.0, true)

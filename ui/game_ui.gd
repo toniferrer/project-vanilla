@@ -955,8 +955,8 @@ func refresh_citizen_panel() -> void:
 	_citizen_panel.refresh()
 
 
-func configure_citizen_panel(read_household: Callable) -> void:
-	_citizen_panel.configure(read_household, $BuildControls)
+func configure_citizen_panel(read_household: Callable, execution_status: Callable, request_execution: Callable) -> void:
+	_citizen_panel.configure(read_household, $BuildControls, execution_status, request_execution)
 
 
 func refresh_building_residents() -> void:
@@ -1024,6 +1024,33 @@ func update_development_routes(routes: Routes) -> void:
 		count.text = str(counts[index])
 		meter.max_value = total
 		meter.value = counts[index]
+	var population := 0
+	var stuck := 0
+	var retrying := 0
+	for person: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
+		population += 1
+		if person._visit != null:
+			continue
+		if person._service_retry_remaining > 0.0:
+			retrying += 1
+		if person._movement == Building.Inhabitant.Movement.TRAVELING \
+				and not person._sleeping and not person._is_inside_home() \
+				and is_instance_valid(person.routes) \
+				and not person.routes.is_walkable(person.global_position):
+			stuck += 1
+	var inhabitants := maxi(1, population)
+	_update_development_row("Stuck", stuck, inhabitants)
+	_update_development_row("Retrying", retrying, inhabitants)
+	_update_development_row("Recoveries", Building.Inhabitant.unwalkable_recoveries, inhabitants)
+
+
+func _update_development_row(row_name: String, count: int, total: int) -> void:
+	var row := $DevelopmentMode/Content/InhabitantStates.get_node(row_name)
+	var label: Label = row.get_node("Count")
+	var meter: ProgressBar = row.get_node("Meter")
+	label.text = str(count)
+	meter.max_value = total
+	meter.value = count
 
 
 func _input(event: InputEvent) -> void:

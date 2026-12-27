@@ -85,6 +85,7 @@ var _night := false
 var _fence_sides: Array[MultiMeshInstance2D] = []
 var _highlighted_modules: Dictionary[Building, bool] = {}
 var _sprite_material: ShaderMaterial
+var _contact_shadow_texture := GradientTexture2D.new()
 var streets := StreetLayer.new()
 @onready var _park_trees := Node2D.new()
 
@@ -92,6 +93,17 @@ var streets := StreetLayer.new()
 func _ready() -> void:
 	transform = Camera.UNPROJECT
 	y_sort_enabled = true
+	var shadow_gradient := Gradient.new()
+	shadow_gradient.offsets = PackedFloat32Array([0.0, 0.52, 1.0])
+	shadow_gradient.colors = PackedColorArray([
+		Color(0.11, 0.12, 0.10, 0.40),
+		Color(0.11, 0.12, 0.10, 0.30),
+		Color(0.11, 0.12, 0.10, 0.0),
+	])
+	_contact_shadow_texture.gradient = shadow_gradient
+	_contact_shadow_texture.fill = GradientTexture2D.FILL_RADIAL
+	_contact_shadow_texture.fill_from = Vector2(0.5, 0.5)
+	_contact_shadow_texture.fill_to = Vector2(1.0, 0.5)
 	_sprite_material = ShaderMaterial.new()
 	_sprite_material.shader = SpriteSecurityTint
 	# Las calles son planas en el suelo: se dibujan sobre el terreno y bajo peatones y edificios.
@@ -218,6 +230,7 @@ func update_park_trees(parks: Array[Node]) -> void:
 			var variant := park.tree_variants[index]
 			var views := _tree_views_b if variant >= 4 else _tree_views
 			_set_view(sprite, views, park.trees[index], variant % 4)
+			_add_contact_shadow(sprite, Vector2(20.0, 12.0), 2.0)
 			_park_trees.add_child(sprite)
 
 
@@ -229,6 +242,11 @@ func update_park_tree_visibility(is_bare: Callable) -> void:
 
 func set_park_trees_visible(enabled: bool) -> void:
 	_park_trees.visible = enabled
+
+
+func draw_courtyard_tree_shadow(layer: Node2D, center: Vector2) -> void:
+	layer.draw_texture_rect(_contact_shadow_texture,
+		Rect2(center - Vector2(8.0, 7.0), Vector2(18.0, 18.0)), false)
 
 
 # En la vista general (zoom <= 0.5) se ocultan los sprites PNG y se muestran
@@ -351,6 +369,20 @@ func add_module(module: Building) -> void:
 	sprite.visible = not _overview
 	_apply_build_mode_dim(sprite)
 	update_module(module)
+	var footprint_width := Building.module_footprint(Vector2.ZERO, module.kind()).size.x
+	var footprint_scale := footprint_width / Building.MODULE_SIZE
+	_add_contact_shadow(sprite, Vector2(86.0, 51.0) * footprint_scale, 3.0 * footprint_scale)
+
+
+func _add_contact_shadow(sprite: Sprite2D, projected_size: Vector2, offset_y: float) -> void:
+	var shadow := Sprite2D.new()
+	shadow.texture = _contact_shadow_texture
+	shadow.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	shadow.position = Vector2(0.0, offset_y) / sprite.scale
+	shadow.scale = projected_size / _contact_shadow_texture.get_size() / sprite.scale
+	# Sobre el terreno y debajo de los módulos y peatones, con el mismo anclaje.
+	shadow.z_index = -1
+	sprite.add_child(shadow)
 
 
 func update_module(module: Building) -> void:
@@ -527,6 +559,11 @@ func _new_sprite() -> Sprite2D:
 func _set_view(sprite: Sprite2D, model: ModelViews, location: Vector2, turns: int, night := false, animated := false) -> void:
 	var view := posmod(turns, model.textures.size())
 	sprite.position = Camera.PROJECTION * location
+	if sprite.scale != model.sprite_scale and sprite.get_child_count() > 0:
+		var shadow := sprite.get_child(0) as Sprite2D
+		var scale_ratio := sprite.scale / model.sprite_scale
+		shadow.position *= scale_ratio
+		shadow.scale *= scale_ratio
 	sprite.scale = model.sprite_scale
 	sprite.texture = model.night_textures[view] if night and not model.night_textures.is_empty() else model.textures[view]
 	sprite.offset = model.offsets[view]

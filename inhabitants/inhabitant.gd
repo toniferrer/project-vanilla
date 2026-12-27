@@ -34,12 +34,19 @@ const PEDESTRIAN_OVERLAP_DURATION := 10.0
 const DEPARTURE_BLOCK_LIMIT := 20.0
 const ACCESS_SPACING_DELAY := 0.25
 const PEDESTRIAN_SPACING_DELAY := 0.6
+const PEDESTRIAN_REPLAN_DELAY := 6.0
+const PEDESTRIAN_REPLAN_COOLDOWN := 4.0
+const PEDESTRIAN_YIELD_DELAY := 1.0
 const RELAXED_SPACING_FACTOR := 0.5
 const PEDESTRIAN_DETOUR_DELAY := 0.25
 const DOOR_YIELD_DISTANCE := 9.0
 const DOOR_ARRIVAL_RADIUS := RADIUS * 2.0
 const TRAM_APPROACH_DISTANCE := 32.0
 const TRAM_ARRIVAL_RADIUS := RADIUS * 2.0 + 2.0
+const LANE_OFFSET_STEP := 3.0
+const LANE_OFFSET_COUNT := 3
+const DOOR_SLOT_REACHED_DISTANCE := 0.5
+const UNWALKABLE_RECOVERY_DISTANCE := 48.0  # Alcance máximo del rescate de peatones atorados.
 const WALK_PREFERENCE := 25  # De 1 a 50. Cuanto más alto, más favorece caminar.
 const TRAM_PREFERENCE := 30  # De 1 a 50. Cuanto más alto, más favorece el tranvía.
 const VISIT_DURATION := 5  # Segundos de visita a un vecino.
@@ -80,6 +87,7 @@ static var _identity_rng := RandomNumberGenerator.new()
 static var _save_id_generator := Crypto.new()
 static var _park_rng := RandomNumberGenerator.new()
 static var _hour_generation := 0
+static var unwalkable_recoveries := 0  # Rescates acumulados desde que se cargó la partida.
 
 var save_id := _save_id_generator.generate_random_bytes(16).hex_encode()
 var age := _identity_rng.randi_range(0, MAX_INITIAL_AGE)
@@ -101,7 +109,14 @@ var full_name := _random_full_name()
 
 # El generador asigna el color, el sistema de rutas y el cuadrado de origen.
 var color := Color.RED
-var routes: Routes
+var routes: Routes:
+	set(value):
+		if routes != null:
+			routes.pedestrian_view.remove(self)
+		_visual_index_cell = Rect2()
+		routes = value
+		if is_inside_tree() and is_node_ready():
+			_sync_pedestrian_view()
 var home_building: Polygon2D  # Cuadrado al que vuelve tras cada visita.
 var parking_offset_y := 0.0
 var transport_preferences := Routes.TransportPreferences.new(WALK_PREFERENCE, TRAM_PREFERENCE)
@@ -190,14 +205,19 @@ var _movement := Movement.EXITING:
 	set(next_movement):
 		if _movement == next_movement:
 			return
+		if _movement == Movement.RIDING_TRAM and next_movement != Movement.RIDING_TRAM:
+			_release_tram_seat()
 		if _movement == Movement.WAITING_FOR_TRAM:
 			_release_tram_wait()
 			if next_movement != Movement.RIDING_TRAM:
 				show()
 		_movement = next_movement
 		if _movement == Movement.WAITING_FOR_TRAM:
+			_release_tram_access()
+			_release_door_access()
 			_visit.tram.add_waiting_passenger(_visit.boarding_stop, _visit.alighting_stop,
-					get_instance_id(), visual_appearance())
+					get_instance_id(), visual_appearance(), _tram_queue_ticket)
+			_tram_queue_ticket = -1
 			hide()
 var _door_building: Polygon2D
 var _service: ServiceQueue
@@ -205,12 +225,23 @@ var _tram: Routes.TramLine
 var _last_boarded_line := 0
 var _prepaid_line := 0
 var _alighting_stop := 0
+var _door_slot := -1
+var _door_slot_building: Polygon2D
+var _door_slot_reached := false
+var _exit_reservation := Vector2.INF
+var _exit_slot_attempt := 0
+var _exit_slot_retry_frame := -1
+var _tram_access_line: Routes.TramLine
+var _tram_queue_ticket := -1
+var _lane_offset := 0.0
+var _lane_initialized := false
+var _lane_geometry_check := false
 var _walk_segment_start := Vector2.INF
 var _blocked_target := Vector2.INF
 var _blocked_distance := INF
 var _blocked_time := 0.0
 var _blocked_this_step := false
-var _overlap_remaining := 0.0
+var _replan_cooldown := 0.0
 var _departure_progress_position := Vector2.INF
 var _departure_blocked_time := 0.0
 var _detour_side := 0.0
@@ -231,10 +262,13 @@ var _visual_previous := Vector2.ZERO
 var _visual_current := Vector2.ZERO
 var _visual_tick := -1
 var _visual_facing := 0
+var _visual_index_cell := Rect2()
 
 
 func _enter_tree() -> void:
 	_exiting_tree = false
+	_snap_visual_position()
+	_sync_pedestrian_view()
 
 
 func _ready() -> void:
@@ -246,6 +280,7 @@ func _ready() -> void:
 
 	_snap_visual_position()
 	_sync_pedestrian()
+	_sync_pedestrian_view()
 
 
 func _notification(what: int) -> void:
@@ -253,11 +288,25 @@ func _notification(what: int) -> void:
 		return
 	if what == NOTIFICATION_RESET_PHYSICS_INTERPOLATION:
 		_snap_visual_position()
+		_sync_pedestrian_view()
 	elif what == NOTIFICATION_LOCAL_TRANSFORM_CHANGED:
 		_track_visual_position()
 		_sync_pedestrian()
+		if not _visual_index_cell.has_point(_visual_current):
+			_sync_pedestrian_view()
 	elif what == NOTIFICATION_VISIBILITY_CHANGED:
 		_sync_pedestrian()
+		_sync_pedestrian_view()
+
+
+func _sync_pedestrian_view() -> void:
+	if routes == null or _exiting_tree:
+		return
+	if is_visible_in_tree():
+		_visual_index_cell = routes.pedestrian_view.update(self, _visual_previous, _visual_current)
+	else:
+		routes.pedestrian_view.remove(self)
+		_visual_index_cell = Rect2()
 
 
 func _snap_visual_position() -> void:
@@ -300,11 +349,16 @@ func visual_position(tick: int, fraction: float) -> Vector2:
 
 func _sync_pedestrian() -> void:
 	if routes != null:
-		var occupies_space := is_visible_in_tree() and _tram == null and not _crossing_border
-		routes.update_pedestrian(get_instance_id(), global_position if occupies_space else Vector2.INF)
+		var reserved := _exit_reservation.is_finite()
+		var occupies_space := (is_visible_in_tree() or reserved) and _tram == null and not _crossing_border
+		var point := _exit_reservation if reserved else global_position
+		var priority := _blocked_time + (Routes.DOOR_EXIT_PRIORITY if reserved else 0.0)
+		routes.update_pedestrian(get_instance_id(), point if occupies_space else Vector2.INF, priority)
 
 
 func settle_at_home() -> void:
+	_release_door_access()
+	_release_tram_access()
 	_door_building = home_building
 	global_position = home_building.global_position
 	reset_physics_interpolation()
@@ -384,11 +438,12 @@ func advance_inbound(delta: float) -> bool:
 			_crossing_border = false
 			_sync_pedestrian()
 		return false
-	var overlapping := _overlap_remaining > 0.0
 	var arrived := _advance_migration(Routes.access_point(_door_building), _door_building, delta)
-	_finish_pedestrian_step(delta, overlapping)
+	_finish_pedestrian_step(delta)
 	if not arrived:
 		return false
+	_release_door_access()
+	_release_tram_access()
 	_inbound = false
 	_visit = null
 	_route_revision = -1
@@ -398,6 +453,8 @@ func advance_inbound(delta: float) -> bool:
 
 
 func wait_for_arriving_family() -> void:
+	_release_door_access()
+	_release_tram_access()
 	_inbound = true
 	hide()
 
@@ -540,6 +597,12 @@ func start_security_trip(destination: Vector2, path: PackedVector2Array, keep_sh
 
 func security_destination() -> Vector2:
 	return _security_destination
+
+
+func come_out_for_execution(destination: Vector2) -> void:
+	if not _security_destination.is_equal_approx(destination):
+		start_security_trip(destination, PackedVector2Array())
+		_movement = Movement.EXITING
 
 
 func security_trip_arrived() -> bool:
@@ -864,13 +927,10 @@ func _walk_to_city_exit(delta: float) -> void:
 		if _route_revision != routes.revision:
 			routes.queue_route_request(get_instance_id(), _plan_migration.bind(city_exit, home_building, access), "salida de la ciudad")
 			return
-		if _visit != null and _move_to_access(access, delta):
+		if _visit != null and _move_out_of_building(delta):
 			_movement = Movement.TRAVELING
+			_release_door_access()
 		return
-	if _movement == Movement.TRAVELING and _visit != null and _route_revision == routes.revision \
-			and is_instance_valid(_door_building) \
-			and global_position.distance_squared_to(Routes.access_point(_door_building)) <= DOOR_YIELD_DISTANCE * DOOR_YIELD_DISTANCE:
-		routes.mark_door_exit(_door_building)
 	if _advance_migration(city_exit, home_building, delta):
 		if not city_door.is_finite():
 			_leave_city()
@@ -968,10 +1028,13 @@ func _physics_process(delta: float) -> void:
 func _advance_movement(delta: float) -> void:
 	if _inbound:
 		return
-	var overlapping := _overlap_remaining > 0.0
+	_replan_cooldown = maxf(0.0, _replan_cooldown - delta)
 	_move_for_activity(delta)
-	if _blocked_this_step or _blocked_target.is_finite() or overlapping:
-		_finish_pedestrian_step(delta, overlapping)
+	if _route_revision != routes.revision:
+		# Una ruta pendiente no es una recuperación: conserva la espera y la prioridad.
+		_blocked_this_step = false
+	elif _blocked_this_step or _blocked_target.is_finite():
+		_finish_pedestrian_step(delta)
 
 
 func _move_for_activity(delta: float) -> void:
@@ -1074,8 +1137,9 @@ func _move_for_activity(delta: float) -> void:
 	# Dentro del cuadrado, cruza únicamente el acceso asignado.
 	match _movement:
 		Movement.EXITING:
-			if _move_to_access(Routes.access_point(_door_building), delta):
+			if _move_out_of_building(delta):
 				_movement = Movement.TRAVELING
+				_release_door_access()
 			return
 		Movement.ENTERING:
 			if _move_to_access(_door_building.global_position, delta):
@@ -1096,9 +1160,14 @@ func _move_for_activity(delta: float) -> void:
 				and routes.can_keep_walking_visit(_visit, global_position, _waypoint):
 			_route_revision = routes.revision
 		else:
+			_release_door_access()
+			_release_tram_access()
 			routes.queue_route_request(get_instance_id(), _resolve_route_request, ROUTE_ACTIVITY_NAMES[_activity])
 			return
 	if _visit == null:
+		_release_door_access()
+		_release_tram_access()
+		_recover_unwalkable_position()
 		if _activity in [Activity.WORK, Activity.FREE_TIME]:
 			if _activity == Activity.FREE_TIME and _is_inside_home():
 				_wait_at_home()
@@ -1109,7 +1178,7 @@ func _move_for_activity(delta: float) -> void:
 			_retry_service_trip(delta)
 		return
 
-	if _overlap_remaining <= 0.0 and defer_walking.is_valid() and _waypoint < _visit.points.size() \
+	if defer_walking.is_valid() and _waypoint < _visit.points.size() \
 			and _visit.tram == null and not _near_arrival_door(_visit.points.point_at(_waypoint)) \
 			and defer_walking.call(self, _visit.points.point_at(_waypoint), delta):
 		_deferred_visit = _visit
@@ -1118,9 +1187,9 @@ func _move_for_activity(delta: float) -> void:
 
 	var remaining := delta
 	while _waypoint < _visit.points.size():
-		var target := _travel_target()
 		if not _walk_segment_start.is_finite():
 			_walk_segment_start = global_position
+		var target := _lane_target(_travel_target(), _walk_segment_start)
 		var distance := global_position.distance_to(target)
 		var speed := routes.walking_speed(global_position)
 		if not _step_to_travel_target(target, speed * remaining, minf(remaining, distance / speed)):
@@ -1183,8 +1252,9 @@ func _advance_security_trip(delta: float) -> void:
 				return
 			_wait_remaining = 0.0
 	if _movement == Movement.EXITING:
-		if _move_to_access(Routes.access_point(_door_building), delta):
+		if _move_out_of_building(delta):
 			_movement = Movement.TRAVELING
+			_release_door_access()
 			show()
 		return
 	if _security_revision != _security_routes.revision:
@@ -1217,6 +1287,33 @@ func _retry_service_trip(delta: float) -> void:
 		_route_revision = -1
 
 
+func _recover_unwalkable_position() -> void:
+	# Sin ruta y sobre suelo no transitable (el margen de un edificio o su interior),
+	# el planificador rechaza el origen en is_walkable() y el habitante reintentaría
+	# para siempre. Se le desplaza al punto transitable más cercano para que pueda
+	# rehacer el camino. Quien está dentro de un edificio de forma legítima no entra
+	# aquí: su movimiento no es TRAVELING o está en su casa.
+	if routes == null or _visit != null or _movement != Movement.TRAVELING \
+			or _sleeping or _prison_confined or is_leaving_city() or _inbound \
+			or _crossing_border or _is_inside_home():
+		return
+	if routes.is_walkable(global_position):
+		return
+	var fallback := global_position
+	for building in [_door_building, home_building]:
+		if building != null and is_instance_valid(building) and building.has_node("Entrance"):
+			fallback = Routes.access_point(building)
+			break
+	var target := routes.snap_to_obstacle_edge(global_position, fallback, UNWALKABLE_RECOVERY_DISTANCE)
+	if not routes.is_walkable(target):
+		return
+	global_position = target
+	unwalkable_recoveries += 1
+	reset_physics_interpolation()
+	_reset_pedestrian_detour()
+	_sync_pedestrian()
+
+
 func resume_walking(steps: int, step_delta: float, advance_current_tick: bool) -> void:
 	if is_queued_for_deletion():
 		return
@@ -1235,20 +1332,25 @@ func _apply_deferred_walk(visit: Routes.Visit, steps: int, step_delta: float) ->
 			or _route_revision != routes.revision:
 		return
 	var start := global_position
-	var target := visit.points.point_at(_waypoint)
-	var stride := Routes.WALK_SPEED * step_delta
-	var end := start.move_toward(target, stride * steps)
-	if routes.pedestrian_detail_applies(start, end):
-		for step in steps:
-			var overlapping := _overlap_remaining > 0.0
-			var arrived := _step_to_travel_target(target, stride, step_delta)
-			_finish_pedestrian_step(step_delta, overlapping)
-			if arrived:
-				break
-		return
 	if not _walk_segment_start.is_finite():
 		_walk_segment_start = start
-	walked_batch.emit(start, start.direction_to(target) * stride, steps, step_delta)
+	var target := _lane_target(_travel_target(), _walk_segment_start)
+	var stride := Routes.WALK_SPEED * step_delta
+	var end := start.move_toward(target, stride * steps)
+	if _is_final_door_waypoint():
+		var access := _visit.points.point_at(_waypoint)
+		var start_distance := start.distance_to(access)
+		if start_distance > Routes.DOOR_SLOT_DISTANCE and end.distance_to(access) < Routes.DOOR_SLOT_DISTANCE:
+			# El lote no puede saltarse la cola: como máximo llega al límite de solicitud de ranura.
+			end = start.move_toward(access, start_distance - Routes.DOOR_SLOT_DISTANCE)
+	if routes.pedestrian_detail_applies(start, end):
+		for step in steps:
+			var arrived := _step_to_travel_target(target, stride, step_delta)
+			_finish_pedestrian_step(step_delta)
+			if arrived or _waiting_for_door_slot() or _route_revision != routes.revision:
+				break
+		return
+	walked_batch.emit(start, (end - start) / float(steps), steps, step_delta)
 	global_position = end
 	reset_physics_interpolation()
 
@@ -1288,6 +1390,8 @@ func _ride_tram() -> void:
 		return
 	var stop := _tram.stop_position(_alighting_stop)
 	var exit := routes.pedestrian_alighting_point(get_instance_id(), stop)
+	if not exit.is_finite():
+		return
 	_release_tram_seat()
 	global_position = exit
 	reset_physics_interpolation()
@@ -1295,11 +1399,90 @@ func _ride_tram() -> void:
 	_sync_pedestrian()
 	_movement = Movement.TRAVELING
 	if _visit != null:
+		var after_tram := _visit.after_tram
 		_visit.tram = null
-		_visit.points = _visit.after_tram
-		if exit != stop:
-			_visit.points = _visit.points.with_first(stop)
+		_visit.points = after_tram
+		if exit != stop and not after_tram.is_empty():
+			# Continúa desde la ranura de salida; no vuelve a apelotonarse en la parada.
+			var path := routes.find_path(exit, after_tram.last())
+			if path.is_empty():
+				_visit.points = after_tram.with_first(stop)
+			else:
+				_visit.points = Routes.RoutePoints.new(path, false, mini(1, path.size()))
 		_waypoint = 0
+
+
+func _move_out_of_building(delta: float) -> bool:
+	var access := Routes.access_point(_door_building)
+	var exit_request := _door_slot_building == _door_building
+	var has_exit_slot := exit_request and _door_slot >= 0
+	# Quien ya tiene una ranura de salida continúa hacia ella aunque ya sea visible.
+	if not exit_request and (visible or global_position.distance_to(access) > Routes.DOOR_SLOT_DISTANCE):
+		return _move_to_access(access, delta)
+	var frame := Engine.get_physics_frames()
+	var priority := _blocked_time + Routes.DOOR_EXIT_PRIORITY
+	if not exit_request:
+		_exit_slot_attempt = 0
+		_exit_slot_retry_frame = -1
+		_release_door_access()
+		_door_slot_building = _door_building
+	if has_exit_slot and not visible and frame >= _exit_slot_retry_frame:
+		var assigned := routes.door_slot_position(_door_building, _door_slot)
+		var approach := global_position.move_toward(assigned, Routes.DOOR_APPROACH_STEP)
+		if not routes.pedestrian_step_is_clear(get_instance_id(), approach, approach, 0.5, true, priority):
+			# La multitud cambió desde la asignación: espera un poco y prueba otra salida.
+			_exit_slot_attempt += 1
+			_release_door_access()
+			_door_slot_building = _door_building
+			has_exit_slot = false
+	if not has_exit_slot:
+		var preferred := posmod(_preferred_slot(Routes.DOOR_SLOT_SEARCH_COUNT)
+			+ _exit_slot_attempt * 7, Routes.DOOR_SLOT_SEARCH_COUNT)
+		_door_slot = routes.request_door_slot(get_instance_id(), _door_building,
+			preferred, global_position, priority, true)
+		_door_slot_reached = false
+		if _door_slot >= 0:
+			_exit_slot_retry_frame = frame + 15
+	if _door_slot < 0:
+		# Sin espacio exterior se espera dentro; no se consume el acceso ni se ocupan píxeles ocultos.
+		_clear_exit_reservation()
+		routes.release_door_crossing(get_instance_id(), _door_building)
+		_record_pedestrian_block(access, delta)
+		return false
+	var slot := routes.door_slot_position(_door_building, _door_slot)
+	if not _move_to_access(slot, delta):
+		return false
+	_door_slot_reached = true
+	_continue_route_from_exit_slot(slot)
+	return true
+
+
+func _continue_route_from_exit_slot(slot: Vector2) -> void:
+	_walk_segment_start = global_position
+	_lane_geometry_check = false
+	if _security_destination.is_finite():
+		# La ruta de seguridad se recalcula desde la ranura, no desde el interior.
+		_security_revision = -1
+		return
+	if _visit == null or _waypoint >= _visit.points.size():
+		return
+	var points := _visit.points.to_packed()
+	if points[_waypoint].distance_to(Routes.access_point(_door_building)) > DOOR_ARRIVAL_RADIUS:
+		# Las rutas guardadas pueden llevar el acceso desplazado por el carril.
+		return
+	var duration := _visit.points.duration
+	var next := _waypoint + 1
+	if next >= points.size():
+		points[_waypoint] = slot
+	elif routes.pedestrian_detour_is_clear(slot, points[next], points[next]):
+		# Sustituye el acceso por la ranura y conserva el resto de la ruta calculada.
+		points[_waypoint] = slot
+		_waypoint = next
+	else:
+		# Si el siguiente tramo no cabe, el acceso sigue siendo un punto intermedio.
+		points.insert(_waypoint, slot)
+		_waypoint += 1
+	_visit.points = Routes.RoutePoints.new(points, false, 0, duration)
 
 
 func _move_to_access(target: Vector2, delta: float) -> bool:
@@ -1310,16 +1493,45 @@ func _move_to_access(target: Vector2, delta: float) -> bool:
 	var right_edge := _door_building.polygon[2].x
 	var entrance := _door_building.get_node("Entrance") as Polygon2D
 	var outside := entrance.to_local(candidate).x >= right_edge + RADIUS
-	if outside and candidate != position_before_step:
-		if _movement == Movement.EXITING:
-			routes.mark_door_exit(_door_building)
-		var start := position_before_step if visible else candidate
-		if _overlap_remaining <= 0.0 and not routes.pedestrian_step_is_clear(get_instance_id(), start, candidate) \
-				and not _record_pedestrian_block(target, delta) \
-				and not _relaxed_pedestrian_step_is_clear(start, candidate, ACCESS_SPACING_DELAY):
+	var approaching_exit := _movement == Movement.EXITING and candidate != position_before_step \
+		and candidate.distance_to(target) <= Routes.DOOR_SLOT_DISTANCE \
+		and candidate.distance_to(target) < position_before_step.distance_to(target)
+	var priority := _blocked_time + (Routes.DOOR_EXIT_PRIORITY if _movement == Movement.EXITING else 0.0)
+	var completion := visible and position_before_step.distance_to(Routes.access_point(_door_building)) <= RADIUS
+	if not approaching_exit and not outside and not visible:
+		_clear_exit_reservation()
+	if (outside or visible or approaching_exit) and candidate != position_before_step:
+		_door_slot_building = _door_building
+		if not routes.door_crossing_allowed(get_instance_id(), _door_building, priority, completion):
+			_clear_exit_reservation()
+			_record_pedestrian_block(target, delta)
 			return false
+		if approaching_exit and not visible:
+			# Solo el titular reserva espacio: los visibles deben ceder antes de que aparezca.
+			var reservation := candidate if outside else target
+			if reservation != _exit_reservation:
+				_exit_reservation = reservation
+				_sync_pedestrian()
+	if (outside or visible) and candidate != position_before_step:
+		# El primer paso oculto comprueba el punto donde aparecera; después se comprueba todo el segmento visible.
+		var spacing_start := candidate if outside and not visible else position_before_step
+		if not routes.pedestrian_step_is_clear(get_instance_id(), spacing_start, candidate, 1.0, true, priority):
+			_record_pedestrian_block(target, delta)
+			var relaxed_clear := _relaxed_pedestrian_step_is_clear(spacing_start, candidate, ACCESS_SPACING_DELAY, priority)
+			if not relaxed_clear:
+				if visible and _movement == Movement.EXITING:
+					# La salida visible usa la misma recuperación local que el resto del recorrido.
+					var before_recovery := global_position
+					var recovered := _step_toward(target, distance, delta, ACCESS_SPACING_DELAY)
+					if global_position != before_recovery:
+						return recovered
+				_clear_exit_reservation()
+				routes.release_door_crossing(get_instance_id(), _door_building)
+				return false
 	global_position = candidate
 	visible = outside
+	if visible:
+		_clear_exit_reservation()
 	# La conversión a coordenadas del módulo puede redondear la posición asignada.
 	var reached := candidate == target
 	if reached:
@@ -1531,7 +1743,7 @@ func _refresh_home_wake() -> void:
 
 
 func _schedule_timed_wait() -> void:
-	if not schedule_wait.is_valid() or is_leaving_city() or _inbound or _overlap_remaining > 0.0:
+	if not schedule_wait.is_valid() or is_leaving_city() or _inbound:
 		return
 	if _wait_remaining > 0.0 and _arrival_activity in [
 		Activity.WORK, Activity.BUY_FOOD, Activity.VISIT_NEIGHBOR,
@@ -1748,7 +1960,20 @@ func _resolve_route_request(request: Routes.RouteRequest, from_home := false) ->
 	await _plan_route(request, start)
 	if not routes.request_is_current(request) or _movement != movement:
 		return
+	var preserve_block := _replan_cooldown > 0.0 and _visit != null and _blocked_time > 0.0
+	var blocked_time := _blocked_time
+	var blocked_distance := _blocked_distance
+	var blocked_target := _blocked_target
+	var detour_side := _detour_side
 	_waypoint = 0
+	if preserve_block:
+		# Replanificar no debe borrar la antigüedad ni romper la simetría del rodeo.
+		_blocked_time = blocked_time
+		_blocked_distance = blocked_distance
+		_blocked_target = blocked_target
+		_detour_side = detour_side
+		_replan_cooldown = PEDESTRIAN_REPLAN_COOLDOWN
+		routes.set_pedestrian_priority(get_instance_id(), _blocked_time)
 	if _visit != null:
 		if _visit.commute_leg and _visit.preferred_fare >= 0:
 			if _visit.preferred_fare > maxi(0, money) and _prepaid_line == 0:
@@ -1919,6 +2144,7 @@ func _check_transport_affordability(start: Vector2, request: Routes.RouteRequest
 
 
 func _complete_arrival() -> void:
+	_release_door_access()
 	_last_boarded_line = 0
 	_prepaid_line = 0
 	if _arrival_activity == Activity.SLEEP_HOME:
@@ -2012,11 +2238,13 @@ func _release_family_shopping() -> void:
 
 
 func _release_tram_wait() -> void:
+	_release_tram_access()
 	if _movement == Movement.WAITING_FOR_TRAM and _visit != null and is_instance_valid(_visit.tram):
 		_visit.tram.remove_waiting_passenger(_visit.boarding_stop, _visit.alighting_stop, get_instance_id())
 
 
 func _release_tram_seat() -> void:
+	_release_tram_access()
 	if is_instance_valid(_tram):
 		_tram.alight(get_instance_id())
 	_tram = null
@@ -2024,6 +2252,7 @@ func _release_tram_seat() -> void:
 
 func _exit_tree() -> void:
 	_exiting_tree = true
+	_visual_index_cell = Rect2()
 	if cancel_wait.is_valid():
 		if cancel_wait.call(self):
 			set_physics_process(true)
@@ -2032,87 +2261,166 @@ func _exit_tree() -> void:
 	_release_service()
 	_release_tram_wait()
 	_release_tram_seat()
+	_release_tram_access()
+	_release_door_access()
 	_clear_park_state()
 	if routes != null:
+		routes.pedestrian_view.remove(self)
 		routes.update_pedestrian(get_instance_id(), Vector2.INF)
 
 
 func _cancel_route_request() -> void:
+	_release_door_access()
+	_release_tram_access()
 	if _service == null:
 		_release_family_shopping()
 	if routes != null:
 		routes.cancel_route_request(get_instance_id())
 
 
+func _release_door_access() -> void:
+	_clear_exit_reservation()
+	if routes != null:
+		routes.release_door_access(get_instance_id())
+	_door_slot = -1
+	_door_slot_building = null
+	_door_slot_reached = false
+
+
+func _clear_exit_reservation() -> void:
+	if not _exit_reservation.is_finite():
+		return
+	_exit_reservation = Vector2.INF
+	_sync_pedestrian()
+
+
+func _release_tram_access() -> void:
+	if is_instance_valid(_tram_access_line):
+		_tram_access_line.release_boarding_access(get_instance_id())
+	_tram_access_line = null
+
+
+func _preferred_slot(count: int) -> int:
+	return posmod(save_id.hash(), count)
+
+
+func _lane_target(target: Vector2, segment_start: Vector2) -> Vector2:
+	if not _lane_initialized:
+		var lane := posmod(save_id.hash(), LANE_OFFSET_COUNT) - (LANE_OFFSET_COUNT - 1) / 2
+		_lane_offset = float(lane) * LANE_OFFSET_STEP
+		_lane_initialized = true
+	if _visit == null or _waypoint >= _visit.points.size() - 1 \
+			or is_zero_approx(_lane_offset) or segment_start == target:
+		return target
+	var direction := segment_start.direction_to(target)
+	var adjusted := target + Vector2(-direction.y, direction.x) * _lane_offset
+	if routes.pedestrian_detour_is_clear(segment_start, adjusted, target):
+		_lane_geometry_check = true
+		return adjusted
+	return target
+
+
+func _is_final_door_waypoint() -> bool:
+	return _visit != null and _visit.tram == null and not _visit.points.is_empty() \
+		and _waypoint == _visit.points.size() - 1 and is_instance_valid(_visit.building) \
+		and _visit.building.has_node("Entrance") \
+		and _visit.points.point_at(_waypoint) == Routes.access_point(_visit.building)
+
+
 func _travel_target() -> Vector2:
 	var target := _visit.points.point_at(_waypoint)
-	if _visit.tram == null or _waypoint != _visit.points.size() - 1 \
-			or global_position.distance_squared_to(target) > TRAM_APPROACH_DISTANCE * TRAM_APPROACH_DISTANCE:
+	var final_waypoint := _waypoint == _visit.points.size() - 1
+	if _is_final_door_waypoint():
+		_release_tram_access()
+		var distance := global_position.distance_to(target)
+		if distance > Routes.DOOR_SLOT_DISTANCE:
+			if _door_slot_building != null:
+				_release_door_access()
+			return target
+		if _door_slot_building != _visit.building:
+			_release_door_access()
+			_door_slot_building = _visit.building
+		if _door_slot < 0:
+			_door_slot = routes.request_door_slot(get_instance_id(), _visit.building,
+				_preferred_slot(Routes.DOOR_SLOT_SEARCH_COUNT), global_position, _blocked_time)
+			_door_slot_reached = false
+		if _door_slot >= 0 and not _door_slot_reached:
+			var slot_position := routes.door_slot_position(_visit.building, _door_slot)
+			if global_position.distance_to(slot_position) > DOOR_SLOT_REACHED_DISTANCE:
+				return slot_position
+			_door_slot_reached = true
+		# Sin ranura, _step_to_travel_target espera antes de mover o consumir el waypoint.
 		return target
-	for access in _visit.tram.boarding_access_points(_visit.boarding_stop, _visit.alighting_stop):
-		if routes.pedestrian_detour_is_clear(global_position, access, access):
-			return access
+	if _door_slot_building != null:
+		_release_door_access()
+	if _visit.tram == null or not final_waypoint \
+			or global_position.distance_squared_to(target) > TRAM_APPROACH_DISTANCE * TRAM_APPROACH_DISTANCE:
+		_release_tram_access()
+		return target
+	var access := _visit.tram.boarding_access_point(get_instance_id(), _visit.boarding_stop, _visit.alighting_stop,
+		_preferred_slot(3), global_position, routes.pedestrian_crowding)
+	if access.is_finite():
+		_tram_access_line = _visit.tram
+		return access
 	return target
 
 
 func _near_arrival_door(target: Vector2) -> bool:
-	return _visit.tram == null and _waypoint == _visit.points.size() - 1 \
-			and global_position.distance_squared_to(target) <= DOOR_YIELD_DISTANCE * DOOR_YIELD_DISTANCE \
-			and is_instance_valid(_visit.building) and _visit.building.has_node("Entrance") \
-			and target == Routes.access_point(_visit.building)
+	return _is_final_door_waypoint() and target == _visit.points.point_at(_waypoint) \
+		and global_position.distance_squared_to(target) <= Routes.DOOR_SLOT_DISTANCE * Routes.DOOR_SLOT_DISTANCE
+
+
+func _waiting_for_door_slot() -> bool:
+	return _is_final_door_waypoint() and _door_slot < 0 and _door_slot_building == _visit.building \
+		and global_position.distance_to(_visit.points.point_at(_waypoint)) <= Routes.DOOR_SLOT_DISTANCE
 
 
 func _step_to_travel_target(target: Vector2, distance: float, duration: float) -> bool:
-	var near_door := _near_arrival_door(target)
-	if near_door and _overlap_remaining <= 0.0 and routes.door_exit_has_priority(_visit.building) \
-			and not _record_pedestrian_block(target, distance / routes.walking_speed(global_position)):
-		_yield_at_door(target, distance, duration)
+	if _waiting_for_door_slot():
+		var access := _visit.points.point_at(_waypoint)
+		var wait_time := distance / maxf(0.001, routes.walking_speed(global_position))
+		_record_pedestrian_block(access, wait_time)
 		return false
-	if near_door and global_position.distance_squared_to(target) <= DOOR_ARRIVAL_RADIUS * DOOR_ARRIVAL_RADIUS \
-			and routes.pedestrian_detour_is_clear(global_position, target, target):
-		# Desde el umbral, enlaza con el cruce de la puerta sin esperar a que se despeje el punto.
-		global_position = target
-		_reset_pedestrian_detour()
-		return true
+	var near_door := _near_arrival_door(target)
+	var crossing := false
+	if near_door and _door_slot_reached:
+		crossing = routes.door_crossing_allowed(get_instance_id(), _visit.building, _blocked_time,
+			visible and global_position.distance_to(target) <= RADIUS)
+		if not crossing:
+			if _door_slot >= 0 and global_position.distance_to(routes.door_slot_position(_visit.building, _door_slot)) > DOOR_SLOT_REACHED_DISTANCE:
+				_door_slot_reached = false
+			_record_pedestrian_block(target, duration)
+			return false
 	var near_tram := _visit.tram != null and _waypoint == _visit.points.size() - 1 \
 			and global_position.distance_squared_to(target) <= TRAM_APPROACH_DISTANCE * TRAM_APPROACH_DISTANCE
 	var platform_access := near_tram and target != _visit.points.last()
-	if near_tram and global_position.distance_squared_to(target) <= TRAM_ARRIVAL_RADIUS * TRAM_ARRIVAL_RADIUS \
-			and routes.pedestrian_detour_is_clear(global_position, target, target):
-		return true
-	if _can_bypass_crowded_waypoint(target, distance):
-		return true
 	var spacing_delay := ACCESS_SPACING_DELAY if near_door or near_tram else PEDESTRIAN_SPACING_DELAY
+	var previous_distance := global_position.distance_to(target)
 	if not _step_toward(target, distance, duration, spacing_delay):
+		if crossing and (global_position.distance_to(target) >= previous_distance or _detour_point.is_finite()):
+			# Si el rodeo alejó al habitante de la ranura, debe volver a ella antes de reintentar.
+			_door_slot_reached = false
+			routes.release_door_crossing(get_instance_id(), _visit.building)
+		_request_replan_after_block()
+		return false
+	if _visit.tram == null and _waypoint == _visit.points.size() - 1 and _door_slot >= 0 \
+			and target == routes.door_slot_position(_visit.building, _door_slot):
+		# La ranura es una espera, no el final de la ruta: después viene el acceso lógico.
+		_door_slot_reached = true
 		return false
 	# Si hizo falta seguir hasta el punto de la ruta, vuelve a comprobar el acceso lateral.
 	return not near_tram or platform_access or _travel_target() == target
 
 
-func _can_bypass_crowded_waypoint(target: Vector2, distance: float) -> bool:
-	var start := global_position
-	var corner_distance := RADIUS * 2.0 + distance
-	if _waypoint + 1 >= _visit.points.size() or start.distance_squared_to(target) > corner_distance * corner_distance \
-			or routes.pedestrian_step_is_clear(get_instance_id(), start, start.move_toward(target, distance)):
-		return false
-	var next := _visit.points.point_at(_waypoint + 1)
-	return routes.pedestrian_detour_is_clear(start, next, next) \
-		and routes.pedestrian_step_is_clear(get_instance_id(), start, start.move_toward(next, distance))
-
-
-func _yield_at_door(target: Vector2, distance: float, duration: float) -> void:
-	var entrance := _visit.building.get_node("Entrance") as Polygon2D
-	var local_access := entrance.to_local(target)
-	var side := -1.0 if entrance.to_local(global_position).y < local_access.y else 1.0
-	for direction in [side, -side]:
-		var offset := Vector2(RADIUS, DOOR_YIELD_DISTANCE * float(direction))
-		var waiting_point := entrance.to_global(local_access + offset)
-		var next := global_position.move_toward(waiting_point, distance)
-		if routes.pedestrian_detour_is_clear(global_position, waiting_point, target) \
-				and (routes.pedestrian_step_is_clear(get_instance_id(), global_position, next) \
-				or _relaxed_pedestrian_step_is_clear(global_position, next, ACCESS_SPACING_DELAY)):
-			_walk_to(next, duration)
-			return
+func _request_replan_after_block() -> void:
+	if _replan_cooldown > 0.0 or _blocked_time < PEDESTRIAN_REPLAN_DELAY or _visit == null \
+			or _visit.tram != null or _crossing_border or _inbound or is_leaving_city() \
+			or _waypoint >= _visit.points.size() - 1:
+		return
+	_route_revision = -1
+	_replan_cooldown = PEDESTRIAN_REPLAN_COOLDOWN
+	_release_door_access()
+	_release_tram_access()
 
 
 func _reset_pedestrian_detour() -> void:
@@ -2121,28 +2429,55 @@ func _reset_pedestrian_detour() -> void:
 	_blocked_time = 0.0
 	_detour_side = 0.0
 	_detour_point = Vector2.INF
+	if routes != null:
+		routes.set_pedestrian_priority(get_instance_id(), 0.0)
 
 
 func _step_toward(target: Vector2, distance: float, duration: float, spacing_delay := PEDESTRIAN_SPACING_DELAY) -> bool:
 	var start := global_position
 	var geometry := routes if _security_routes == null else _security_routes
+	var raw_target := target
+	if _visit != null and _waypoint < _visit.points.size():
+		raw_target = _visit.points.point_at(_waypoint)
 	var direct := start.move_toward(target, distance)
 	if direct == start:
 		if start == target:
 			_reset_pedestrian_detour()
+			if target == raw_target:
+				_lane_geometry_check = false
 		return start == target
 	var step_time := distance / routes.walking_speed(start)
-	var direct_clear := routes.pedestrian_step_is_clear(get_instance_id(), start, direct)
+	var direct_clear := routes.pedestrian_step_is_clear(get_instance_id(), start, direct, 1.0, true)
+	if _lane_geometry_check and not geometry.pedestrian_detour_is_clear(start, direct, target):
+		# La posición desviada no debe seguir una transición inválida: se recalcula desde aquí.
+		_lane_geometry_check = false
+		_route_revision = -1
+		return false
+	var half := start.move_toward(target, distance * 0.5)
 	if not direct_clear:
-		if _overlap_remaining > 0.0 or _record_pedestrian_block(target, step_time) \
-				or _relaxed_pedestrian_step_is_clear(start, direct, spacing_delay):
+		# Antes de reducir la separación, intenta avanzar menos sin invadir al vecino.
+		if half != start and half != direct \
+				and routes.pedestrian_step_is_clear(get_instance_id(), start, half, 1.0, true) \
+				and geometry.pedestrian_detour_is_clear(start, half, target):
+			_walk_to(half, duration * 0.5)
+			return false
+		_record_pedestrian_block(target, step_time)
+		if _relaxed_pedestrian_step_is_clear(start, direct, spacing_delay):
 			direct_clear = geometry.pedestrian_detour_is_clear(start, direct, target)
 			_detour_point = Vector2.INF
+		elif half != start and half != direct \
+				and _relaxed_pedestrian_step_is_clear(start, half, spacing_delay) \
+				and geometry.pedestrian_detour_is_clear(start, half, target):
+			_walk_to(half, duration * 0.5)
+			return false
 	if _blocked_target == target and _detour_point.is_finite():
 		var next := start.move_toward(_detour_point, distance)
-		if geometry.pedestrian_detour_is_clear(start, _detour_point, target) \
-				and routes.pedestrian_step_is_clear(get_instance_id(), start, next):
-			_walk_to(next, step_time)
+		var next_clear := routes.pedestrian_step_is_clear(get_instance_id(), start, next, 1.0, true)
+		if not next_clear:
+			next_clear = _relaxed_pedestrian_step_is_clear(start, next, spacing_delay)
+		if geometry.pedestrian_detour_is_clear(start, _detour_point, target) and next_clear:
+			var next_duration := minf(step_time, start.distance_to(_detour_point) / maxf(0.001, routes.walking_speed(start)))
+			_walk_to(next, next_duration)
 			if next == _detour_point:
 				_detour_point = Vector2.INF
 			return false
@@ -2151,64 +2486,97 @@ func _step_toward(target: Vector2, distance: float, duration: float, spacing_del
 		_walk_to(direct, duration)
 		if direct == target:
 			_reset_pedestrian_detour()
+			if target == raw_target:
+				_lane_geometry_check = false
 		return direct == target
 
 	var heading := start.direction_to(target)
 	var preferred_side := _detour_side if _detour_side != 0.0 else 1.0
-	for side: float in [preferred_side, -preferred_side]:
-		for angle: float in [PI / 4.0, PI / 2.0]:
-			var heading_to_side := heading.rotated(angle * side)
-			var alternate := start + heading_to_side * distance
-			if not geometry.pedestrian_detour_is_clear(start, alternate, target) \
-					or not routes.pedestrian_step_is_clear(get_instance_id(), start, alternate):
+	for relaxed in [false, true]:
+		if relaxed and _blocked_time < spacing_delay:
+			continue
+		for side: float in [preferred_side, -preferred_side]:
+			for angle: float in [PI / 4.0, PI / 2.0]:
+				var heading_to_side := heading.rotated(angle * side)
+				var alternate := start + heading_to_side * distance
+				if not geometry.pedestrian_detour_is_clear(start, alternate, target):
+					continue
+				var alternate_clear := _relaxed_pedestrian_step_is_clear(start, alternate, spacing_delay) \
+					if relaxed else routes.pedestrian_step_is_clear(get_instance_id(), start, alternate, 1.0, true)
+				if not alternate_clear:
+					continue
+				_detour_side = side
+				if _blocked_time >= PEDESTRIAN_DETOUR_DELAY:
+					var recovery := start + heading_to_side * maxf(RADIUS * 2.0, distance)
+					var recovery_clear := _relaxed_pedestrian_step_is_clear(start, recovery, spacing_delay) \
+						if relaxed else routes.pedestrian_step_is_clear(get_instance_id(), start, recovery, 1.0, true)
+					if geometry.pedestrian_detour_is_clear(start, recovery, target) and recovery_clear:
+						_detour_point = recovery
+				_walk_to(alternate, step_time)
+				return false
+	# Ceder hacia atrás permite que se vacíe el cuello en vez de bloquearlo entre todos.
+	if _blocked_time >= PEDESTRIAN_YIELD_DELAY:
+		for angle: float in [PI, PI * 0.75, -PI * 0.75]:
+			var recovery := start + heading.rotated(angle) * maxf(RADIUS * 2.0, distance * 3.0)
+			if not geometry.pedestrian_detour_is_clear(start, recovery, target):
 				continue
-			_detour_side = side
-			if _blocked_time >= PEDESTRIAN_DETOUR_DELAY:
-				var recovery := start + heading_to_side * maxf(RADIUS * 2.0, distance)
-				if geometry.pedestrian_detour_is_clear(start, recovery, target) \
-						and routes.pedestrian_step_is_clear(get_instance_id(), start, recovery):
-					_detour_point = recovery
-			_walk_to(alternate, step_time)
+			var yield_clear := routes.pedestrian_step_is_clear(get_instance_id(), start, recovery, 1.0, true)
+			if not yield_clear:
+				yield_clear = _relaxed_pedestrian_step_is_clear(start, recovery, spacing_delay)
+			if not yield_clear:
+				continue
+			_detour_point = recovery
+			_replan_cooldown = maxf(_replan_cooldown, 2.0)
+			_walk_to(start.move_toward(recovery, distance), step_time)
 			return false
+	# Si la multitud cierra todos los pasos cortos, abre un rodeo antes de replanificar.
+	if _blocked_time >= PEDESTRIAN_REPLAN_DELAY:
+		for side: float in [preferred_side, -preferred_side]:
+			for angle: float in [PI / 4.0, PI / 2.0]:
+				for radius: float in [RADIUS * 3.0, RADIUS * 5.0]:
+					var candidate := start + heading.rotated(angle * side) * radius
+					if not geometry.pedestrian_detour_is_clear(start, candidate, target):
+						continue
+					var wide_clear := routes.pedestrian_step_is_clear(get_instance_id(), start, candidate, 1.0, true)
+					if not wide_clear:
+						wide_clear = _relaxed_pedestrian_step_is_clear(start, candidate, spacing_delay)
+					if not wide_clear:
+						continue
+					_detour_side = side
+					_detour_point = candidate
+					_replan_cooldown = PEDESTRIAN_REPLAN_COOLDOWN
+					_walk_to(start.move_toward(candidate, distance), step_time)
+					return false
 	return false
 
 
-func _relaxed_pedestrian_step_is_clear(start: Vector2, end: Vector2, delay: float) -> bool:
+func _relaxed_pedestrian_step_is_clear(start: Vector2, end: Vector2, delay: float,
+		priority_override := INF) -> bool:
 	return _blocked_time >= delay \
-		and routes.pedestrian_step_is_clear(get_instance_id(), start, end, RELAXED_SPACING_FACTOR)
+		and routes.pedestrian_step_is_clear(get_instance_id(), start, end, RELAXED_SPACING_FACTOR, true, priority_override)
 
 
-func _record_pedestrian_block(target: Vector2, delta: float) -> bool:
+func _record_pedestrian_block(target: Vector2, delta: float) -> void:
 	_blocked_this_step = true
 	var distance := global_position.distance_to(target)
-	# Un rodeo que vuelve al mismo punto no cuenta como avance.
+	# Cambiar de carril o de ranura no borra la espera; solo el progreso real la reinicia.
 	if target != _blocked_target:
-		_reset_pedestrian_detour()
 		_blocked_target = target
-	if distance <= _blocked_distance - RADIUS:
+		_blocked_distance = distance
+		_detour_point = Vector2.INF
+	elif distance <= _blocked_distance - RADIUS:
 		_blocked_distance = distance
 		_blocked_time = 0.0
 	_blocked_time += delta
-	if _blocked_time <= PEDESTRIAN_BLOCK_LIMIT:
-		return false
-	_overlap_remaining = PEDESTRIAN_OVERLAP_DURATION
-	_reset_pedestrian_detour()
-	return true
+	routes.set_pedestrian_priority(get_instance_id(), _blocked_time)
 
 
-func _finish_pedestrian_step(delta: float, overlapping: bool) -> void:
-	if not _blocked_this_step and not _blocked_target.is_finite() and not overlapping:
+func _finish_pedestrian_step(_delta: float) -> void:
+	if not _blocked_this_step and not _blocked_target.is_finite():
 		return
 	if not _blocked_this_step and _blocked_target.is_finite():
 		_reset_pedestrian_detour()
 	_blocked_this_step = false
-	if overlapping:
-		_overlap_remaining = maxf(0.0, _overlap_remaining - delta)
-		if _overlap_remaining == 0.0:
-			if _sleeping or _waiting_at_home or (_activity == Activity.REST_HOME and _is_inside_home()):
-				_refresh_home_wake()
-			else:
-				_schedule_timed_wait()
 
 
 func _walk_to(target: Vector2, duration: float) -> void:
@@ -2330,13 +2698,13 @@ func save_motion(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 		var reserved_food := _service.food_reserved_by(get_instance_id())
 		if reserved_food > 0:
 			motion["reserved_food"] = reserved_food
-	if _overlap_remaining > 0.0:
-		motion["overlap_remaining"] = _overlap_remaining
-	elif _blocked_time > 0.0:
+	if _blocked_time > 0.0:
 		motion["pedestrian_block"] = {
 			"target": save_games.vector_data(_blocked_target),
 			"distance": _blocked_distance, "time": _blocked_time,
 		}
+	if _visit != null and _walk_segment_start.is_finite():
+		motion["walk_segment_start"] = save_games.vector_data(_walk_segment_start)
 	if _departure_blocked_time > 0.0:
 		motion["departure_block"] = {
 			"position": save_games.vector_data(_departure_progress_position),
@@ -2357,6 +2725,9 @@ func save_motion(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 			trip["alighting"] = _visit.alighting_stop
 			trip["after_tram"] = save_games.route_points_ref(_visit.after_tram, route_ids)
 		motion["visit"] = trip
+	if _movement == Movement.WAITING_FOR_TRAM and _visit != null and is_instance_valid(_visit.tram):
+		motion["tram_queue_ticket"] = _visit.tram.waiting_ticket(
+			_visit.boarding_stop, _visit.alighting_stop, get_instance_id())
 	if _movement == Movement.RIDING_TRAM:
 		motion["ride"] = {
 			"line": _tram.line_number, "alighting": _alighting_stop,
@@ -2369,6 +2740,7 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 		parks: Array = []) -> void:
 	var save_games := get_node("/root/SaveGames")
 	var restore_route_current: bool = motion.route_current
+	_replan_cooldown = 0.0
 	_crossing_border = motion.get("crossing_border", false)
 	global_position = save_games.read_vector(motion.position)
 	reset_physics_interpolation()
@@ -2433,6 +2805,7 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 		_route_revision = routes.revision
 	if is_leaving_city() and _visit == null:
 		_route_revision = -1
+	_tram_queue_ticket = int(motion.get("tram_queue_ticket", -1))
 	_movement = int(motion.movement) as Movement
 	visible = motion.visible
 	if not is_leaving_city() and _activity == Activity.LEGACY_STROLL:
@@ -2452,7 +2825,7 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 	_restore_entrance_alignment()
 	if _movement == Movement.PARKING:
 		_movement = Movement.TRAVELING
-	_overlap_remaining = float(motion.get("overlap_remaining", 0.0))
+	# El campo histórico overlap_remaining se ignora: la superposición ya no forma parte del movimiento.
 	if motion.has("departure_block"):
 		var departure: Dictionary = motion.departure_block
 		_departure_progress_position = save_games.read_vector(departure.position)
@@ -2467,7 +2840,18 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 		_alighting_stop = int(motion.ride.alighting)
 		_last_boarded_line = _tram.line_number
 		_prepaid_line = 0
-		_tram.restore_passenger(get_instance_id(), int(motion.ride.get("train", 0)), visual_appearance())
+		_tram.restore_passenger(get_instance_id(), int(motion.ride.get("train", 0)), visual_appearance(), _alighting_stop)
+	# El origen del segmento conserva el objetivo del carril y evita perder la prioridad al cargar.
+	var restored_walk_segment := motion.has("walk_segment_start") and _visit != null
+	if restored_walk_segment:
+		_walk_segment_start = save_games.read_vector(motion.walk_segment_start)
+	else:
+		_walk_segment_start = Vector2.INF
+	_lane_offset = 0.0
+	_lane_initialized = false
+	# Los guardados antiguos sin origen sí vuelven a validar la transición del carril.
+	_lane_geometry_check = not restored_walk_segment and _movement == Movement.TRAVELING \
+		and _visit != null and not _visit.points.is_empty()
 	_sync_pedestrian()
 	if (not can_work() and not finishing_shift) or _legacy_business_commute:
 		_cancel_work_trip()

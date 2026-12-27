@@ -127,3 +127,5 @@ static func restore_routes(
 			resident.restore_commute(commutes[resident], trams_by_number, restored_paths)
 	for resident in movements:
 		resident.restore_motion(movements[resident], tiles, trams_by_number, restored_paths, parks)
+	for tram in trams:
+		tram.finish_restore()

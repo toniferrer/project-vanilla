@@ -13,6 +13,8 @@ signal building_requested(building: Building, family: Inhabitant.Family)
 
 var _citizen: Inhabitant
 var _read_household: Callable
+var _execution_status: Callable
+var _request_execution: Callable
 var _build_controls: Control
 var _sections: Array[Button]
 var _contents: Array[Control]
@@ -20,9 +22,12 @@ var _household_members := ""
 var _household_checked_at := -1000
 
 
-func configure(read_household: Callable, build_controls: Control) -> void:
+func configure(read_household: Callable, build_controls: Control,
+		execution_status: Callable, request_execution: Callable) -> void:
 	_read_household = read_household
 	_build_controls = build_controls
+	_execution_status = execution_status
+	_request_execution = request_execution
 
 
 func _ready() -> void:
@@ -31,6 +36,7 @@ func _ready() -> void:
 	for index in _sections.size():
 		_sections[index].toggled.connect(_toggle_section.bind(index))
 	%CitizenClose.pressed.connect(close)
+	%ExecuteResident.pressed.connect(_execute_resident)
 	%WorkLink.pressed.connect(_request_building.bind(false))
 	%HouseholdLink.pressed.connect(_request_building.bind(true))
 	get_viewport().size_changed.connect(_fit_panel)
@@ -70,6 +76,10 @@ func refresh() -> void:
 	_update_text(%CitizenName, "%s · %s" % [_citizen.full_name, age])
 	_update_text(%CitizenSex, "Sexo: %s" % ("Mujer" if _citizen.sex == Inhabitant.Sex.WOMAN else "Hombre"))
 	_update_text(%CitizenActivity, _activity_text())
+	var execution_status: String = _execution_status.call(_citizen)
+	%ExecuteResident.disabled = not execution_status.is_empty()
+	%ExecutionStatus.visible = not execution_status.is_empty()
+	_update_text(%ExecutionStatus, execution_status)
 	var balance_label := "Saldo familiar" if _citizen.family != null else "Saldo personal"
 	_update_text(%CitizenBalance, "%s · %s" % [balance_label,
 		BalanceText.format_balance(self, _citizen.money, true, true)])
@@ -82,6 +92,12 @@ func refresh() -> void:
 
 func _valid_citizen() -> bool:
 	return is_instance_valid(_citizen) and not _citizen.is_queued_for_deletion()
+
+
+func _execute_resident() -> void:
+	if _valid_citizen():
+		_request_execution.call(_citizen)
+		refresh()
 
 
 func _toggle_section(expanded: bool, index: int) -> void:

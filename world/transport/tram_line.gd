@@ -81,15 +81,20 @@ class Wagon extends Node2D:
 
 class Train:
 	var phase := 0.0
+	var delay := 0.0
+	var holding := false
 	var boarding_stop := -1
 	var direction := 1
 	var distance := -1.0
 	var position := Vector2.ZERO
 	var wagons: Array[Wagon] = []
 	var passengers: Dictionary[int, Color] = {}
+	var destinations: Dictionary[int, int] = {}
 
 class Platform extends Node2D:
 	var waiting: Dictionary[int, Color] = {}
+	var waiting_tickets: Dictionary[int, int] = {}
+	var access_slots: Dictionary[int, int] = {}
 	var figures: MultiMesh
 	var figures_node: MultiMeshInstance2D
 	var access_points: PackedVector2Array
@@ -120,6 +125,9 @@ var _departed_riders_today := 0
 var _ticket_revenue_today := 0
 var _platforms: Dictionary[Vector2i, Platform] = {}
 var _dirty_platforms: Dictionary[Platform, bool] = {}
+var _next_queue_ticket := 0
+var _access_assignments: Dictionary[int, Vector3i] = {}
+var _restoring_passengers := false
 var _selection: Line2D
 var _bed: Line2D
 var _rails: Line2D
@@ -295,6 +303,44 @@ func boarding_access_points(stop: int, destination: int) -> PackedVector2Array:
 	if platform == null:
 		return PackedVector2Array()
 	return platform.access_points
+
+
+func boarding_access_point(passenger_id: int, stop: int, destination: int, preferred: int,
+		from: Vector2, crowding: Callable) -> Vector2:
+	var direction := signi(destination - stop)
+	var platform: Platform = _platforms.get(Vector2i(stop, direction))
+	if platform == null:
+		return Vector2.INF
+	var assignment: Vector3i = _access_assignments.get(passenger_id, Vector3i(-1, -1, -1))
+	if assignment.x == stop and assignment.y == direction and assignment.z >= 0:
+		return platform.access_points[assignment.z]
+	release_boarding_access(passenger_id)
+	var chosen := -1
+	var best_score := INF
+	for index in platform.access_points.size():
+		if platform.access_slots.has(index):
+			continue
+		var point := platform.access_points[index]
+		var score := from.distance_squared_to(point) + float(absi(index - preferred)) * 4.0 \
+			+ float(crowding.call(point)) * 100.0
+		if score < best_score:
+			best_score = score
+			chosen = index
+	if chosen < 0:
+		return Vector2.INF
+	platform.access_slots[chosen] = passenger_id
+	_access_assignments[passenger_id] = Vector3i(stop, direction, chosen)
+	return platform.access_points[chosen]
+
+
+func release_boarding_access(passenger_id: int) -> void:
+	var assignment: Vector3i = _access_assignments.get(passenger_id, Vector3i(-1, -1, -1))
+	if assignment.x < 0:
+		return
+	var platform: Platform = _platforms.get(Vector2i(assignment.x, assignment.y))
+	if platform != null and platform.access_slots.get(assignment.z, 0) == passenger_id:
+		platform.access_slots.erase(assignment.z)
+	_access_assignments.erase(passenger_id)
 
 
 func platform_distance_squared(point: Vector2, padding: float) -> float:
@@ -473,18 +519,42 @@ func is_boarding(stop: int, passenger_id: int) -> bool:
 	return _passengers[passenger_id].boarding_stop == stop
 
 
-func add_waiting_passenger(stop: int, destination: int, passenger_id: int, appearance: Color) -> void:
+func add_waiting_passenger(stop: int, destination: int, passenger_id: int, appearance: Color,
+		ticket := -1) -> void:
 	var platform := _platforms[Vector2i(stop, signi(destination - stop))]
 	if platform.waiting.has(passenger_id):
 		return
+	if ticket < 0:
+		ticket = _next_queue_ticket
+	_next_queue_ticket = maxi(_next_queue_ticket, ticket + 1)
 	platform.waiting[passenger_id] = appearance
+	platform.waiting_tickets[passenger_id] = ticket
 	_mark_platform_dirty(platform)
+
+
+func waiting_ticket(stop: int, destination: int, passenger_id: int) -> int:
+	var platform: Platform = _platforms.get(Vector2i(stop, signi(destination - stop)))
+	if platform == null:
+		return -1
+	return platform.waiting_tickets.get(passenger_id, -1)
 
 
 func remove_waiting_passenger(stop: int, destination: int, passenger_id: int) -> void:
 	var platform := _platforms[Vector2i(stop, signi(destination - stop))]
+	platform.waiting_tickets.erase(passenger_id)
 	if platform.waiting.erase(passenger_id):
 		_mark_platform_dirty(platform)
+
+
+func _first_waiting(platform: Platform) -> int:
+	var first := -1
+	var best_ticket := 0
+	for passenger_id in platform.waiting:
+		var ticket: int = platform.waiting_tickets.get(passenger_id, 0)
+		if first == -1 or ticket < best_ticket or (ticket == best_ticket and passenger_id < first):
+			first = passenger_id
+			best_ticket = ticket
+	return first
 
 
 func _mark_platform_dirty(platform: Platform) -> void:
@@ -524,7 +594,13 @@ func _update_platform_figures(platform: Platform) -> void:
 		figures.instance_count = maxi(visible_count, figures.instance_count * 2)
 	var slot := 0
 	var bounds := PLATFORM_BOUNDS
-	for passenger in platform.waiting:
+	var passengers := platform.waiting.keys()
+	passengers.sort_custom(func(a: int, b: int) -> bool:
+		var first_ticket: int = platform.waiting_tickets.get(a, 0)
+		var second_ticket: int = platform.waiting_tickets.get(b, 0)
+		return first_ticket < second_ticket or (first_ticket == second_ticket and a < b)
+	)
+	for passenger in passengers:
 		var point := _platform_queue_position(slot, visible_count)
 		figures.set_instance_transform_2d(slot, Transform2D(0.0, point))
 		figures.set_instance_custom_data(slot, platform.waiting[passenger])
@@ -565,12 +641,13 @@ func try_board(from_stop: int, to_stop: int, passenger_id: int, appearance: Colo
 	if (not prepaid and not allow_debt and fare > maxi(0, balance)) or _passengers.has(passenger_id):
 		return false
 	var platform_key := Vector2i(from_stop, direction)
-	if not _boarding_trains.has(platform_key):
+	var platform: Platform = _platforms.get(platform_key)
+	if platform == null or _first_waiting(platform) != passenger_id or not _boarding_trains.has(platform_key):
 		return false
 	for train: Train in _boarding_trains[platform_key]:
-		if train.passengers.size() >= wagon_count * SEATS_PER_WAGON:
+		if _train_has_alighting(train, from_stop) or train.passengers.size() >= wagon_count * SEATS_PER_WAGON:
 			continue
-		_add_passenger(train, passenger_id, appearance)
+		_add_passenger(train, passenger_id, appearance, to_stop)
 		_transported_today[passenger_id] = true
 		if not prepaid and fare > 0:
 			_ticket_revenue_today += fare
@@ -580,19 +657,28 @@ func try_board(from_stop: int, to_stop: int, passenger_id: int, appearance: Colo
 	return false
 
 
-func restore_passenger(passenger_id: int, train_index: int, appearance: Color) -> void:
+func restore_passenger(passenger_id: int, train_index: int, appearance: Color, alighting_stop := -1) -> void:
 	var train := _trains[train_index]
 	if train.passengers.size() == wagon_count * SEATS_PER_WAGON:
 		# Las partidas anteriores podían retirar vagones con pasajeros a bordo.
 		set_wagon_count(wagon_count + 1)
-	_add_passenger(train, passenger_id, appearance)
+	_add_passenger(train, passenger_id, appearance, alighting_stop)
 
 
-func _add_passenger(train: Train, passenger_id: int, appearance: Color) -> void:
+func _add_passenger(train: Train, passenger_id: int, appearance: Color, destination := -1) -> void:
 	var seat_index := train.passengers.size()
 	_passengers[passenger_id] = train
 	train.passengers[passenger_id] = appearance
+	if destination >= 0:
+		train.destinations[passenger_id] = destination
 	_update_wagon_riders(train, seat_index)
+
+
+func _train_has_alighting(train: Train, stop: int) -> bool:
+	for destination in train.destinations.values():
+		if destination == stop:
+			return true
+	return false
 
 
 func alight(passenger_id: int) -> void:
@@ -601,6 +687,7 @@ func alight(passenger_id: int) -> void:
 		var seat_index := train.passengers.keys().find(passenger_id)
 		_passengers.erase(passenger_id)
 		train.passengers.erase(passenger_id)
+		train.destinations.erase(passenger_id)
 		_update_wagon_riders(train, seat_index)
 
 
@@ -674,11 +761,16 @@ func distance_to_track(point: Vector2) -> float:
 
 func _physics_process(delta: float) -> void:
 	_time = fposmod(_time + delta, _cycle_duration)
+	for train in _trains:
+		if train.holding:
+			train.delay += delta
 	_update_schedule(false)
 
 
 func _update_schedule(reset_wagons := true) -> void:
 	_boarding_trains.clear()
+	if _restoring_passengers:
+		return
 	for train in _trains:
 		_update_train(train, fposmod(_time + train.phase, _cycle_duration), reset_wagons)
 		if train.boarding_stop >= 0:
@@ -689,6 +781,7 @@ func _update_schedule(reset_wagons := true) -> void:
 
 
 func _update_train(train: Train, time: float, reset_wagons: bool) -> void:
+	time = fposmod(time - train.delay, _cycle_duration)
 	var low := 0
 	var high := _schedule.size()
 	while low + 1 < high:
@@ -702,12 +795,15 @@ func _update_train(train: Train, time: float, reset_wagons: bool) -> void:
 	var direction := 1 if next.stop > current.stop else -1
 	var elapsed := time - current.arrival
 	var was_boarding := train.boarding_stop
-	train.boarding_stop = current.stop if elapsed < STOP_TIME else -1
-	var travelled := maxf(0.0, elapsed - STOP_TIME) * SPEED
+	var was_holding := train.holding
+	var alighting := _train_has_alighting(train, current.stop)
+	train.holding = alighting and (was_holding or elapsed >= STOP_TIME)
+	train.boarding_stop = current.stop if elapsed < STOP_TIME or train.holding else -1
+	var travelled := 0.0 if train.holding else maxf(0.0, elapsed - STOP_TIME) * SPEED
 	var distance := move_toward(current.distance, next.distance, travelled)
 	# La interpolación de Godot necesita una posición nueva al entrar y salir de cada parada.
 	# En los ticks intermedios de la parada la posición no cambia y se omite la actualización.
-	if not reset_wagons and train.boarding_stop == was_boarding \
+	if not reset_wagons and train.boarding_stop == was_boarding and train.holding == was_holding \
 			and distance == train.distance and direction == train.direction:
 		return
 	var direction_changed := direction != train.direction
@@ -910,12 +1006,14 @@ func save_state(resident_keys: Dictionary) -> Dictionary:
 		else:
 			past_riders += 1
 	var phases: Array[float] = []
+	var delays: Array[float] = []
 	for train in _trains:
 		phases.append(train.phase)
+		delays.append(train.delay)
 	return {
 		"number": line_number, "fare": fare, "wagons": wagon_count,
 		"stops": Array(_stop_indices),
-		"train_phases": phases,
+		"train_phases": phases, "train_delays": delays, "next_queue_ticket": _next_queue_ticket,
 		"time": _time, "riders": riders, "past_riders": past_riders,
 		"yesterday_riders": transported_yesterday, "today_revenue": _ticket_revenue_today,
 		"yesterday_revenue": ticket_revenue_yesterday,
@@ -923,12 +1021,17 @@ func save_state(resident_keys: Dictionary) -> Dictionary:
 
 
 func restore_state(state: Dictionary, residents: Dictionary) -> void:
+	_restoring_passengers = true
 	set_fare(int(state.fare))
 	set_wagon_count(int(state.wagons))
 	var phases: Array = state.get("train_phases", [0.0])
 	_trains[0].phase = fposmod(float(phases[0]), _cycle_duration)
 	for index in range(1, phases.size()):
 		_add_train(fposmod(float(phases[index]), _cycle_duration))
+	var delays: Array = state.get("train_delays", [])
+	for index in mini(delays.size(), _trains.size()):
+		_trains[index].delay = maxf(0.0, float(delays[index]))
+	_next_queue_ticket = maxi(0, int(state.get("next_queue_ticket", 0)))
 	_time = fposmod(float(state.time), _cycle_duration)
 	_departed_riders_today = int(state.past_riders)
 	for key in state.riders:
@@ -940,4 +1043,9 @@ func restore_state(state: Dictionary, residents: Dictionary) -> void:
 	transported_yesterday = int(state.yesterday_riders)
 	_ticket_revenue_today = int(state.today_revenue)
 	ticket_revenue_yesterday = int(state.yesterday_revenue)
+	# El horario se recalcula en finish_restore(), ya con los pasajeros y destinos restaurados.
+
+
+func finish_restore() -> void:
+	_restoring_passengers = false
 	_update_schedule()

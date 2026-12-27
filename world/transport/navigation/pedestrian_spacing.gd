@@ -1,9 +1,12 @@
 extends RefCounted
 
+const PRIORITY_SPACING_FACTOR := 0.5
+
 var pedestrian_detail_area := Rect2()
 var spacing: float
 var _pedestrian_cells: Dictionary[Vector2i, Dictionary] = {}
 var _pedestrian_positions: Dictionary[int, Vector2] = {}
+var _pedestrian_priorities: Dictionary[int, float] = {}
 var _pedestrian_blocks: Dictionary[int, PedestrianBlock] = {}
 
 
@@ -19,8 +22,11 @@ func _init(radius: float) -> void:
 	spacing = radius * 2.0
 
 
-func update_pedestrian(id: int, point: Vector2) -> void:
-	if not point.is_finite():
+func update_pedestrian(id: int, point: Vector2, priority := 0.0) -> void:
+	if point.is_finite():
+		_pedestrian_priorities[id] = priority
+	else:
+		_pedestrian_priorities.erase(id)
 		_pedestrian_blocks.erase(id)
 	var previous: Vector2 = _pedestrian_positions.get(id, Vector2.INF)
 	if point == previous:
@@ -45,6 +51,39 @@ func update_pedestrian(id: int, point: Vector2) -> void:
 	_pedestrian_positions[id] = point
 
 
+func set_pedestrian_priority(id: int, priority: float) -> void:
+	if _pedestrian_positions.has(id):
+		_pedestrian_priorities[id] = priority
+
+
+func pedestrian_crowding(point: Vector2, radius := -1.0) -> int:
+	if radius < 0.0:
+		radius = spacing
+	var radius_squared := radius * radius
+	var margin := Vector2.ONE * radius
+	var first := _pedestrian_cell(point - margin)
+	var last := _pedestrian_cell(point + margin)
+	var count := 0
+	for y in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			var occupants: Variant = _pedestrian_cells.get(Vector2i(x, y))
+			if occupants == null:
+				continue
+			for center: Vector2 in occupants.values():
+				if point.distance_squared_to(center) < radius_squared:
+					count += 1
+	return count
+
+
+func _has_priority(id: int, other: int, priority_override := INF) -> bool:
+	var priority: float = priority_override if is_finite(priority_override) \
+		else _pedestrian_priorities.get(id, 0.0)
+	var other_priority: float = _pedestrian_priorities.get(other, 0.0)
+	if not is_equal_approx(priority, other_priority):
+		return priority > other_priority
+	return id < other
+
+
 func _pedestrian_cell(point: Vector2) -> Vector2i:
 	return Vector2i((point / spacing).floor())
 
@@ -59,21 +98,26 @@ func pedestrian_detail_applies(start: Vector2, end: Vector2) -> bool:
 		and last.y >= pedestrian_detail_area.position.y and first.y <= pedestrian_detail_area.end.y
 
 
-func pedestrian_step_is_clear(id: int, start: Vector2, end: Vector2, spacing_factor := 1.0) -> bool:
+func pedestrian_step_is_clear(id: int, start: Vector2, end: Vector2, spacing_factor := 1.0,
+		fair := false, priority_override := INF) -> bool:
 	if _pedestrian_cells.is_empty() or not pedestrian_detail_applies(start, end):
 		return true
 	var step_spacing := spacing * spacing_factor
 	var block: PedestrianBlock = _pedestrian_blocks.get(id)
-	# El mismo peatón sigue bloqueando el mismo paso mientras conserve su posición.
+	# El bloqueo cacheado también respeta la prioridad: solo uno de los dos cede.
 	if block != null and block.start == start and block.end == end and block.spacing == step_spacing \
 			and _pedestrian_positions.get(block.blocker, Vector2.INF) == block.center:
-		return false
+		if not fair or not _has_priority(id, block.blocker, priority_override):
+			return false
+		_pedestrian_blocks.erase(id)
+		block = null
 	var lower := start.min(end)
 	var upper := start.max(end)
 	var margin := Vector2.ONE * step_spacing
 	var first := _pedestrian_cell(lower - margin)
 	var last := _pedestrian_cell(upper + margin)
 	var spacing_squared := step_spacing * step_spacing
+	var priority_spacing_squared := spacing_squared * PRIORITY_SPACING_FACTOR * PRIORITY_SPACING_FACTOR
 	var step := end - start
 	var stationary := start == end
 	for y in range(first.y, last.y + 1):
@@ -94,7 +138,11 @@ func pedestrian_step_is_clear(id: int, start: Vector2, end: Vector2, spacing_fac
 						and step.dot(start - center) >= 0.0:
 					continue
 				var nearest := start if stationary else Geometry2D.get_closest_point_to_segment(center, start, end)
-				if nearest.distance_squared_to(center) < spacing_squared:
+				var distance_squared := nearest.distance_squared_to(center)
+				if distance_squared < spacing_squared:
+					# Quien tiene prioridad pasa con separación reducida, nunca superpuesto.
+					if fair and distance_squared >= priority_spacing_squared and _has_priority(id, other, priority_override):
+						continue
 					if block == null:
 						block = PedestrianBlock.new()
 						_pedestrian_blocks[id] = block

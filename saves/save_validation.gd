@@ -77,7 +77,7 @@ static func _valid_walking_marks(marks: Variant) -> bool:
 static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := false,
 		compact_security := false, low_density := false, cobblestone_streets := false,
 		energy_needs := false, home_wait_needs := false, government_house := false,
-		visual_variants := false, high_density := false) -> bool:
+		visual_variants := false, high_density := false, pedestrian_flow := false) -> bool:
 	if not city is Dictionary or not integer(city.get("day"), 1) \
 			or not _number(city.get("elapsed")) or city.elapsed < 0 or city.elapsed >= DAY_DURATION \
 			or not integer(city.get("game_speed", 1), 1, 4) \
@@ -361,7 +361,7 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 				return false
 	var numbers := {}
 	for tram in city.trams:
-		if not _valid_tram(tram, int(city.next_line), resident_keys) or numbers.has(int(tram.number)):
+		if not _valid_tram(tram, int(city.next_line), resident_keys, pedestrian_flow) or numbers.has(int(tram.number)):
 			return false
 		numbers[int(tram.number)] = tram
 	var motions := []
@@ -389,11 +389,19 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 			return false
 	var passengers_by_train := {}
 	var reserved_food_by_shop: Dictionary[int, int] = {}
+	var queue_tickets := {}
 	for entry: Dictionary in motions:
 		var motion: Variant = entry.motion
 		if not _valid_motion(motion, city.buildings, numbers, int(city.day), route_points, entry.leaving,
-				entry.get("inbound", false), city.get("parks", [])):
+				entry.get("inbound", false), city.get("parks", []), pedestrian_flow):
 			return false
+		if motion.has("tram_queue_ticket"):
+			var visit: Dictionary = motion.visit
+			var direction := signi(int(visit.alighting) - int(visit.boarding))
+			var key: Array = [int(visit.line), int(visit.boarding), direction, int(motion.tram_queue_ticket)]
+			if queue_tickets.has(key):
+				return false
+			queue_tickets[key] = true
 		if motion.has("reserved_food"):
 			var destination := int(motion.visit.destination) if motion.has("visit") else int(motion.door)
 			var reserved := int(reserved_food_by_shop.get(destination, 0)) + int(motion.reserved_food)
@@ -497,6 +505,14 @@ static func _valid_crime_state(city: Dictionary) -> bool:
 			return false
 	if not _valid_crime_resident_keys(state.scheduled, profiles):
 		return false
+	var executions: Variant = state.get("executions", [])
+	if not _valid_crime_resident_keys(executions, profiles):
+		return false
+	var execution_targets := {}
+	for key: String in executions:
+		if execution_targets.has(key):
+			return false
+		execution_targets[key] = true
 	for entry in state.attempts:
 		if not entry is Dictionary or not integer(entry.get("building"), 0, city.buildings.size() - 1) \
 				or not integer(entry.get("day"), maxi(1, day - 30), day):
@@ -686,7 +702,7 @@ static func _valid_park_reference(value: Variant, parks: Array) -> bool:
 
 
 static func _valid_motion(motion: Variant, buildings: Array, trams: Dictionary, day: int, route_points: Array,
-		leaving := false, inbound := false, parks: Array = []) -> bool:
+		leaving := false, inbound := false, parks: Array = [], pedestrian_flow := false) -> bool:
 	if not motion is Dictionary or not _vector(motion.get("position")) \
 			or not motion.get("visible") is bool or not motion.get("service") is bool \
 			or not motion.get("route_current") is bool \
@@ -710,9 +726,15 @@ static func _valid_motion(motion: Variant, buildings: Array, trams: Dictionary, 
 		var block: Variant = motion.pedestrian_block
 		if overlap > 0.0 or not block is Dictionary or not _vector(block.get("target")) \
 				or not _number(block.get("distance")) or block.distance < 0.0 \
-				or not _number(block.get("time")) or block.time <= 0.0 or block.time > Resident.PEDESTRIAN_BLOCK_LIMIT:
+				or not _number(block.get("time")) or block.time <= 0.0:
 			return false
+	if motion.has("walk_segment_start") and (not motion.has("visit") or not _vector(motion.walk_segment_start)):
+		return false
 	var waiting: bool = motion.movement == Resident.Movement.WAITING_FOR_TRAM
+	if motion.has("tram_queue_ticket") and (not waiting or not integer(motion.tram_queue_ticket, 0)):
+		return false
+	if pedestrian_flow and waiting and not integer(motion.get("tram_queue_ticket"), 0):
+		return false
 	if motion.has("departure_block"):
 		var departure: Variant = motion.departure_block
 		if not leaving or not departure is Dictionary or not _vector(departure.get("position")) \
@@ -746,7 +768,8 @@ static func _valid_motion(motion: Variant, buildings: Array, trams: Dictionary, 
 			var last_stop: int = trams[int(visit.line)].stops.size() - 1
 			if not integer(visit.get("boarding"), 0, last_stop) \
 					or not integer(visit.get("alighting"), 0, last_stop) \
-					or visit.boarding == visit.alighting or not _resolve_route_points(visit, "after_tram", route_points):
+					or visit.boarding == visit.alighting or not _resolve_route_points(visit, "after_tram", route_points) \
+					or (pedestrian_flow and visit.after_tram.is_empty()):
 				return false
 		elif waiting:
 			return false
@@ -999,11 +1022,13 @@ static func _valid_criminal_profile(profile: Variant, day: int) -> bool:
 		and integer(profile.get("days_unemployed"), 0, day)
 
 
-static func _valid_tram(tram: Variant, next_line: int, resident_keys: Dictionary) -> bool:
+static func _valid_tram(tram: Variant, next_line: int, resident_keys: Dictionary,
+		pedestrian_flow := false) -> bool:
 	if not tram is Dictionary or not _points(tram.get("points")) \
 			or not integer(tram.get("number"), 1, next_line - 1) \
 			or not integer(tram.get("fare"), 0, Tram.MAX_FARE) \
 			or not integer(tram.get("wagons"), 1, Tram.MAX_WAGONS) \
+			or not integer(tram.get("next_queue_ticket", 0), 0) \
 			or not _number(tram.get("time")) or tram.time < 0 \
 			or not tram.get("stops") is Array or tram.stops.size() < 2 \
 			or not tram.get("riders") is Array:
@@ -1020,6 +1045,13 @@ static func _valid_tram(tram: Variant, next_line: int, resident_keys: Dictionary
 		return false
 	for phase in phases:
 		if not _number(phase) or phase < 0.0:
+			return false
+	var delays: Variant = tram.get("train_delays", [])
+	if not delays is Array or (not delays.is_empty() and delays.size() != phases.size()) \
+			or (pedestrian_flow and (delays.size() != phases.size() or not tram.has("next_queue_ticket"))):
+		return false
+	for delay in delays:
+		if not _number(delay) or delay < 0.0:
 			return false
 	for key in ["past_riders", "yesterday_riders", "today_revenue", "yesterday_revenue"]:
 		if not integer(tram.get(key), 0):

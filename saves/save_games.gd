@@ -5,10 +5,11 @@ const Building := preload("res://buildings/building.gd")
 
 const DIRECTORY := "user://saves"
 const BACKUP_SUFFIX := ".bak"
-const VERSION := 14
+const VERSION := 15
 const GOVERNMENT_HOUSE_VERSION := 12
 const VISUAL_VARIANT_VERSION := 13
 const HIGH_DENSITY_VERSION := 14
+const PEDESTRIAN_FLOW_VERSION := 15
 const LEISURE_VERSION := 8
 const ENERGY_VERSION := 9
 const HOME_WAIT_VERSION := 11
@@ -231,7 +232,7 @@ func _valid_record(record: Dictionary, slot_id: String, allow_excess_jobs := tru
 	return Validation.valid_city(city, allow_excess_jobs, version >= 4, version >= COMPACT_SECURITY_VERSION,
 		version >= LOW_DENSITY_VERSION, version >= COBBLESTONE_STREET_VERSION, version >= ENERGY_VERSION,
 		version >= HOME_WAIT_VERSION, version >= GOVERNMENT_HOUSE_VERSION, version >= VISUAL_VARIANT_VERSION,
-		version >= HIGH_DENSITY_VERSION)
+		version >= HIGH_DENSITY_VERSION, version >= PEDESTRIAN_FLOW_VERSION)
 
 
 func _migrate_security_modules(buildings: Array) -> void:

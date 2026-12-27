@@ -16,6 +16,25 @@ const SERVICE_CELL_SIZE := 192.0
 const ACCESS_OFFSET := Vector2(28.0, 0.0)
 const PARKING_OFFSET := Vector2(32.0, 0.0)
 const ACCESS_AREA := Rect2(24, -10, 12, 20)
+const DOOR_SLOT_DISTANCE := 24.0
+const DOOR_EXIT_PRIORITY := 2.0
+const DOOR_SLOT_COUNT := 6
+const DOOR_SLOT_POSITIONS := [
+	Vector2(36, -9), Vector2(36, 0), Vector2(36, 9),
+	Vector2(44, -9), Vector2(44, 0), Vector2(44, 9),
+]
+const DOOR_OVERFLOW_RING_COUNT := 6
+const DOOR_OVERFLOW_SLOTS_PER_RING := 8
+const DOOR_OVERFLOW_FIRST_RADIUS := 24.0
+const DOOR_OVERFLOW_RING_STEP := 6.0
+const DOOR_OVERFLOW_SLOT_COUNT := DOOR_OVERFLOW_RING_COUNT * DOOR_OVERFLOW_SLOTS_PER_RING
+const DOOR_SLOT_SEARCH_COUNT := DOOR_SLOT_COUNT + DOOR_OVERFLOW_SLOT_COUNT
+const DOOR_APPROACH_STEP := 3.0
+const DOOR_EXTERIOR_MARGIN := 3.0
+const ALIGHTING_RING_COUNT := 12
+const ALIGHTING_FIRST_RADIUS := 8.0
+const ALIGHTING_RING_STEP := 6.0
+const ALIGHTING_SLOTS_PER_RING := 8
 const WORK_COLOR := Color(0, 0.65, 0.2)
 const FOOD_COLOR := Color(0.1, 0.35, 1)
 const NEARBY_DESTINATION_COUNT := 3
@@ -368,7 +387,12 @@ var _route_report_since: int
 var _pending_visits: Dictionary[Array, PendingVisit] = {}
 var _destination_approaches: Dictionary[Vector2, Array] = {}
 var _failed_service_targets: Dictionary[Array, int] = {}
-var _door_exit_frames: Dictionary[Polygon2D, int] = {}
+var _door_slots: Dictionary[Polygon2D, Dictionary] = {}
+var _door_slot_assignments: Dictionary[int, Dictionary] = {}
+var _door_slot_requests: Dictionary[Polygon2D, Dictionary] = {}
+var _door_overflow_valid: Dictionary[Polygon2D, Dictionary] = {}
+var _door_crossing: Dictionary[Polygon2D, int] = {}
+var _door_requests: Dictionary[Polygon2D, Dictionary] = {}
 var _shared_refresh_keys: Array = []
 var _shared_refresh_day := -1
 var _shared_refresh_revision := -1
@@ -376,6 +400,7 @@ var _shared_refresh_network := -1
 var _shared_refresh_minute := -1
 
 var _pedestrians: PedestrianSpacing
+var pedestrian_view := preload("res://world/pedestrian_view_index.gd").new()
 var pedestrian_detail_area: Rect2:
 	get:
 		return _pedestrians.pedestrian_detail_area
@@ -391,41 +416,268 @@ func _init(radius: float, padding := 0.1, walking_region_size := 0.0) -> void:
 		_regional_search = RegionalWalkingSearch.new(walking_region_size)
 
 
-func update_pedestrian(id: int, point: Vector2) -> void:
-	_pedestrians.update_pedestrian(id, point)
+func update_pedestrian(id: int, point: Vector2, priority := 0.0) -> void:
+	_pedestrians.update_pedestrian(id, point, priority)
+
+
+func set_pedestrian_priority(id: int, priority: float) -> void:
+	_pedestrians.set_pedestrian_priority(id, priority)
+
+
+func pedestrian_crowding(point: Vector2, radius := -1.0) -> int:
+	return _pedestrians.pedestrian_crowding(point, radius)
 
 
 func pedestrian_detail_applies(start: Vector2, end: Vector2) -> bool:
 	return _pedestrians.pedestrian_detail_applies(start, end)
 
 
-func pedestrian_step_is_clear(id: int, start: Vector2, end: Vector2, spacing_factor := 1.0) -> bool:
-	return _pedestrians.pedestrian_step_is_clear(id, start, end, spacing_factor)
+func pedestrian_step_is_clear(id: int, start: Vector2, end: Vector2, spacing_factor := 1.0,
+		fair := false, priority_override := INF) -> bool:
+	return _pedestrians.pedestrian_step_is_clear(id, start, end, spacing_factor, fair, priority_override)
 
 
 func pedestrian_detour_is_clear(start: Vector2, alternate: Vector2, target: Vector2) -> bool:
 	return is_walkable(alternate) and _segment_is_clear(start, alternate) and _segment_is_clear(alternate, target)
 
 
-func mark_door_exit(building: Polygon2D) -> void:
-	_door_exit_frames[building] = Engine.get_physics_frames()
+func request_door_slot(id: int, building: Polygon2D, preferred: int, from: Vector2,
+		priority := 0.0, exit_approach := false) -> int:
+	var assignment: Dictionary = _door_slot_assignments.get(id, {})
+	if not assignment.is_empty():
+		if assignment.building == building:
+			return int(assignment.slot)
+		release_door_slot(id)
+	var occupants: Dictionary = _door_slots.get(building, {})
+	# Las seis ranuras próximas tienen prioridad; los anillos solo se usan si aquellas no sirven.
+	var chosen := _best_door_slot(building, preferred, from, occupants, DOOR_SLOT_COUNT, false,
+		exit_approach, id, priority)
+	if chosen < 0:
+		chosen = _best_door_slot(building, preferred, from, occupants, DOOR_OVERFLOW_SLOT_COUNT, true,
+			exit_approach, id, priority)
+	var frame := Engine.get_physics_frames()
+	var requests: Dictionary = _door_slot_requests.get(building, {})
+	var previous: Dictionary = requests.get(id, {})
+	var first_frame := int(previous.get("first_frame", frame))
+	requests[id] = {
+		"frame": frame, "previous_frame": int(previous.get("frame", -1)),
+		"first_frame": first_frame, "priority": priority, "slot": chosen,
+	}
+	_door_slot_requests[building] = requests
+	if chosen < 0 or not _door_slot_request_wins(id, building, chosen, first_frame, priority, frame):
+		return -1
+	occupants[chosen] = id
+	_door_slots[building] = occupants
+	_door_slot_assignments[id] = {"building": building, "slot": chosen}
+	requests.erase(id)
+	if requests.is_empty():
+		_door_slot_requests.erase(building)
+	else:
+		_door_slot_requests[building] = requests
+	return chosen
 
 
-func door_exit_has_priority(building: Polygon2D) -> bool:
-	# Conserva la prioridad independientemente del orden de los peatones en el paso de física.
-	return Engine.get_physics_frames() - _door_exit_frames.get(building, -2) <= 1
+func _best_door_slot(building: Polygon2D, preferred: int, from: Vector2, occupants: Dictionary,
+		count: int, overflow: bool, exit_approach := false, id := 0, priority := 0.0) -> int:
+	var chosen := -1
+	var best_score := INF
+	for offset in count:
+		var slot := posmod(preferred + offset, count) + (DOOR_SLOT_COUNT if overflow else 0)
+		if occupants.has(slot):
+			continue
+		var point := door_slot_position(building, slot)
+		if overflow and not _door_overflow_slot_is_valid(building, slot):
+			continue
+		if exit_approach:
+			# Una ranura libre no sirve si el primer paso para aparecer está ocupado.
+			var approach := from.move_toward(point, DOOR_APPROACH_STEP)
+			if not pedestrian_step_is_clear(id, approach, approach, 0.5, true, priority):
+				continue
+		var score := from.distance_squared_to(point) + float(offset) * 4.0
+		if score >= best_score:
+			continue
+		best_score = score
+		chosen = slot
+	return chosen
+
+
+func _door_slot_request_wins(id: int, building: Polygon2D, slot: int, first_frame: int,
+		priority: float, frame: int) -> bool:
+	var requests: Dictionary = _door_slot_requests.get(building, {})
+	for other in requests:
+		if other == id:
+			continue
+		var request: Dictionary = requests[other]
+		if int(request.get("frame", -1)) != frame - 1 \
+				and int(request.get("previous_frame", -1)) != frame - 1:
+			continue
+		var other_slot := int(request.get("slot", -1))
+		if other_slot >= 0 and other_slot != slot:
+			continue
+		var other_first := int(request.get("first_frame", frame))
+		var other_priority := float(request.get("priority", 0.0))
+		if other_first < first_frame \
+				or (other_first == first_frame and other_priority > priority) \
+				or (other_first == first_frame and is_equal_approx(other_priority, priority) and other < id):
+			return false
+	return true
+
+
+func door_slot_position(building: Polygon2D, slot: int) -> Vector2:
+	var entrance := building.get_node("Entrance") as Polygon2D
+	if slot < DOOR_SLOT_COUNT:
+		return entrance.to_global(DOOR_SLOT_POSITIONS[slot])
+	var overflow := slot - DOOR_SLOT_COUNT
+	var ring := floori(float(overflow) / float(DOOR_OVERFLOW_SLOTS_PER_RING))
+	var index := posmod(overflow, DOOR_OVERFLOW_SLOTS_PER_RING)
+	var radius := DOOR_OVERFLOW_FIRST_RADIUS + float(ring) * DOOR_OVERFLOW_RING_STEP
+	var angle := TAU * float(index) / float(DOOR_OVERFLOW_SLOTS_PER_RING) \
+		+ float(ring % 2) * TAU / float(DOOR_OVERFLOW_SLOTS_PER_RING * 2)
+	return entrance.to_global(ACCESS_OFFSET + Vector2.from_angle(angle) * radius)
+
+
+func _door_overflow_slot_is_valid(building: Polygon2D, slot: int) -> bool:
+	var entrance := building.get_node("Entrance") as Polygon2D
+	var cache: Dictionary = _door_overflow_valid.get(building, {})
+	if int(cache.get("revision", -1)) != _geometry_revision \
+			or cache.get("transform") != entrance.global_transform:
+		cache = {"revision": _geometry_revision, "transform": entrance.global_transform, "slots": {}}
+		_door_overflow_valid[building] = cache
+	var slots: Dictionary = cache["slots"]
+	if slots.has(slot):
+		return bool(slots[slot])
+	var candidate := door_slot_position(building, slot)
+	# Los anillos rodean el acceso, pero solo sus puntos exteriores son salidas válidas.
+	var outside := entrance.to_local(candidate).x >= building.polygon[2].x + DOOR_EXTERIOR_MARGIN
+	var valid := outside and is_walkable(candidate) and _segment_is_clear(candidate, access_point(building))
+	slots[slot] = valid
+	return valid
+
+
+func release_door_slot(id: int) -> void:
+	_release_door_slot_assignment(id)
+	for building in _door_slot_requests.keys():
+		var requests: Dictionary = _door_slot_requests[building]
+		requests.erase(id)
+		if requests.is_empty():
+			_door_slot_requests.erase(building)
+		else:
+			_door_slot_requests[building] = requests
+
+
+func _release_door_slot_assignment(id: int) -> void:
+	var assignment: Dictionary = _door_slot_assignments.get(id, {})
+	if assignment.is_empty():
+		return
+	var building: Polygon2D = assignment.building
+	var slot := int(assignment.slot)
+	_door_slot_assignments.erase(id)
+	var occupants: Dictionary = _door_slots.get(building, {})
+	if occupants.get(slot, 0) == id:
+		occupants.erase(slot)
+	if occupants.is_empty():
+		_door_slots.erase(building)
+	else:
+		_door_slots[building] = occupants
+
+
+func door_crossing_allowed(id: int, building: Polygon2D, priority: float, completion := false) -> bool:
+	var frame := Engine.get_physics_frames()
+	var requests: Dictionary = _door_requests.get(building, {})
+	for other in requests.keys():
+		if int(requests[other].get("frame", -1)) < frame - 2:
+			requests.erase(other)
+	var previous: Dictionary = requests.get(id, {})
+	requests[id] = {
+		"frame": frame, "priority": priority, "completion": completion,
+		"first_frame": int(previous.get("first_frame", frame)),
+		"previous_frame": int(previous.get("frame", -1)),
+	}
+	_door_requests[building] = requests
+	var current: int = _door_crossing.get(building, 0)
+	if current == id:
+		return true
+	if current != 0:
+		var current_request: Dictionary = requests.get(current, {})
+		if int(current_request.get("frame", -1)) >= frame - 1:
+			return false
+		_door_crossing.erase(building)
+	# Solo se comparan solicitudes completas del frame anterior: el orden de física no decide.
+	var best_id := 0
+	var best_priority := 0.0
+	var best_completion := false
+	var best_first := frame
+	for other in requests:
+		var request: Dictionary = requests[other]
+		if int(request.get("frame", -1)) != frame - 1 \
+				and int(request.get("previous_frame", -1)) != frame - 1:
+			continue
+		var other_priority: float = request.priority
+		var other_completion := bool(request.get("completion", false))
+		var other_first := int(request.get("first_frame", frame))
+		var better := best_id == 0
+		if not better and other_first != best_first:
+			better = other_first < best_first
+		elif not better and other_completion != best_completion:
+			better = other_completion
+		elif not better and not is_equal_approx(other_priority, best_priority):
+			better = other_priority > best_priority
+		elif not better:
+			better = other < best_id
+		if better:
+			best_id = other
+			best_priority = other_priority
+			best_completion = other_completion
+			best_first = other_first
+	if best_id != id:
+		return false
+	_door_crossing[building] = id
+	return true
+
+
+func release_door_crossing(id: int, building: Polygon2D) -> void:
+	if _door_crossing.get(building, 0) == id:
+		_door_crossing.erase(building)
+	var requests: Dictionary = _door_requests.get(building, {})
+	requests.erase(id)
+	if requests.is_empty():
+		_door_requests.erase(building)
+	else:
+		_door_requests[building] = requests
+
+
+func release_door_access(id: int) -> void:
+	release_door_slot(id)
+	for building in _door_crossing.keys():
+		release_door_crossing(id, building)
+	for building in _door_requests.keys():
+		release_door_crossing(id, building)
+
+
+func _clear_door_building(building: Polygon2D) -> void:
+	var occupants: Dictionary = _door_slots.get(building, {})
+	for id in occupants.values():
+		_door_slot_assignments.erase(id)
+	_door_slots.erase(building)
+	_door_slot_requests.erase(building)
+	_door_overflow_valid.erase(building)
+	_door_crossing.erase(building)
+	_door_requests.erase(building)
 
 
 func pedestrian_alighting_point(id: int, stop: Vector2) -> Vector2:
-	if pedestrian_step_is_clear(id, stop, stop):
-		return stop
-	for direction: Vector2 in [Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT, Vector2.UP]:
-		var candidate := stop + direction * _pedestrians.spacing
-		if is_walkable(candidate) and _segment_is_clear(candidate, stop) \
-				and pedestrian_step_is_clear(id, candidate, candidate):
-			return candidate
-	# La separación se retoma al caminar si todos los puntos de salida están ocupados.
-	return stop
+	for ring in ALIGHTING_RING_COUNT:
+		var radius := ALIGHTING_FIRST_RADIUS + float(ring) * ALIGHTING_RING_STEP
+		for offset in ALIGHTING_SLOTS_PER_RING:
+			var slot := posmod(id + offset + ring * 3, ALIGHTING_SLOTS_PER_RING)
+			var angle := TAU * float(slot) / float(ALIGHTING_SLOTS_PER_RING) \
+				+ float(ring % 2) * TAU / float(ALIGHTING_SLOTS_PER_RING * 2)
+			var candidate := stop + Vector2.from_angle(angle) * radius
+			if is_walkable(candidate) and _segment_is_clear(candidate, stop) \
+					and pedestrian_step_is_clear(id, candidate, candidate):
+				return candidate
+	# Sin hueco, el pasajero espera a bordo y el tren conserva la parada.
+	return Vector2.INF
 
 
 func queue_route_request(resident_id: int, callback: Callable, activity := "otra", background := false) -> void:
@@ -930,7 +1182,7 @@ func remove_building(building: Polygon2D) -> void:
 	var index := _buildings.find(building)
 	if index == -1:
 		return
-	_door_exit_frames.erase(building)
+	_clear_door_building(building)
 	_buildings.remove_at(index)
 	_destination_order.erase(building)
 	var removed := _obstacles[index]
@@ -950,6 +1202,7 @@ func remove_building(building: Polygon2D) -> void:
 func close_building_entrance(building: Polygon2D) -> void:
 	if _closed_buildings.has(building):
 		return
+	_clear_door_building(building)
 	_closed_buildings[building] = true
 	_unregister_fixed_point(access_point(building))
 	_index_service_building(building, false)
@@ -1593,6 +1846,7 @@ func _advance_geometry_revision() -> void:
 	_geometry_revision += 1
 	revision += 1
 	_destination_approaches.clear()
+	_door_overflow_valid.clear()
 
 
 func _has_geometry_history(since: int) -> bool:

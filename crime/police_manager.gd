@@ -79,6 +79,22 @@ func can_respond(officer: Resident) -> bool:
 	return is_instance_valid(officer) and _on_duty.has(officer) and officer.duty_workplace() != null
 
 
+func available_officers(target: Resident, busy: Dictionary) -> Array[Resident]:
+	var officers: Array[Resident] = []
+	for officer: Resident in _on_duty:
+		if officer != target and not busy.has(officer) and can_respond(officer) \
+				and officer.is_available_for_security_trip():
+			officers.append(officer)
+	return officers
+
+
+func dispatch(officer: Resident, destination: Vector2) -> bool:
+	if not travel(officer, destination):
+		return false
+	_patrol_points.erase(officer)
+	return true
+
+
 func responders(position: Vector2, excluded: Dictionary, alarm: bool, global_alarm: bool) -> Array:
 	if global_alarm:
 		return _on_duty.keys()
