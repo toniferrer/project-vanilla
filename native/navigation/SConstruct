@@ -1,0 +1,33 @@
+from pathlib import Path
+
+from SCons.Script import ARGUMENTS, Default, Environment, Exit, SConscript
+
+bindings = Path(ARGUMENTS.pop("godot_cpp_dir", "godot-cpp")).resolve()
+if not (bindings / "SConstruct").is_file():
+    print("Indica la ruta de godot-cpp 10.0.1 con godot_cpp_dir=...")
+    Exit(1)
+
+options = Environment(tools=["default"], PLATFORM="", build_profile=str(Path("build_profile.json").resolve()))
+env = SConscript(str(bindings / "SConstruct"), exports={
+    "env": options,
+    "api_version": "4.8",
+})
+if env["platform"] != "windows" or env["arch"] != "x86_64":
+    print("Esta configuración genera únicamente la biblioteca para Windows x86-64.")
+    Exit(1)
+
+if env.get("use_mingw"):
+    if env.get("use_llvm"):
+        env.Replace(LINK=env["CXX"], LINKFLAGS=[flag for flag in env["LINKFLAGS"] if flag != "-lstdc++"])
+    env.Append(CXXFLAGS=["-ffp-contract=off"], LINKFLAGS=["-static"])
+else:
+    env.Append(CXXFLAGS=["/fp:precise"])
+
+library = env.SharedLibrary(
+    "bin/distopia_navigation.windows.x86_64.dll",
+    ["navigation.cpp"],
+    SHLIBPREFIX="",
+)
+descriptor = env.InstallAs("navigation.gdextension", "navigation.gdextension.in")
+env.Depends(descriptor, library)
+Default(library, descriptor)

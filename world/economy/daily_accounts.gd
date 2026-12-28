@@ -3,26 +3,31 @@ extends RefCounted
 const Building := preload("res://buildings/building.gd")
 const Industry := preload("res://buildings/industrial.gd")
 const Commerce := preload("res://buildings/commercial.gd")
+const GovernmentHouse := preload("res://buildings/government_house.gd")
 const CityEconomy := preload("res://world/economy/city_economy.gd")
 const CityLaws := preload("res://laws/city_laws.gd")
 
 
-static func close_resident_balances(economy: CityEconomy, laws: CityLaws, families: Dictionary) -> Array[Dictionary]:
+static func close_resident_balances(economy: CityEconomy, laws: CityLaws, families: Dictionary,
+		governor_house: GovernmentHouse = null) -> Array[Dictionary]:
 	var pension_amount: Variant = laws.active_value(CityLaws.PUBLIC_PENSION)
 	var child_amount: Variant = laws.active_value(CityLaws.CHILD_ALLOWANCE)
 	var unemployment_amount: Variant = laws.active_value(CityLaws.UNEMPLOYMENT_BENEFIT)
 	var basic_income_amount: Variant = laws.active_value(CityLaws.UNIVERSAL_BASIC_INCOME)
+	var ration_amount: Variant = laws.active_value(CityLaws.GUARANTEED_FOOD_RATION)
 	var pension := int(pension_amount) if pension_amount != null else 0
 	var child_allowance := int(child_amount) if child_amount != null else 0
 	var unemployment_benefit := int(unemployment_amount) if unemployment_amount != null else 0
 	var basic_income := int(basic_income_amount) if basic_income_amount != null else 0
+	var ration := int(ration_amount) if ration_amount != null else 0
 	var pension_cost := 0
 	var child_allowance_cost := 0
 	var unemployment_cost := 0
 	var basic_income_cost := 0
+	var ration_units := 0
 	var negative_balances: Array[Dictionary] = []
 	for family: Building.Inhabitant.Family in families:
-		if pension > 0 or child_allowance > 0 or unemployment_benefit > 0 or basic_income > 0:
+		if pension > 0 or child_allowance > 0 or unemployment_benefit > 0 or basic_income > 0 or ration > 0:
 			for resident: Building.Inhabitant in families[family]:
 				if resident.is_leaving_city():
 					continue
@@ -39,11 +44,19 @@ static func close_resident_balances(economy: CityEconomy, laws: CityLaws, famili
 				if basic_income > 0:
 					family.balance += basic_income
 					basic_income_cost += basic_income
+				if ration > 0 and not resident.is_in_prison() and not resident.is_governor:
+					family.food_stock += ration
+					ration_units += ration
 		if family.balance < 0:
 			var names := PackedStringArray()
 			for resident: Building.Inhabitant in families[family]:
 				names.append(resident.full_name)
 			negative_balances.append({"family": family, "names": ", ".join(names), "balance": family.balance})
+	if ration > 0 and is_instance_valid(governor_house) and governor_house.governor != null:
+		var governor := governor_house.governor
+		if not governor.is_leaving_city() and not governor.is_in_prison():
+			governor_house.food_stock += ration
+			ration_units += ration
 	if pension_cost > 0:
 		economy.apply_law_balance(CityLaws.PUBLIC_PENSION, -pension_cost)
 	if child_allowance_cost > 0:
@@ -52,6 +65,9 @@ static func close_resident_balances(economy: CityEconomy, laws: CityLaws, famili
 		economy.apply_law_balance(CityLaws.UNEMPLOYMENT_BENEFIT, -unemployment_cost)
 	if basic_income_cost > 0:
 		economy.apply_law_balance(CityLaws.UNIVERSAL_BASIC_INCOME, -basic_income_cost)
+	if ration_units > 0:
+		var ration_cost := ration_units * economy.indexed_price(Building.Inhabitant.FOOD_PRICE)
+		economy.apply_law_balance(CityLaws.GUARANTEED_FOOD_RATION, -ration_cost)
 	return negative_balances
 
 
@@ -96,6 +112,7 @@ static func settle_businesses(
 	var industrial_rent := 0
 	var total_import_duty := 0
 	var total_sales_tax := 0
+	var total_environmental_tax := 0
 	var output := 0
 	var commerce_rate := business_rent_rate(laws, CityLaws.COMMERCIAL_RENT)
 	for shop in shops:
@@ -113,7 +130,9 @@ static func settle_businesses(
 		var supplied := mini(factory.inventory, remaining_local)
 		remaining_local -= supplied
 		var rent := factory.daily_rent(industry_rate)
-		factory.settle_day(rent, supplied, product_price)
+		var environmental_tax := economy.industrial_environmental_tax(int(factory.today.produced))
+		factory.settle_day(rent, supplied, product_price, environmental_tax)
+		total_environmental_tax += environmental_tax
 		industrial_rent += rent
 	if commercial_rent > 0:
 		economy.collect_rent(commercial_rent, CityLaws.COMMERCIAL_RENT)
@@ -123,6 +142,8 @@ static func settle_businesses(
 		economy.apply_law_balance(CityLaws.FOOD_IMPORT_DUTY, total_import_duty)
 	if total_sales_tax > 0:
 		economy.apply_law_balance(CityLaws.COMMERCIAL_SALES_TAX, total_sales_tax)
+	if total_environmental_tax > 0:
+		economy.apply_law_balance(CityLaws.INDUSTRIAL_ENVIRONMENTAL_TAX, total_environmental_tax)
 	return output
 
 

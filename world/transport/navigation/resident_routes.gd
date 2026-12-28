@@ -441,6 +441,10 @@ func pedestrian_detour_is_clear(start: Vector2, alternate: Vector2, target: Vect
 	return is_walkable(alternate) and _segment_is_clear(start, alternate) and _segment_is_clear(alternate, target)
 
 
+func geometry_revision() -> int:
+	return _geometry_revision
+
+
 func request_door_slot(id: int, building: Polygon2D, preferred: int, from: Vector2,
 		priority := 0.0, exit_approach := false) -> int:
 	var assignment: Dictionary = _door_slot_assignments.get(id, {})
@@ -832,10 +836,13 @@ func process_route_requests() -> void:
 	_dispatch_path_jobs()
 	for processed in MAX_REQUESTS_PER_FRAME:
 		if processed > 0 and Time.get_ticks_usec() >= _route_deadline:
-			return
+			break
 		var delivered := _deliver_path_result()
 		if not _process_route_callback() and not delivered:
-			return
+			break
+	# Las peticiones recién planificadas también pueden ocupar los hilos libres de este fotograma.
+	if not _waiting_path_jobs.is_empty() and Time.get_ticks_usec() < _route_deadline:
+		_dispatch_path_jobs()
 
 
 func _process_route_callback() -> bool:
@@ -2704,6 +2711,9 @@ func _update_obstacle_cells(obstacle: Rect2, adding: bool) -> void:
 
 
 func _segment_is_clear(start: Vector2, end: Vector2) -> bool:
+	if _pedestrians.native_solver != null:
+		return _pedestrians.native_solver.segment_is_clear(
+			start, end, _obstacles, _obstacles_by_cell, OBSTACLE_CELL_SIZE, EDGE_TOLERANCE)
 	var first := _obstacle_cell(start.min(end))
 	var last := _obstacle_cell(start.max(end))
 	if first == last:

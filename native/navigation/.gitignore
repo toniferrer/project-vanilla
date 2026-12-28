@@ -1,0 +1,6 @@
+/bin/
+/navigation.gdextension
+/.sconsign.dblite
+/*.os
+/*.obj
+/*.o

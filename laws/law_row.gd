@@ -41,8 +41,6 @@ func setup(laws: CityLaws, id: String, icon: Texture2D) -> void:
 func reset() -> void:
 	var active: Variant = _laws.active_value(_id)
 	var enabled := active != null
-	%Status.text = "✓  Vigente" if enabled else "⊖  Derogada"
-	%Status.theme_type_variation = &"LawActive" if enabled else &"StatLabel"
 	%Edit.text = "Editar" if enabled else "Activar"
 	%Repeal.visible = enabled
 	%Amount.text = _format_value(active) if enabled else ""

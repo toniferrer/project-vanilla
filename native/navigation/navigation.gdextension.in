@@ -1,0 +1,6 @@
+[configuration]
+entry_symbol = "distopia_navigation_init"
+compatibility_minimum = "4.8"
+
+[libraries]
+windows.x86_64 = "res://native/navigation/bin/distopia_navigation.windows.x86_64.dll"

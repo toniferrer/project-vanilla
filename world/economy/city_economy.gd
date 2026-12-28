@@ -77,6 +77,11 @@ func commercial_sales_tax(gross_revenue: int) -> int:
 	return _law_share(CityLaws.COMMERCIAL_SALES_TAX, gross_revenue)
 
 
+func industrial_environmental_tax(units: int) -> int:
+	var rate: Variant = _laws.active_value(CityLaws.INDUSTRIAL_ENVIRONMENTAL_TAX)
+	return 0 if rate == null else maxi(0, units) * int(rate)
+
+
 func food_subsidy_per_unit(indexed_food_price: int) -> int:
 	return _law_share(CityLaws.FOOD_SUBSIDY, indexed_food_price)
 
@@ -332,6 +337,12 @@ func _housing_rent_exemption_for(resident: Building.Inhabitant) -> String:
 		return ""
 	if resident.age < Building.Inhabitant.ADULT_AGE and _laws.active_value(CityLaws.MINOR_RENT_EXEMPTION) != null:
 		return CityLaws.MINOR_RENT_EXEMPTION
+	if resident.is_retired() and _laws.active_value(CityLaws.RETIRED_RENT_EXEMPTION) != null:
+		return CityLaws.RETIRED_RENT_EXEMPTION
+	if _laws.active_value(CityLaws.UNEMPLOYED_RENT_EXEMPTION) != null \
+			and resident.is_working_age() and not resident.has_job() \
+			and not resident.is_in_prison() and not resident.is_leaving_city():
+		return CityLaws.UNEMPLOYED_RENT_EXEMPTION
 	if resident.money < 0 and _laws.active_value(CityLaws.SOCIAL_RENT_EXEMPTION) != null:
 		return CityLaws.SOCIAL_RENT_EXEMPTION
 	return ""

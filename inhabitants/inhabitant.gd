@@ -55,6 +55,7 @@ const WORK_DURATION := 80.0
 const POLICE_SHIFT_COUNT := 3
 const WORK_SHIFT_MINUTES := 480
 const MINUTES_PER_DAY := 1440
+const WEEKDAYS := ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
 const MINUTES_PER_SECOND := WORK_SHIFT_MINUTES / WORK_DURATION
 const JOB_REVIEW_INTERVAL_DAYS := 7
 const WORK_ROUTE_NIGHT_MINUTES := 360
@@ -122,6 +123,7 @@ var routes: Routes:
 		if routes != null:
 			routes.pedestrian_view.remove(self)
 		_visual_index_cell = Rect2()
+		_lane_geometry_revision = -1
 		routes = value
 		if is_inside_tree() and is_node_ready():
 			_sync_pedestrian_view()
@@ -135,11 +137,17 @@ var _hour_cache_value := 0.0
 var indexed_price: Callable
 var food_subsidy_per_unit: Callable
 var defer_walking: Callable
+var _schedule_movement: Callable
+var _movement_processing := true
 var schedule_wait: Callable
 var cancel_wait: Callable
 var remaining_wait: Callable
 var _deferred_visit: Routes.Visit
 var _resumed_physics_frame := -1
+var _lane_geometry_revision := -1
+var _lane_geometry_start := Vector2.INF
+var _lane_geometry_target := Vector2.INF
+var _lane_adjusted_target := Vector2.INF
 var city_exit: Vector2
 var city_door := Vector2.INF
 const CityLaws := preload("res://laws/city_laws.gd")
@@ -184,6 +192,15 @@ var _arrival_activity := Activity.WORK
 var _day := 0
 var _birth_day := 0
 var _trip_day := 0
+var rest_weekdays: Array[int] = []
+var rest_job_changed := false
+var rest_skip_day := 0
+var rest_pay_end := -1
+var rest_pay_workplace: Polygon2D
+var rest_pay_fallback := 0
+var rest_pay_kind := -1
+var weekly_rest_count: Callable
+
 var _work_shift := -1
 var _legacy_police_shift := false
 var _legacy_business_commute := false
@@ -276,6 +293,8 @@ var _visual_index_cell := Rect2()
 
 func _enter_tree() -> void:
 	_exiting_tree = false
+	if _schedule_movement.is_valid():
+		_schedule_movement.call(self, _movement_processing)
 	_snap_visual_position()
 	_sync_pedestrian_view()
 
@@ -601,7 +620,7 @@ func start_security_trip(destination: Vector2, path: PackedVector2Array, keep_sh
 	_security_waypoint = 0
 	_security_routes = routes if planner == null else planner
 	_security_revision = _security_routes.revision
-	set_physics_process(true)
+	_set_movement_processing(true)
 
 
 func security_destination() -> Vector2:
@@ -629,7 +648,7 @@ func end_security_trip() -> void:
 	_security_routes = null
 	if is_governor:
 		settle_at_home()
-		set_physics_process(false)
+		_set_movement_processing(false)
 		return
 	if visible and _service == null:
 		_activity = Activity.RETURN_HOME
@@ -653,7 +672,7 @@ func confine_for_crime() -> void:
 	_wait_remaining = 0.0
 	settle_at_home()
 	_sync_pedestrian()
-	set_physics_process(false)
+	_set_movement_processing(false)
 
 
 func release_from_prison() -> void:
@@ -662,11 +681,38 @@ func release_from_prison() -> void:
 	_arrival_activity = _activity
 	_route_revision = -1
 	settle_at_home()
-	set_physics_process(true)
+	_set_movement_processing(true)
 
 
 func remove_from_city() -> void:
 	_leave_city()
+
+
+func is_on_weekly_rest(day := 0) -> bool:
+	if day == 0:
+		day = _day
+	return not rest_weekdays.is_empty() and day > 0 and day != rest_skip_day \
+		and not _prison_confined and work_start_minute() >= 0 \
+		and weekly_rest_count.is_valid() and int(weekly_rest_count.call()) > 0 \
+		and rest_weekdays.has(posmod(day - 1, WEEKDAYS.size()))
+
+
+func upcoming_rest_days() -> PackedStringArray:
+	var days := PackedStringArray()
+	for offset in WEEKDAYS.size():
+		if is_on_weekly_rest(_day + offset):
+			days.append(WEEKDAYS[posmod(_day + offset - 1, WEEKDAYS.size())])
+	return days
+
+
+func apply_rest_to_work_trip() -> void:
+	if not is_on_weekly_rest() or _activity != Activity.WORK:
+		return
+	if _trip_day == _day - 1 and _work_shift_crosses_midnight() and _service != null:
+		return
+	_activity = Activity.FREE_TIME
+	_cancel_work_trip()
+	_refresh_home_wake()
 
 
 func work_start_minute() -> int:
@@ -739,7 +785,7 @@ func _leave_park() -> void:
 	_route_revision = -1
 	_movement = Movement.TRAVELING
 	show()
-	set_physics_process(true)
+	_set_movement_processing(true)
 
 
 func _refresh_work_eligibility(could_work: bool) -> void:
@@ -766,7 +812,7 @@ func _refresh_work_eligibility(could_work: bool) -> void:
 
 
 func _daytime_activity() -> Activity:
-	return Activity.WORK if can_work() and not _worked_today else Activity.FREE_TIME
+	return Activity.WORK if can_work() and not _worked_today and not is_on_weekly_rest() else Activity.FREE_TIME
 
 
 func _pay_rent_if_due() -> void:
@@ -813,6 +859,8 @@ func begin_day(day: int) -> void:
 	_worked_today = false
 	_visited_neighbor_today = false
 	_neighbor_visit_decision = NeighborVisitDecision.PENDING
+	if not rest_weekdays.is_empty() or (_day - 1) % WEEKDAYS.size() == 0:
+		_refresh_home_wake()
 	if continuing_trip or _sleeping:
 		return
 	if _activity == Activity.PARK:
@@ -842,7 +890,7 @@ func on_park_demolished() -> void:
 	_route_revision = -1
 	_movement = Movement.TRAVELING
 	show()
-	set_physics_process(true)
+	_set_movement_processing(true)
 
 
 func on_building_entrance_closed(building: Polygon2D, exit_building: Polygon2D) -> void:
@@ -920,7 +968,7 @@ func _start_departure() -> void:
 	if _activity == Activity.PARK:
 		# Reactiva la física suspendida en el parque y libera la plaza.
 		_clear_park_state()
-		set_physics_process(true)
+		_set_movement_processing(true)
 	if _funeral_trip:
 		_funeral_trip = false
 		end_security_trip()
@@ -931,7 +979,7 @@ func _start_departure() -> void:
 	_release_service()
 	_wait_remaining = 0.0
 	if cancel_wait.is_valid() and cancel_wait.call(self):
-		set_physics_process(true)
+		_set_movement_processing(true)
 	if _movement == Movement.ENTERING:
 		_movement = Movement.EXITING
 	elif _movement != Movement.EXITING and _movement != Movement.RIDING_TRAM:
@@ -1038,13 +1086,33 @@ func _leave_city() -> void:
 	_waiting_at_home = false
 	if cancel_wait.is_valid():
 		cancel_wait.call(self)
-	set_physics_process(false)
+	_set_movement_processing(false)
 	hide()
 	queue_free()
 	departed.emit()
 
 
 func _physics_process(delta: float) -> void:
+	advance_movement_tick(delta)
+
+
+func use_movement_scheduler(schedule: Callable) -> void:
+	_movement_processing = is_physics_processing()
+	_schedule_movement = schedule
+	set_physics_process(false)
+	_schedule_movement.call(self, _movement_processing)
+
+
+func _set_movement_processing(enabled: bool) -> void:
+	_movement_processing = enabled
+	if _schedule_movement.is_valid():
+		if not _exiting_tree:
+			_schedule_movement.call(self, enabled)
+	else:
+		set_physics_process(enabled)
+
+
+func advance_movement_tick(delta: float) -> void:
 	if _resumed_physics_frame >= 0:
 		if _resumed_physics_frame == Engine.get_physics_frames():
 			return
@@ -1114,7 +1182,7 @@ func _move_for_activity(delta: float) -> void:
 		if _activity == Activity.FREE_TIME and not governor_food_errand and _finished_daily_activities() \
 				and leisure >= LEISURE_SEEK_THRESHOLD:
 			if _is_inside_home():
-				if not can_work():
+				if not can_work() or is_on_weekly_rest():
 					_pay_rent_if_due()
 				_wait_at_home()
 				return
@@ -1213,7 +1281,7 @@ func _move_for_activity(delta: float) -> void:
 			and _visit.tram == null and not _near_arrival_door(_visit.points.point_at(_waypoint)) \
 			and defer_walking.call(self, _visit.points.point_at(_waypoint), delta):
 		_deferred_visit = _visit
-		set_physics_process(false)
+		_set_movement_processing(false)
 		return
 
 	var remaining := delta
@@ -1270,7 +1338,7 @@ func _arrive_at_park() -> void:
 	show()
 	_sync_pedestrian()
 	# Física suspendida: el mapa actualiza sus necesidades cada hora con tick_needs().
-	set_physics_process(false)
+	_set_movement_processing(false)
 
 
 func _advance_security_trip(delta: float) -> void:
@@ -1316,7 +1384,7 @@ func is_retrying_route() -> bool:
 	# El panel puede actualizarse antes del paso de física del habitante.
 	return _last_service_retry_frame >= Engine.get_physics_frames() - 1 \
 		and _visit == null and _service_retry_remaining > 0.0 \
-		and is_physics_processing() and can_process() and is_instance_valid(routes) \
+		and _movement_processing and can_process() and is_instance_valid(routes) \
 		and _route_revision == routes.revision
 
 
@@ -1359,7 +1427,7 @@ func resume_walking(steps: int, step_delta: float, advance_current_tick: bool) -
 		return
 	var visit := _deferred_visit
 	_deferred_visit = null
-	set_physics_process(true)
+	_set_movement_processing(true)
 	_apply_deferred_walk(visit, steps, step_delta)
 	if advance_current_tick:
 		# Godot puede incorporar al habitante al grupo de física en el siguiente paso.
@@ -1593,7 +1661,7 @@ func _finished_daily_activities() -> bool:
 	var finished_visiting := _visited_neighbor_today or _neighbor_visit_decision == NeighborVisitDecision.SKIP
 	return _ate_today and not _can_shop_for_family() \
 		and leisure > 50.0 \
-		and (not can_work() or (_worked_today and finished_visiting))
+		and (not can_work() or ((_worked_today or is_on_weekly_rest()) and finished_visiting))
 
 
 func _wants_to_visit_neighbor() -> bool:
@@ -1620,7 +1688,7 @@ func _hour_now() -> float:
 
 
 func _work_is_due() -> bool:
-	if governor_food_errand or not can_work() or _worked_today or not current_hour.is_valid():
+	if governor_food_errand or not can_work() or _worked_today or not current_hour.is_valid() or is_on_weekly_rest():
 		return false
 	var start := work_start_minute()
 	var minute := _hour_now() * 60.0
@@ -1656,7 +1724,7 @@ func _prioritize_work_over_leisure(work_due: Variant = null) -> bool:
 	_arrival_activity = Activity.WORK
 	_route_revision = -1
 	_movement = Movement.EXITING if _is_inside_home() else Movement.TRAVELING
-	set_physics_process(true)
+	_set_movement_processing(true)
 	return true
 
 
@@ -1747,7 +1815,7 @@ func _wake_up() -> void:
 	_activity = _daytime_activity()
 	_arrival_activity = _activity
 	_route_revision = -1
-	set_physics_process(true)
+	_set_movement_processing(true)
 
 
 func _schedule_home_wake() -> void:
@@ -1763,13 +1831,17 @@ func _schedule_home_wake() -> void:
 		if not _work_is_due():
 			var minute := _hour_now() * 60.0
 			var departure := _work_departure_hour() * 60.0
+			var offset := 0
 			if _worked_today or departure <= minute:
-				departure += MINUTES_PER_DAY
+				offset = 1
+			while is_on_weekly_rest(_day + offset):
+				offset += 1
+			departure += offset * MINUTES_PER_DAY
 			duration = maxf(0.0, (departure - minute) / MINUTES_PER_SECOND)
 		if schedule_wait.call(self, duration, true):
-			set_physics_process(false)
+			_set_movement_processing(false)
 			return
-	set_physics_process(false)
+	_set_movement_processing(false)
 
 
 func _refresh_home_wake() -> void:
@@ -1789,11 +1861,11 @@ func _schedule_timed_wait() -> void:
 		Activity.WORK, Activity.BUY_FOOD, Activity.VISIT_NEIGHBOR,
 	]:
 		if schedule_wait.call(self, _wait_remaining, false):
-			set_physics_process(false)
+			_set_movement_processing(false)
 
 
 func finish_timed_wait() -> void:
-	set_physics_process(true)
+	_set_movement_processing(true)
 	# El mapa vence la espera antes de que los habitantes procesen este paso.
 	_resumed_physics_frame = Engine.get_physics_frames()
 	if _sleeping or _waiting_at_home or (_activity == Activity.REST_HOME and _is_inside_home()):
@@ -1811,11 +1883,11 @@ func _clear_service_wait() -> void:
 	if (_wait_remaining > 0.0 or clearing_home_wait) \
 			and not _sleeping and cancel_wait.is_valid():
 		if cancel_wait.call(self):
-			set_physics_process(true)
+			_set_movement_processing(true)
 	if clearing_home_wait:
 		_waiting_at_home = false
 		if not _sleeping:
-			set_physics_process(true)
+			_set_movement_processing(true)
 	_wait_remaining = 0.0
 
 
@@ -2183,6 +2255,9 @@ func _set_workplace(building: Polygon2D, finishing_shift := false, preferred_shi
 			return
 	if is_instance_valid(_workplace):
 		_workplace.employment_service().release_job(get_instance_id())
+	rest_job_changed = true
+	if building == null:
+		rest_weekdays.clear()
 	_workplace = building
 	_work_shift = shift if building != null and building.has_scheduled_work() else -1
 	_work_commute = null
@@ -2361,10 +2436,12 @@ func _release_tram_seat() -> void:
 
 func _exit_tree() -> void:
 	_exiting_tree = true
+	if _schedule_movement.is_valid():
+		_schedule_movement.call(self, false, false)
 	_visual_index_cell = Rect2()
 	if cancel_wait.is_valid():
 		if cancel_wait.call(self):
-			set_physics_process(true)
+			_set_movement_processing(true)
 	_cancel_route_request()
 	_set_workplace(null)
 	_release_service()
@@ -2421,11 +2498,18 @@ func _lane_target(target: Vector2, segment_start: Vector2) -> Vector2:
 	if _visit == null or _waypoint >= _visit.points.size() - 1 \
 			or is_zero_approx(_lane_offset) or segment_start == target:
 		return target
-	var direction := segment_start.direction_to(target)
-	var adjusted := target + Vector2(-direction.y, direction.x) * _lane_offset
-	if routes.pedestrian_detour_is_clear(segment_start, adjusted, target):
+	var geometry_revision := routes.geometry_revision()
+	if geometry_revision != _lane_geometry_revision or segment_start != _lane_geometry_start \
+			or target != _lane_geometry_target:
+		var direction := segment_start.direction_to(target)
+		var adjusted := target + Vector2(-direction.y, direction.x) * _lane_offset
+		_lane_adjusted_target = adjusted if routes.pedestrian_detour_is_clear(segment_start, adjusted, target) else Vector2.INF
+		_lane_geometry_revision = geometry_revision
+		_lane_geometry_start = segment_start
+		_lane_geometry_target = target
+	if _lane_adjusted_target.is_finite():
 		_lane_geometry_check = true
-		return adjusted
+		return _lane_adjusted_target
 	return target
 
 
@@ -2772,6 +2856,18 @@ func save_progress(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 		state["park_position"] = [_park_module.global_position.x, _park_module.global_position.y]
 	if _work_shift >= 0:
 		state["work_shift"] = _work_shift
+	if not rest_weekdays.is_empty():
+		state["rest_weekdays"] = rest_weekdays.duplicate()
+	if rest_job_changed:
+		state["rest_job_changed"] = true
+	if rest_skip_day == _day:
+		state["rest_skip_day"] = rest_skip_day
+	if rest_pay_end >= 0:
+		var employer: int = indices.get(rest_pay_workplace, -1) if is_instance_valid(rest_pay_workplace) else -1
+		state["rest_pay"] = {
+			"end": rest_pay_end, "workplace": employer,
+			"fallback": rest_pay_fallback, "kind": rest_pay_kind,
+		}
 	if governor_food_errand:
 		state["governor_food_cargo"] = governor_food_cargo
 	if criminal_profile != null:
@@ -2871,7 +2967,7 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 		_waiting_at_home = false
 		if cancel_wait.is_valid():
 			cancel_wait.call(self)
-		set_physics_process(true)
+		_set_movement_processing(true)
 	_arrival_activity = int(motion.arrival_activity) as Activity
 	_trip_day = int(motion.trip_day)
 	_wait_remaining = float(motion.wait)
@@ -3095,7 +3191,7 @@ func resolve_park_after_load(parks: Array) -> void:
 				reset_physics_interpolation()
 				show()
 				_sync_pedestrian()
-				set_physics_process(false)
+				_set_movement_processing(false)
 			else:
 				# El parque está lleno; volvemos a casa.
 				_activity = Activity.RETURN_HOME

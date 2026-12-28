@@ -7,6 +7,7 @@ const HOUSING_RENT := "housing_rent"
 const INDUSTRIAL_RENT := "industrial_rent"
 const COMMERCIAL_RENT := "commercial_rent"
 const MINIMUM_WAGE := "minimum_wage"
+const WEEKLY_REST := "weekly_rest"
 const WORKING_AGE := "working_age"
 const RETIREMENT_AGE := "retirement_age"
 const MEN_WORK_BAN := "men_work_ban"
@@ -24,10 +25,14 @@ const BIRTH_CONTROL := "birth_control"
 const GOVERNMENT_TYPE := "government_type"
 const MINOR_RENT_EXEMPTION := "minor_rent_exemption"
 const SOCIAL_RENT_EXEMPTION := "social_rent_exemption"
+const UNEMPLOYED_RENT_EXEMPTION := "unemployed_rent_exemption"
+const RETIRED_RENT_EXEMPTION := "retired_rent_exemption"
 const FOOD_IMPORT_DUTY := "food_import_duty"
 const WAGE_TAX := "wage_tax"
 const COMMERCIAL_SALES_TAX := "commercial_sales_tax"
+const INDUSTRIAL_ENVIRONMENTAL_TAX := "industrial_environmental_tax"
 const FOOD_SUBSIDY := "food_subsidy"
+const GUARANTEED_FOOD_RATION := "guaranteed_food_ration"
 const THEFT_PENALTY := "theft_penalty"
 const ASSAULT_PENALTY := "assault_penalty"
 const DEATH_PENALTY := "death_penalty"
@@ -61,10 +66,14 @@ const BALANCE_LABELS := {
 	COMMERCIAL_RENT: "Alquiler de comercio",
 	MINOR_RENT_EXEMPTION: "Alquiler no cobrado (menores)",
 	SOCIAL_RENT_EXEMPTION: "Alquiler no cobrado (saldo negativo)",
+	UNEMPLOYED_RENT_EXEMPTION: "Alquiler no cobrado (desempleados)",
+	RETIRED_RENT_EXEMPTION: "Alquiler no cobrado (jubilados)",
 	FOOD_IMPORT_DUTY: "Arancel a la comida importada",
 	WAGE_TAX: "Impuesto sobre salarios",
 	COMMERCIAL_SALES_TAX: "Impuesto sobre ventas comerciales",
+	INDUSTRIAL_ENVIRONMENTAL_TAX: "Tasa ambiental industrial",
 	FOOD_SUBSIDY: "Bonificación de comida",
+	GUARANTEED_FOOD_RATION: "Raciones alimentarias garantizadas",
 	PUBLIC_PENSION: "Pensiones públicas",
 	CHILD_ALLOWANCE: "Ayudas por menor",
 	UNEMPLOYMENT_BENEFIT: "Prestaciones por desempleo",
@@ -121,6 +130,18 @@ const CATALOG := {
 		"description": "En cada cobro, el residente cuya familia tenga saldo negativo queda exento del alquiler de vivienda.",
 		"min": 1, "max": 1, "step": 1, "format": "Saldo negativo exento", "initial": null,
 	},
+	UNEMPLOYED_RENT_EXEMPTION: {
+		"scope": "rent",
+		"title": "Exención de alquiler para desempleados",
+		"description": "Quedan exentos los residentes en edad laboral sin puesto, incluso si una ley les prohíbe trabajar. Excluye encarcelados y quienes salen de la ciudad.",
+		"min": 1, "max": 1, "step": 1, "format": "Desempleados exentos", "initial": null,
+	},
+	RETIRED_RENT_EXEMPTION: {
+		"scope": "rent",
+		"title": "Exención de alquiler para jubilados",
+		"description": "Quedan exentos los residentes que han alcanzado la edad de jubilación vigente. Requiere una edad de jubilación activa.",
+		"min": 1, "max": 1, "step": 1, "format": "Jubilados exentos", "initial": null,
+	},
 	FOOD_IMPORT_DUTY: {
 		"scope": "commerce",
 		"title": "Arancel a la comida importada", "description": "El comercio paga al ayuntamiento un porcentaje sobre el coste de los alimentos que importa.",
@@ -137,16 +158,35 @@ const CATALOG := {
 		"description": "Cada comercio paga al ayuntamiento un porcentaje de sus ingresos brutos por ventas al cierre diario.",
 		"min": 0, "max": 100, "step": 1, "format": "%d %%", "initial": null, "proposal": 10,
 	},
+	INDUSTRIAL_ENVIRONMENTAL_TAX: {
+		"scope": "tax",
+		"title": "Tasa ambiental industrial",
+		"description": "Cada industria paga al ayuntamiento el importe fijado por unidad producida al cierre diario. Puede dejar su saldo en negativo.",
+		"min": 0, "max": Currency.UNIT, "step": 1, "format": "currency", "initial": null, "proposal": 10,
+	},
 	FOOD_SUBSIDY: {
 		"scope": "food",
 		"title": "Bonificación en la compra de comida", "description": "El ayuntamiento paga un porcentaje del precio de la comida que compra la familia.",
 		"min": 0, "max": 100, "step": 1, "format": "%d %%", "initial": null, "proposal": 25,
+	},
+	GUARANTEED_FOOD_RATION: {
+		"scope": "food",
+		"title": "Ración alimentaria garantizada",
+		"description": "El ayuntamiento añade al cierre el número fijado de unidades (0–2) por residente al stock familiar o a la despensa del gobernador, a su coste indexado. Excluye encarcelados y quienes salen de la ciudad.",
+		"min": 0, "max": 2, "step": 1, "format": "%d ud./día", "initial": null, "proposal": 1,
 	},
 	GOVERNMENT_TYPE: {
 		"scope": "government",
 		"title": "Tipo de gobierno", "description": "Forma de gobierno vigente en la ciudad.",
 		"min": DICTATORSHIP, "max": DICTATORSHIP, "step": 1,
 		"format": "Dictadura", "initial": DICTATORSHIP,
+	},
+	WEEKLY_REST: {
+		"scope": "work",
+		"title": "Días libres semanales",
+		"description": "Descanso pagado por turno. Los cambios se aplican el lunes siguiente.",
+		"min": 1, "max": 3, "step": 1, "format": "%d", "initial": 1,
+		"options": {1: "1 día", 2: "2 días", 3: "3 días"},
 	},
 	WORKING_AGE: {
 		"scope": "work",
@@ -171,52 +211,52 @@ const CATALOG := {
 		"min": 1, "max": 1, "step": 1, "format": "Prohibición vigente", "initial": null,
 	},
 	PUBLIC_PENSION: {
-		"scope": "work",
+		"scope": "social",
 		"title": "Pensión pública de jubilación", "description": "Importe diario por jubilado a cargo del ayuntamiento. Requiere una edad de jubilación vigente.",
 		"min": 0, "max": MAX_PUBLIC_PENSION, "step": 1, "format": "currency", "initial": null, "proposal": 2 * Currency.UNIT,
 	},
 	CHILD_ALLOWANCE: {
-		"scope": "population",
+		"scope": "social",
 		"title": "Ayuda por menor",
 		"description": "Importe diario por menor de 18 años abonado al saldo de su familia por el ayuntamiento al cierre.",
 		"min": 0, "max": MAX_DAILY_FAMILY_BENEFIT, "step": 1, "format": "currency", "initial": null, "proposal": Currency.UNIT,
 	},
 	UNEMPLOYMENT_BENEFIT: {
-		"scope": "work",
+		"scope": "social",
 		"title": "Prestación por desempleo",
 		"description": "Importe diario por residente en edad laboral y sin puesto asignado, incluso si una ley le prohíbe trabajar. Excluye encarcelados y quienes salen de la ciudad.",
 		"min": 0, "max": MAX_DAILY_FAMILY_BENEFIT, "step": 1, "format": "currency", "initial": null, "proposal": Currency.UNIT,
 	},
 	UNIVERSAL_BASIC_INCOME: {
-		"scope": "population",
+		"scope": "social",
 		"title": "Renta básica universal",
 		"description": "Importe diario por residente que no esté saliendo de la ciudad, incluidos menores y encarcelados. Se abona a su familia y se acumula con otras ayudas.",
 		"min": 0, "max": MAX_DAILY_FAMILY_BENEFIT, "step": 1, "format": "currency", "initial": null, "proposal": Currency.UNIT,
 	},
 	SUSPEND_ARRIVALS: {
-		"scope": "population",
+		"scope": "immigration",
 		"title": "Suspensión de nuevas llegadas", "description": "Pausa las nuevas entradas. Quienes ya van de camino pueden ocupar su plaza reservada.",
 		"min": 1, "max": 1, "step": 1, "format": "Llegadas suspendidas", "initial": null,
 	},
 	ARRIVAL_SEX_RESTRICTION: {
-		"scope": "population",
+		"scope": "immigration",
 		"title": "Acceso fronterizo por sexo",
 		"description": "En las nuevas llegadas solo se admiten personas del sexo seleccionado; se rechaza la familia si no queda un adulto admitido. Quienes ya están en camino terminan de entrar.",
 		"min": SEX_MAN, "max": SEX_WOMAN, "step": 1, "format": "%d", "initial": null, "proposal": SEX_MAN,
 		"options": {SEX_MAN: "Solo hombres", SEX_WOMAN: "Solo mujeres"},
 	},
 	DAILY_ARRIVAL_QUOTA: {
-		"scope": "population", "title": "Cupo diario de entrada",
+		"scope": "immigration", "title": "Cupo diario de entrada",
 		"description": "Máximo de personas admitidas por día. La familia entra junta si cabe en el cupo. Una reserva cancelada el mismo día libera su cupo.",
 		"min": 0, "max": 100, "step": 1, "format": "%d personas/día", "initial": null, "proposal": 10,
 	},
 	WELCOME_BONUS: {
-		"scope": "population", "title": "Bono de acogida",
+		"scope": "immigration", "title": "Bono de acogida",
 		"description": "Pago único del ayuntamiento a cada familia del exterior cuando se instala en su vivienda.",
 		"min": 0, "max": 100 * Currency.UNIT, "step": 1, "format": "currency", "initial": null, "proposal": 10 * Currency.UNIT,
 	},
 	ARRIVAL_CONFISCATION: {
-		"scope": "population", "title": "Expropiación en frontera",
+		"scope": "immigration", "title": "Expropiación en frontera",
 		"description": "Al admitir a una nueva familia, el ayuntamiento recibe todo el dinero que trae. El bono de acogida se liquida aparte al instalarse.",
 		"min": 1, "max": 1, "step": 1, "format": "Expropiación activa", "initial": null,
 	},
@@ -308,7 +348,7 @@ static func saved_working_age(state: Dictionary) -> int:
 func save_state() -> Dictionary:
 	var state := _active.duplicate()
 	# El valor nulo distingue una derogación de una partida anterior a la ley.
-	for id in [WORKING_AGE, POLICE_PATROL_QUOTA, POLICE_WAGE, FUNERAL_WAGE]:
+	for id in [WEEKLY_REST, WORKING_AGE, POLICE_PATROL_QUOTA, POLICE_WAGE, FUNERAL_WAGE]:
 		if not state.has(id):
 			state[id] = null
 	return state
@@ -316,6 +356,7 @@ func save_state() -> Dictionary:
 
 func restore_city(city: Dictionary) -> void:
 	_active.clear()
+	_active[WEEKLY_REST] = CATALOG[WEEKLY_REST].initial
 	_active[WORKING_AGE] = DEFAULT_WORKING_AGE
 	_active[GOVERNMENT_TYPE] = DICTATORSHIP
 	_active[POLICE_PATROL_QUOTA] = DEFAULT_POLICE_PATROL_QUOTA
@@ -344,7 +385,7 @@ static func valid_state(state: Variant) -> bool:
 	if not state is Dictionary:
 		return false
 	for id in state:
-		if id in [WORKING_AGE, POLICE_PATROL_QUOTA, POLICE_WAGE, FUNERAL_WAGE, LEGACY_POLICE_FUNDING] and state[id] == null:
+		if id in [WEEKLY_REST, WORKING_AGE, POLICE_PATROL_QUOTA, POLICE_WAGE, FUNERAL_WAGE, LEGACY_POLICE_FUNDING] and state[id] == null:
 			continue
 		if id == LEGACY_POLICE_FUNDING:
 			var funding: Variant = state[id]

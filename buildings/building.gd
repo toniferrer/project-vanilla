@@ -32,6 +32,7 @@ const LEGACY_OPENING_RANGES := {
 
 var entrance_turns := 0
 var variant := 0
+var construction_day := 1
 var routes: Routes
 var service: ServiceQueue
 var security_upgrades := SecurityUpgrades.new()
@@ -221,6 +222,7 @@ func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dict
 		"position": [position.x, position.y], "kind": kind(),
 		"entrance": indices[_entrance], "entrance_turns": entrance_turns, "variant": variant,
 		"residents": residents,
+		"construction_day": construction_day,
 	}
 	var upgrades := security_upgrades.save_state()
 	if not upgrades.is_empty():

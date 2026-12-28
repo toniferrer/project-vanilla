@@ -9,6 +9,8 @@ const PARK_TREE := preload("res://buildings/park_tree/tree.tscn")
 const PARK_TREE_B := preload("res://buildings/park_tree_b/tree.tscn")
 const PARK_TREE_VIEWS := [&"View01", &"View02", &"View03", &"View04"]
 const PARK_TILE_METERS := 8.0
+# Boca de la chimenea en píxeles, en el orden de VIEW_NAMES (04, 01, 02, 03).
+const STACK_PIXELS := [Vector2(178, 22), Vector2(292, 47), Vector2(182, 94), Vector2(68, 22)]
 const MODELS := {
 	Building.Kind.RESIDENTIAL: preload("res://buildings/residential_isometric/building.tscn"),
 	Building.Kind.LOW_DENSITY_RESIDENTIAL: preload("res://buildings/low_density_residential_isometric/building.tscn"),
@@ -50,7 +52,26 @@ const VIEW_NAMES := [
 	&"View02EntranceNegativeX", &"View03EntranceNegativeY",
 ]
 
+# Elipses interiores de cubierta (centro y radios sobre una vista de 160 × 160).
+# Orden VIEW_NAMES. Sin entrada no se aplica ningún efecto de fachada ni musgo.
+const ROOF_PATCHES := {
+	"central_bank_isometric": [Vector4(60,42,30,18), Vector4(100,42,30,18), Vector4(60,42,30,18), Vector4(100,42,30,18)],
+	"commercial_isometric": [Vector4(83,60,17,10), Vector4(55,51,14,9), Vector4(73,39,13,9), Vector4(106,43,11,6)],
+	"government_house_isometric": [Vector4(96,48,11,5), Vector4(57,45,11,5), Vector4(53,37,9,5), Vector4(106,40,9,5)],
+	"high_density_residential_isometric_a": [Vector4(73,8,17,1.9), Vector4(52,6.7,17,1.8), Vector4(79,5,16,1.8), Vector4(112,6.6,15,1.8)],
+	"industrial_isometric": [Vector4(73,49,17,9), Vector4(72,36,17,8), Vector4(82,26,13,7), Vector4(93,33,15,8)],
+	"low_density_residential_isometric": [Vector4(47,51,16,15), Vector4(116,51,15,15), Vector4(74,54,15,16), Vector4(86,55,14,16)],
+	"low_density_residential_isometric_b": [Vector4(50,52,16,13), Vector4(83,45,17,11), Vector4(87,45,16,11), Vector4(96,56,12,10)],
+	"low_density_residential_isometric_c": [Vector4(52,51,16,13), Vector4(85,45,17,11), Vector4(85,48,16,11), Vector4(96,56,12,10)],
+	"police_station_isometric": [Vector4(65,42,23,13), Vector4(99,41,23,14), Vector4(92,50,24,14), Vector4(68,53,24,13)],
+	"prison_isometric": [Vector4(91,80,14,8), Vector4(66,78,13,8), Vector4(75,58,14,8), Vector4(87,58,14,8)],
+	"residential_isometric": [Vector4(80,39,19,10), Vector4(106,37,15,8), Vector4(79,40,18,10), Vector4(103,36,13,7)],
+	"residential_isometric_b": [Vector4(90,22,12,6), Vector4(112,35,13,7), Vector4(82,44,14,7), Vector4(59,42,13,7)],
+	"residential_isometric_c": [Vector4(60,38,10,5), Vector4(99,49,9,5), Vector4(87,40,8,5), Vector4(85,41,9,5)],
+}
+
 class ModelViews:
+	var roof_patches: Array = []
 	var textures: Array[Texture2D] = []
 	var night_textures: Array[Texture2D] = []
 	var offsets: Array[Vector2] = []
@@ -79,7 +100,12 @@ var _night := false
 var _fence_sides: Array[MultiMeshInstance2D] = []
 var _highlighted_modules: Dictionary[Building, bool] = {}
 var _sprite_material: ShaderMaterial
+var _lit_materials: Dictionary[Texture2D, ShaderMaterial] = {}
+var _steam_material := ShaderMaterial.new()
+var _stacks: Dictionary[Building, Polygon2D] = {}
 var _contact_shadow_texture := GradientTexture2D.new()
+var _solar := ShaderMaterial.new()
+var _tree_solar := ShaderMaterial.new()
 var streets := StreetLayer.new()
 @onready var _park_trees := Node2D.new()
 
@@ -95,11 +121,15 @@ func _ready() -> void:
 		Color(0.11, 0.12, 0.10, 0.0),
 	])
 	_contact_shadow_texture.gradient = shadow_gradient
+	_solar.shader = preload("res://world/solar_shadow.gdshader")
+	_tree_solar.shader = _solar.shader
+	_tree_solar.set_shader_parameter(&"tree", true)
 	_contact_shadow_texture.fill = GradientTexture2D.FILL_RADIAL
 	_contact_shadow_texture.fill_from = Vector2(0.5, 0.5)
 	_contact_shadow_texture.fill_to = Vector2(1.0, 0.5)
 	_sprite_material = ShaderMaterial.new()
 	_sprite_material.shader = SpriteSecurityTint
+	_steam_material.shader = preload("res://world/industrial_steam.gdshader")
 	# Las calles son planas en el suelo: se dibujan sobre el terreno y bajo peatones y edificios.
 	add_child(streets)
 	for kind: Building.Kind in MODELS:
@@ -133,6 +163,7 @@ func _ready() -> void:
 
 func _read_views(model: Node, view_names: Array, sprite_scale: float) -> ModelViews:
 	var views := ModelViews.new()
+	views.roof_patches = ROOF_PATCHES.get(model.scene_file_path.get_base_dir().get_file(), [])
 	views.sprite_scale = Vector2.ONE * sprite_scale
 	for view_name in view_names:
 		var view := model.get_node(NodePath(view_name)) as Sprite2D
@@ -166,7 +197,7 @@ func update_park_trees(parks: Array[Node]) -> void:
 			var variant := park.tree_variants[index]
 			var views := _tree_views_b if variant >= 4 else _tree_views
 			_set_view(sprite, views, park.trees[index], variant % 4)
-			_add_contact_shadow(sprite, Vector2(20.0, 12.0), 2.0)
+			_add_contact_shadow(sprite, Vector2(20.0, 12.0), 2.0, true)
 			_park_trees.add_child(sprite)
 
 
@@ -287,12 +318,15 @@ func set_module_night_occupied(module: Building, occupied: bool) -> void:
 
 
 func set_module_industrial_active(module: Building, active: bool) -> void:
-	if not _modules.has(module) or _night_occupied.get(module, false) == active:
+	if not _modules.has(module):
 		return
-	# La ocupación del servicio industrial también indica si hay personas dentro
-	# para seleccionar la textura nocturna sin esperar al refresco periódico.
-	_night_occupied[module] = active
-	update_module(module)
+	_stacks[module].visible = active
+	set_module_night_occupied(module, active)
+
+
+func set_steam_time(seconds: float) -> void:
+	if not _stacks.is_empty() and not _overview:
+		_steam_material.set_shader_parameter(&"seconds", seconds)
 
 
 func add_module(module: Building) -> void:
@@ -300,6 +334,7 @@ func add_module(module: Building) -> void:
 		return
 	var sprite := _new_sprite()
 	_modules[module] = sprite
+	sprite.set_instance_shader_parameter(&"construction_day", float(module.construction_day))
 	module.self_modulate.a = 1.0 if _overview else 0.0
 	sprite.visible = not _overview
 	_apply_build_mode_dim(sprite)
@@ -307,14 +342,30 @@ func add_module(module: Building) -> void:
 	var footprint_width := Building.module_footprint(Vector2.ZERO, module.kind()).size.x
 	var footprint_scale := footprint_width / Building.MODULE_SIZE
 	_add_contact_shadow(sprite, Vector2(86.0, 51.0) * footprint_scale, 3.0 * footprint_scale)
+	if module.kind() == Building.Kind.INDUSTRIAL:
+		var steam := Polygon2D.new()
+		steam.polygon = PackedVector2Array([Vector2(-56, -212), Vector2(160, -212),
+			Vector2(160, 4), Vector2(-56, 4)])
+		steam.material = _steam_material
+		steam.set_instance_shader_parameter(&"phase", fposmod(module.global_position.dot(Vector2(0.137, 0.317)), 1.0))
+		steam.visible = false
+		steam.position = sprite.offset + STACK_PIXELS[posmod(module.entrance_turns, 4)]
+		sprite.add_child(steam)
+		_stacks[module] = steam
 
 
-func _add_contact_shadow(sprite: Sprite2D, projected_size: Vector2, offset_y: float) -> void:
+func set_sun(sun: Vector3) -> void:
+	_solar.set_shader_parameter(&"sun", sun)
+	_tree_solar.set_shader_parameter(&"sun", sun)
+
+
+func _add_contact_shadow(sprite: Sprite2D, projected_size: Vector2, offset_y: float, tree := false) -> void:
 	var shadow := Sprite2D.new()
+	shadow.material = _tree_solar if tree else _solar
 	shadow.texture = _contact_shadow_texture
 	shadow.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	shadow.position = Vector2(0.0, offset_y) / sprite.scale
-	shadow.scale = projected_size / _contact_shadow_texture.get_size() / sprite.scale
+	shadow.scale = 4.0 * projected_size / _contact_shadow_texture.get_size() / sprite.scale
 	# Sobre el terreno y debajo de los módulos y peatones, con el mismo anclaje.
 	shadow.z_index = -1
 	sprite.add_child(shadow)
@@ -323,14 +374,30 @@ func _add_contact_shadow(sprite: Sprite2D, projected_size: Vector2, offset_y: fl
 func update_module(module: Building) -> void:
 	if _modules.has(module):
 		var use_night: bool = _night and _night_occupied.get(module, false)
-		_set_view(_modules[module], _views_for(module.kind(), module.variant),
-			module.global_position, module.entrance_turns, use_night)
+		var sprite := _modules[module]
+		var views := _views_for(module.kind(), module.variant)
+		_set_view(sprite, views, module.global_position, module.entrance_turns, use_night)
+		var view := posmod(module.entrance_turns, views.textures.size())
+		if _stacks.has(module):
+			_stacks[module].position = sprite.offset + STACK_PIXELS[view]
+		var lit := use_night and not views.night_textures.is_empty()
+		if lit and not _lit_materials.has(sprite.texture):
+			var material := ShaderMaterial.new()
+			material.shader = SpriteSecurityTint
+			material.set_shader_parameter(&"day_view", views.textures[view])
+			material.set_shader_parameter(&"lit", true)
+			_lit_materials[sprite.texture] = material
+		sprite.material = _lit_materials[sprite.texture] if lit else _sprite_material
+		if sprite.get_child_count() > 0:
+			var spill := 0.45 if module.kind() == Building.Kind.INDUSTRIAL else 1.0
+			sprite.get_child(0).set_instance_shader_parameter(&"spill", spill if lit else 0.0)
 		_update_pedestrian_occluder(module, _modules[module])
 
 
 func remove_module(module: Building) -> void:
 	var sprite: Sprite2D = _modules.get(module)
 	_night_occupied.erase(module)
+	_stacks.erase(module)
 	if sprite != null:
 		_remove_pedestrian_occluder(module)
 		_modules.erase(module)
@@ -487,6 +554,7 @@ func show_preview(kind: Building.Kind, locations: Array[Vector2], turns: int, al
 
 func _new_sprite() -> Sprite2D:
 	var sprite := Sprite2D.new()
+	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	sprite.centered = false
 	sprite.material = _sprite_material
 	add_child(sprite)
@@ -504,3 +572,8 @@ func _set_view(sprite: Sprite2D, model: ModelViews, location: Vector2, turns: in
 	sprite.scale = model.sprite_scale
 	sprite.texture = model.night_textures[view] if night and not model.night_textures.is_empty() else model.textures[view]
 	sprite.offset = model.offsets[view]
+	if sprite.material != null:
+		# La matriz de dibujo puede incluir la cámara. La semilla debe ser del mundo.
+		sprite.set_instance_shader_parameter(&"module_position", location)
+		sprite.set_instance_shader_parameter(&"roof_patch",
+			Vector4.ZERO if model.roof_patches.is_empty() else model.roof_patches[view])

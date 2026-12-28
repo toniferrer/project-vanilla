@@ -82,6 +82,7 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 		energy_needs := false, home_wait_needs := false, government_house := false,
 		visual_variants := false, high_density := false, pedestrian_flow := false) -> bool:
 	if not city is Dictionary or not integer(city.get("day"), 1) \
+			or not integer(city.get("weekly_rest_count", 1), 0, 3) \
 			or not integer(city.get("admitted_today", 0), 0) \
 			or not _number(city.get("elapsed")) or city.elapsed < 0 or city.elapsed >= DAY_DURATION \
 			or not integer(city.get("game_speed", 1), 1, 4) \
@@ -225,6 +226,7 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 				or not integer(building.get("entrance_turns", 0), 0, 3) \
 				or (visual_variants and not building.has("variant")) \
 				or not integer(building.get("variant", 0), 0, 2) \
+				or not integer(building.get("construction_day", city.day), 1, int(city.day)) \
 				or not integer(building.get("entrance"), 0, city.buildings.size() - 1) \
 				or not building.get("residents") is Array:
 			return false
@@ -299,7 +301,8 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 			var entrance_index := int(building.entrance)
 			job_capacities[entrance_index] = int(job_capacities.get(entrance_index, 0)) + capacity
 		for resident in building.residents:
-			if not _valid_resident(resident, int(city.day), energy_needs, home_wait_needs):
+			if not _valid_resident(resident, int(city.day), energy_needs, home_wait_needs) \
+					or not _valid_weekly_rest(resident, city):
 				return false
 			if (stable_ids or resident.has("id")) and not _valid_save_id(resident.get("id")):
 				return false
@@ -1007,6 +1010,36 @@ static func _valid_family_member(resident: Dictionary, entrance: int, family_cou
 		if int(resident.get("age", 0)) >= Resident.ADULT_AGE:
 			family.has_staying_adult = true
 	return true
+
+
+static func _valid_weekly_rest(resident: Dictionary, city: Dictionary) -> bool:
+	var weekdays: Variant = resident.get("rest_weekdays", [])
+	if not weekdays is Array or weekdays.size() > 3 or resident.get("rest_job_changed", false) is not bool \
+			or not integer(resident.get("rest_skip_day", 0), 0, int(city.day)) \
+			or int(resident.get("rest_skip_day", 0)) not in [0, int(city.day)]:
+		return false
+	var seen := {}
+	for weekday in weekdays:
+		if not integer(weekday, 0, 6) or seen.has(int(weekday)):
+			return false
+		seen[int(weekday)] = true
+	if not resident.has("rest_pay"):
+		return true
+	var pay: Variant = resident.rest_pay
+	var now := (int(city.day) - 1) * Resident.MINUTES_PER_DAY \
+		+ floori(float(city.elapsed) * Resident.MINUTES_PER_DAY / DAY_DURATION)
+	if not pay is Dictionary or not integer(pay.get("end"), now + 1, now + Resident.WORK_SHIFT_MINUTES) \
+			or not integer(pay.get("workplace"), -1, city.buildings.size() - 1) \
+			or not integer(pay.get("fallback"), 0) \
+			or not integer(pay.get("kind"), 0) or int(pay.kind) not in [
+				Building.Kind.INDUSTRIAL, Building.Kind.COMMERCIAL, Building.Kind.POLICE_STATION,
+				Building.Kind.CEMETERY, Building.Kind.GOVERNMENT_HOUSE, Building.Kind.PRISON,
+			]:
+		return false
+	if int(pay.workplace) == -1:
+		return true
+	var workplace: Variant = city.buildings[int(pay.workplace)]
+	return workplace is Dictionary and workplace.get("kind") == pay.kind
 
 
 static func _valid_resident(resident: Variant, day: int, energy_needs := false,

@@ -172,6 +172,9 @@ func _refresh_work() -> void:
 			var hour := "%02d:%02d" % [start / 60, start % 60]
 			summary += " · %s" % hour
 			details += "\nInicio previsto del turno · %s" % hour
+			var rest_days := _citizen.upcoming_rest_days()
+			if not rest_days.is_empty():
+				details += "\nPróximos días libres · %s" % ", ".join(rest_days)
 	elif _citizen.is_retired():
 		summary = "Jubilado"
 		details = "En edad de jubilación."

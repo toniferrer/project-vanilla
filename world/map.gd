@@ -104,6 +104,53 @@ class Arrival:
 	var waiting := {}
 
 
+class ResidentMovement extends Node:
+	var _registered: Dictionary[Building.Inhabitant, bool] = {}
+	var _active: Dictionary[Building.Inhabitant, bool] = {}
+	var _ordered_residents: Array = []
+	var _tick_residents: Array = []
+	var _roster_dirty := false
+	var _active_order_dirty := false
+
+	func schedule(resident: Building.Inhabitant, enabled: bool, attached := true) -> void:
+		if attached != _registered.has(resident):
+			if attached:
+				_registered[resident] = true
+			else:
+				_registered.erase(resident)
+			_roster_dirty = true
+		if enabled == _active.has(resident):
+			return
+		if enabled:
+			_active[resident] = true
+		else:
+			_active.erase(resident)
+		_active_order_dirty = true
+
+	func residents_in_tree_order() -> Array:
+		if _roster_dirty:
+			_ordered_residents = _registered.keys()
+			_ordered_residents.sort_custom(_in_tree_order)
+			_roster_dirty = false
+		return _ordered_residents
+
+	func prepare_tick() -> void:
+		if not _active_order_dirty:
+			return
+		_tick_residents = _active.keys()
+		# El orden del árbol decide quién avanza primero al compartir espacio o una cola.
+		_tick_residents.sort_custom(_in_tree_order)
+		_active_order_dirty = false
+
+	func _in_tree_order(a: Node, b: Node) -> bool:
+		return b.is_greater_than(a)
+
+	func _physics_process(delta: float) -> void:
+		for resident in _tick_residents:
+			if is_instance_valid(resident) and _active.has(resident) and resident.can_process():
+				resident.advance_movement_tick(delta)
+
+
 class PedestrianBatch:
 	# Transform2D (8 valores) y datos personalizados (4 valores).
 	const STRIDE := 12
@@ -195,6 +242,7 @@ var _pedestrian_depth_bounds: Rect2
 var _pedestrian_depth_used := 0
 var _selected_building: Building
 var _selected_citizen: Building.Inhabitant
+var _weekly_rest_count := 1
 var _day := 1
 var _loading_city := false
 var _session_menu_open := false
@@ -250,6 +298,8 @@ var _track_routes := Routes.new(TramLine.CLEARANCE)
 @onready var _build_grid: Node2D = $BuildGrid
 @onready var _demolition_tool: DemolitionTool = $DemolitionPreview
 @onready var _daylight: CanvasModulate = $Daylight
+var _atmosphere := Polygon2D.new()
+var _sky_material := ShaderMaterial.new()
 @onready var _trails: Trails = $WalkingTrails
 @onready var _tram_lines: Node2D = $TramLines
 @onready var _cobblestone_streets: Node2D = $CobblestoneStreets
@@ -262,12 +312,24 @@ var _building_material: ShaderMaterial
 @onready var _build_tool: BuildTool = $Buildings/BuildPreview
 @onready var _external_connection := $ExternalConnection
 @onready var _base_time_scale := Engine.time_scale
+@onready var _resident_movement := ResidentMovement.new()
 @onready var _base_physics_ticks := Engine.physics_ticks_per_second
 @onready var _resident_wait_step := _base_time_scale / _base_physics_ticks
 @onready var _base_physics_steps := Engine.max_physics_steps_per_frame
 
 
 func _ready() -> void:
+	RenderingServer.global_shader_parameter_set(&"building_calendar_day", float(_day))
+	# Último dibujo del mundo antes de las herramientas y de las capas de interfaz.
+	_sky_material.shader = preload("res://world/atmosphere.gdshader")
+	_atmosphere.material = _sky_material
+	_atmosphere.polygon = PackedVector2Array([
+		Vector2(-65536, -65536), Vector2(65536, -65536),
+		Vector2(65536, 65536), Vector2(-65536, 65536)])
+	add_child(_atmosphere)
+	# El lote se ejecuta después de TramLines, igual que los habitantes de Buildings.
+	_resident_movement.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(_resident_movement)
 	var building_template := BuildingScene.instantiate() as Building
 	_square = building_template.polygon
 	_building_material = building_template.material
@@ -413,6 +475,8 @@ func _set_game_speed(multiplier: int) -> void:
 func _physics_process(delta: float) -> void:
 	if get_tree().paused:
 		return
+	# Las altas durante este paso entran en el siguiente, como en la física de nodos.
+	_resident_movement.prepare_tick()
 	if _physics_frame_ticks == 0:
 		_physics_frame_start = Time.get_ticks_usec()
 	_physics_frame_ticks += 1
@@ -441,6 +505,9 @@ func _physics_process(delta: float) -> void:
 			line.close_day()
 		_external_connection.close_border_day(_day, _laws.active_value(CityLaws.SUSPEND_ARRIVALS) != null)
 		_day += 1
+		if is_instance_valid(_selected_building):
+			_ui.update_building_age(_day - _selected_building.construction_day)
+		RenderingServer.global_shader_parameter_set(&"building_calendar_day", float(_day))
 		_admitted_today = 0
 		_crime.begin_day(_day)
 		_courtyards.queue_redraw()
@@ -451,11 +518,14 @@ func _physics_process(delta: float) -> void:
 			_age_inhabitants()
 		_update_date()
 		_routes.begin_trail_day()
+		if _weekday_index() == 0:
+			_assign_weekly_rest()
 		day_started.emit(_day)
 		_close_orphaned_families()
 		_sample_average_wealth()
 	_update_arrivals(delta)
 	if previous_hour != floori(_current_hour()):
+		_tick_paid_rest()
 		_try_spawn_arrival()
 		_tick_needs()
 		_fill_governor_staff()
@@ -467,7 +537,7 @@ func _physics_process(delta: float) -> void:
 
 
 func _tick_needs() -> void:
-	for person in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
+	for person: Building.Inhabitant in _resident_movement.residents_in_tree_order():
 		if is_instance_valid(person) and not person.is_queued_for_deletion():
 			person.tick_needs()
 
@@ -516,7 +586,7 @@ func _advance_resident_waits() -> void:
 	if minute != _last_home_route_minute:
 		_last_home_route_minute = minute
 		if minute < Building.Inhabitant.WORK_ROUTE_NIGHT_MINUTES:
-			for resident in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
+			for resident: Building.Inhabitant in _resident_movement.residents_in_tree_order():
 				if is_instance_valid(resident) and not resident.is_queued_for_deletion():
 					resident._queue_night_work_route()
 	if not _resident_wait_batches.has(_walking_tick):
@@ -572,7 +642,12 @@ func _update_date() -> void:
 	var year := elapsed_days / DAYS_PER_YEAR + 1
 	@warning_ignore("integer_division")
 	var month := elapsed_days / DAYS_PER_MONTH % MONTHS_PER_YEAR + 1
-	_ui.update_day(elapsed_days % DAYS_PER_MONTH + 1, month, year)
+	var weekday: String = Building.Inhabitant.WEEKDAYS[_weekday_index()]
+	_ui.update_day(weekday, elapsed_days % DAYS_PER_MONTH + 1, month, year)
+
+
+func _weekday_index() -> int:
+	return (_day - 1) % Building.Inhabitant.WEEKDAYS.size()
 
 
 func _age_inhabitants() -> void:
@@ -640,7 +715,8 @@ func _update_population_breakdown() -> void:
 
 
 func _close_resident_balances() -> void:
-	_negative_families_yesterday = DailyAccounts.close_resident_balances(_economy, _laws, _family_members())
+	_negative_families_yesterday = DailyAccounts.close_resident_balances(
+		_economy, _laws, _family_members(), _government_house)
 	_negative_balances_yesterday = _negative_families_yesterday.size()
 	_ui.update_negative_balances_yesterday(_negative_balances_yesterday, _negative_families_yesterday)
 
@@ -1129,6 +1205,12 @@ func _update_clock() -> void:
 	var dawn := smoothstep(5.0, 6.5, hour) * (1.0 - smoothstep(6.5, 8.0, hour))
 	var dusk := smoothstep(18.0, 19.5, hour) * (1.0 - smoothstep(19.5, 21.0, hour))
 	_daylight.color = NIGHT_LIGHT.lerp(Color.WHITE, daylight).lerp(DAWN_LIGHT, dawn * 0.65).lerp(DUSK_LIGHT, dusk * 0.68)
+	var arc := clampf((hour - 5.0) / 16.0, 0.0, 1.0) * PI
+	var direct := smoothstep(0.0, 0.85, daylight)
+	var length_factor := 0.28 + 0.74 * (1.0 - sin(arc))
+	_isometric.set_sun(Vector3(-cos(arc) * length_factor, -0.75 * length_factor, direct))
+	_isometric.set_steam_time(_day_elapsed)
+	_sky_material.set_shader_parameter(&"sky", Vector4(_day_elapsed, direct, dawn + dusk, daylight))
 	_building_material.set_shader_parameter(&"night_window_light", 1.0 - daylight)
 	# Las texturas nocturnas se reservan para la noche completa, de 21:00 a 05:00.
 	var night := daylight <= 0.0
@@ -1306,6 +1388,7 @@ func _update_overview() -> void:
 	if _overview == overview:
 		return
 	_overview = overview
+	_atmosphere.visible = not overview
 	_ground.material.set_shader_parameter(&"map_overview", overview)
 	_building_material.set_shader_parameter(&"map_overview", overview)
 	_courtyard_trees.visible = not overview
@@ -2220,6 +2303,7 @@ func _refresh_building_details() -> void:
 	elif entrance is Commerce:
 		rent_rate = DailyAccounts.business_rent_rate(_laws, CityLaws.COMMERCIAL_RENT)
 	_ui.update_building_details(entrance, rent_rate, _shift_wage(entrance), _housing_upgrade_price(entrance))
+	_ui.update_building_age(_day - _selected_building.construction_day)
 
 
 func _housing_upgrade_price(building: Building) -> int:
@@ -2881,11 +2965,13 @@ func _show_construction_cost(cost: int, anchor: Vector2) -> void:
 	get_tree().create_timer(2.0, true, false, true).timeout.connect(billboard.queue_free)
 
 
-func _instantiate_building(kind: Building.Kind, location: Vector2, entrance_turns: int, variant := 0) -> Building:
+func _instantiate_building(kind: Building.Kind, location: Vector2, entrance_turns: int,
+		variant := 0, construction_day := 0) -> Building:
 	var tile := BuildingScene.instantiate() as Building
 	tile.set_script(BUILDING_SCRIPTS[kind])
 	tile.position = location
 	tile.variant = variant
+	tile.construction_day = construction_day if construction_day > 0 else _day
 	tile.scale = Vector2.ONE * Building.module_size(kind) / Building.MODULE_SIZE
 	if Building.is_security_module(kind):
 		tile.set_instance_shader_parameter(&"roof_kind", int(kind))
@@ -3081,6 +3167,7 @@ func _on_inhabitant_spawned(inhabitant: Building.Inhabitant) -> void:
 func _register_resident(inhabitant: Building.Inhabitant) -> void:
 	_invalidate_housing_caches()
 	inhabitant.current_hour = _current_hour
+	inhabitant.weekly_rest_count = func() -> int: return _weekly_rest_count
 	inhabitant.pollution_at = _pollution.pollution_at
 	inhabitant.indexed_price = _economy.indexed_price
 	inhabitant.governor_house = _get_government_house
@@ -3088,6 +3175,7 @@ func _register_resident(inhabitant: Building.Inhabitant) -> void:
 	inhabitant.food_subsidy_per_unit = _economy.food_subsidy_per_unit
 	inhabitant.food_subsidy_paid.connect(_pay_food_subsidy)
 	inhabitant.defer_walking = _defer_walking
+	inhabitant.use_movement_scheduler(_resident_movement.schedule)
 	inhabitant.schedule_wait = _schedule_resident_wait
 	inhabitant.cancel_wait = _cancel_resident_wait
 	inhabitant.remaining_wait = _resident_wait_remaining
@@ -3151,6 +3239,69 @@ func set_prison_staff(prison: Prison, count: int) -> void:
 	_refresh_building_details()
 
 
+func _assign_weekly_rest(migrating := false) -> void:
+	var law: Variant = _laws.active_value(CityLaws.WEEKLY_REST)
+	_weekly_rest_count = 0 if law == null else int(law)
+	var workers_by_shift := {}
+	for worker: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
+		if worker.is_queued_for_deletion() or worker.work_start_minute() < 0:
+			continue
+		if worker.rest_job_changed:
+			worker.rest_weekdays.clear()
+			worker.rest_job_changed = false
+		if _weekly_rest_count == 0:
+			continue
+		if worker.rest_weekdays.size() > _weekly_rest_count:
+			worker.rest_weekdays.resize(_weekly_rest_count)
+		var key := "%d/%d" % [worker._workplace.get_instance_id(), worker._work_shift]
+		if not workers_by_shift.has(key):
+			workers_by_shift[key] = []
+		workers_by_shift[key].append(worker)
+
+	for workers: Array in workers_by_shift.values():
+		var coverage := PackedInt32Array()
+		coverage.resize(Building.Inhabitant.WEEKDAYS.size())
+		for worker: Building.Inhabitant in workers:
+			for weekday in worker.rest_weekdays:
+				coverage[weekday] += 1
+		for worker: Building.Inhabitant in workers:
+			while worker.rest_weekdays.size() < _weekly_rest_count:
+				var available: Array[int] = []
+				for weekday in coverage.size():
+					if not worker.rest_weekdays.has(weekday):
+						available.append(weekday)
+				available.shuffle()
+				var chosen := available[0]
+				for weekday in available:
+					if coverage[weekday] < coverage[chosen]:
+						chosen = weekday
+				worker.rest_weekdays.append(chosen)
+				coverage[chosen] += 1
+			if migrating and worker.work_start_minute() <= _current_hour() * 60.0:
+				worker.rest_skip_day = _day
+
+
+func _tick_paid_rest() -> void:
+	var day_minute := floori(_current_hour()) * 60
+	var now := (_day - 1) * MINUTES_PER_DAY + day_minute
+	for worker: Building.Inhabitant in get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
+		if worker.is_queued_for_deletion():
+			continue
+		if worker.rest_pay_end >= 0 and worker.rest_pay_end <= now:
+			var employer: Polygon2D = worker.rest_pay_workplace if is_instance_valid(worker.rest_pay_workplace) else null
+			var wage := _shift_wage(employer) if employer != null else worker.rest_pay_fallback
+			worker.rest_pay_end = -1
+			worker.rest_pay_workplace = null
+			_pay_shift(employer, worker, worker.rest_pay_kind, wage, false)
+		if worker.work_start_minute() != day_minute or not worker.is_on_weekly_rest():
+			continue
+		var workplace := worker._workplace as Building
+		worker.rest_pay_end = now + Building.Inhabitant.WORK_SHIFT_MINUTES
+		worker.rest_pay_workplace = workplace
+		worker.rest_pay_kind = workplace.kind()
+		worker.rest_pay_fallback = _shift_wage(workplace)
+
+
 func _shift_wage(workplace: Polygon2D) -> int:
 	if workplace is Prison:
 		return _economy.indexed_price(Prison.BASE_WAGE) if workplace.staff_wage < 0 else workplace.staff_wage
@@ -3167,21 +3318,27 @@ func _shift_wage(workplace: Polygon2D) -> int:
 
 
 func _on_shift_completed(workplace: Polygon2D, inhabitant: Building.Inhabitant) -> void:
-	var wage := _shift_wage(workplace)
+	_pay_shift(workplace, inhabitant, workplace.kind(), _shift_wage(workplace), true)
+
+
+func _pay_shift(workplace: Polygon2D, inhabitant: Building.Inhabitant, kind: int, wage: int, worked: bool) -> void:
 	var tax := _economy.wage_tax(wage)
-	if workplace is Industry or workplace is Commerce:
+	if workplace is Industry:
+		workplace.complete_shift(wage, worked)
+	elif workplace is Commerce:
 		workplace.complete_shift(wage)
-	elif workplace is PoliceStation:
+	elif kind == Building.Kind.POLICE_STATION:
 		_economy.apply_law_balance(CityLaws.POLICE_WAGE, -wage)
-	elif workplace is Cemetery:
+	elif kind == Building.Kind.CEMETERY:
 		_economy.apply_law_balance(CityLaws.FUNERAL_WAGE, -wage)
-	elif workplace is Prison:
+	elif kind == Building.Kind.PRISON:
 		_economy.apply_law_balance(CityLaws.PRISON_WAGES_BALANCE, -wage)
 		inhabitant.release_excess_job.call_deferred(workplace)
-	elif workplace is GovernmentHouse:
+	elif kind == Building.Kind.GOVERNMENT_HOUSE:
 		_economy.pay_governor_house(wage)
-		inhabitant.governor_food_errand = workplace.food_stock < Building.Inhabitant.GOVERNOR_RESTOCK_THRESHOLD
-		_fill_governor_staff.call_deferred()
+		if worked:
+			inhabitant.governor_food_errand = workplace.food_stock < Building.Inhabitant.GOVERNOR_RESTOCK_THRESHOLD
+			_fill_governor_staff.call_deferred()
 	inhabitant.money += wage - tax
 	if tax > 0:
 		_economy.apply_law_balance(CityLaws.WAGE_TAX, tax)
@@ -3318,6 +3475,7 @@ func _capture_city() -> Dictionary:
 	)
 	city.merge({
 		"day": _day, "elapsed": _day_elapsed, "balance": _economy.money, "laws": _laws.save_state(),
+		"weekly_rest_count": _weekly_rest_count,
 		"admitted_today": _admitted_today,
 		"exterior_profile": _external_connection.profile.duplicate(),
 		"game_speed": _game_speed,
@@ -3354,6 +3512,7 @@ func _restore_city(city: Dictionary) -> void:
 		exterior_generator.seed = SaveGames.active_id.hash()
 		_external_connection.assign_profile(exterior_generator)
 	_day = int(city.day)
+	RenderingServer.global_shader_parameter_set(&"building_calendar_day", float(_day))
 	_admitted_today = int(city.get("admitted_today", 0))
 	_day_elapsed = float(city.elapsed)
 	Building.Inhabitant._invalidate_hour_caches()
@@ -3371,6 +3530,7 @@ func _restore_city(city: Dictionary) -> void:
 	_next_tram_number = int(city.next_line)
 	CitySnapshot.restore_accounts(city, _economy)
 	_laws.restore_city(city)
+	_weekly_rest_count = int(city.get("weekly_rest_count", 1))
 	if _laws.active_value(CityLaws.SUSPEND_ARRIVALS) != null \
 			and not _external_connection.profile.has("suspension_changed_day"):
 		_external_connection.record_suspension_change(_day)
@@ -3380,7 +3540,7 @@ func _restore_city(city: Dictionary) -> void:
 	for state: Dictionary in city.buildings:
 		tiles.append(_instantiate_building(
 			int(state.kind) as Building.Kind, SaveGames.read_vector(state.position), int(state.get("entrance_turns", 0)),
-			int(state.get("variant", 0))
+			int(state.get("variant", 0)), int(state.get("construction_day", _day))
 		))
 	for index in tiles.size():
 		var tile := tiles[index]
@@ -3443,6 +3603,7 @@ func _restore_city(city: Dictionary) -> void:
 		})
 	_restoring_resident_slots = true
 	var unassigned_shifts := {}
+	var rest_states := {}
 	var occupancy: Dictionary[Residential, int] = {}
 	for index in tiles.size():
 		for state: Dictionary in city.buildings[index].residents:
@@ -3460,6 +3621,7 @@ func _restore_city(city: Dictionary) -> void:
 			else:
 				legacy_balances[resident] = int(state.money)
 			_register_resident(resident)
+			rest_states[resident] = state
 			var workplace := int(state.get("workplace", -1))
 			if workplace >= 0:
 				var shift := int(state.get("work_shift", state.get("police_shift", -1)))
@@ -3476,6 +3638,18 @@ func _restore_city(city: Dictionary) -> void:
 			occupancy[entrance] = occupancy.get(entrance, 0) + tiles[index].resident_count()
 	for resident: Building.Inhabitant in unassigned_shifts:
 		resident.restore_workplace(unassigned_shifts[resident], residents_in_motion.get(resident))
+	for resident: Building.Inhabitant in rest_states:
+		var state: Dictionary = rest_states[resident]
+		resident.rest_weekdays.assign(state.get("rest_weekdays", []))
+		resident.rest_job_changed = state.get("rest_job_changed", false)
+		resident.rest_skip_day = int(state.get("rest_skip_day", 0))
+		if state.has("rest_pay"):
+			var pay: Dictionary = state.rest_pay
+			var employer := int(pay.workplace)
+			resident.rest_pay_workplace = tiles[employer] if employer >= 0 else null
+			resident.rest_pay_end = int(pay.end)
+			resident.rest_pay_fallback = int(pay.fallback)
+			resident.rest_pay_kind = int(pay.kind)
 	if _government_house != null and _government_house.governor == null:
 		_install_governor()
 	for entrance: Residential in occupancy:
@@ -3505,6 +3679,11 @@ func _restore_city(city: Dictionary) -> void:
 	_resolve_park_occupants_after_load(residents)
 	_crime.restore_state(city.get("crime", {}), tiles, _parks.get_children(), residents, self)
 	_funerals.restore_state(self, city.get("bodies", []), tiles, residents)
+	if not city.has("weekly_rest_count"):
+		_assign_weekly_rest(true)
+		for resident: Building.Inhabitant in rest_states:
+			resident.apply_rest_to_work_trip()
+			resident._refresh_home_wake()
 	if _government_house != null:
 		_connect_governor_hiring()
 		_fill_governor_staff()

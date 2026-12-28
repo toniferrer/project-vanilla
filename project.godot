@@ -40,3 +40,10 @@ common/physics_interpolation=true
 [rendering]
 
 rendering_device/driver.windows="d3d12"
+
+[shader_globals]
+
+building_calendar_day={
+"type": "float",
+"value": 1.0
+}

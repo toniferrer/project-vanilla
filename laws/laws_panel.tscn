@@ -101,10 +101,60 @@ text = "Ir al gobernador"
 visible = false
 layout_mode = 2
 
+[node name="States" type="HBoxContainer" parent="Content/GovernmentTabs/Leyes"]
+layout_mode = 2
+theme_override_constants/separation = 2
+
+[node name="ActiveTab" type="Button" parent="Content/GovernmentTabs/Leyes/States"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+custom_minimum_size = Vector2(0, 46)
+theme_override_font_sizes/font_size = 24
+toggle_mode = true
+button_pressed = true
+text = "Activas"
+
+[node name="RepealedTab" type="Button" parent="Content/GovernmentTabs/Leyes/States"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 24
+toggle_mode = true
+text = "Derogadas"
+
+[node name="Tools" type="HBoxContainer" parent="Content/GovernmentTabs/Leyes"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="LawSearch" type="LineEdit" parent="Content/GovernmentTabs/Leyes/Tools"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+custom_minimum_size = Vector2(0, 42)
+theme_override_font_sizes/font_size = 21
+placeholder_text = "Buscar ley o ámbito…"
+clear_button_enabled = true
+
+[node name="FoldAll" type="Button" parent="Content/GovernmentTabs/Leyes/Tools"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(190, 0)
+theme_override_font_sizes/font_size = 21
+text = "Plegar todo"
+
+[node name="NoLaws" type="Label" parent="Content/GovernmentTabs/Leyes"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 22
+
 [node name="LawTabs" type="TabContainer" parent="Content/GovernmentTabs/Leyes"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
+tabs_visible = false
 
 [node name="Activas" type="ScrollContainer" parent="Content/GovernmentTabs/Leyes/LawTabs"]
 unique_name_in_owner = true

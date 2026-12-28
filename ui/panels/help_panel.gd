@@ -59,7 +59,7 @@ Cada vagón tiene 24 plazas. Si se acumulan viajeros en los andenes, revisa la f
 
 En [b]Seguridad[/b] también puedes construir comisarías y cárceles. Cada módulo de comisaría ofrece cuatro puestos por turno en tres turnos diarios. Los policías patrullan automáticamente y pueden perseguir delincuentes.
 
-Pulsa el botón [b]Seguridad[/b] en la esquina inferior derecha para ver las estadísticas, el mapa de calor de riesgo y la cobertura policial. Los edificios privados compran sus propias mejoras de seguridad cada siete días si el riesgo y sus fondos lo permiten.
+Pulsa [b]Seguridad[/b] en la barra lateral izquierda para ver las estadísticas, el mapa de calor de riesgo y la cobertura policial. Los edificios privados compran sus propias mejoras de seguridad cada siete días si el riesgo y sus fondos lo permiten.
 
 La ciudad genera intentos ocasionales de robo y vandalismo. Cuando un sospechoso sale hacia su objetivo, aparece un aviso en Notificaciones y la cámara lo sigue. Si se captura, el delincuente puede acabar en prisión según las penas vigentes en Leyes."""],
 	["Presupuesto y Gobierno", COIN, RUST, """Consulta el saldo municipal en la parte superior y pulsa el indicador para comparar los balances de transporte y alquileres de hoy y ayer. Las obras se pagan con el saldo municipal.
@@ -71,7 +71,7 @@ La inflación actualiza el índice de los precios automáticos cada 1 de enero. 
 
 Abre Leyes para consultar las reglas vigentes por ámbito. Despliega [b]Leyes derogadas[/b] para activar una regla inactiva. Compara la propuesta con el valor vigente y pulsa [b]Aplicar cambio[/b] para ponerla en vigor. Usa [b]Derogar[/b] para eliminar la regla vigente.
 
-En [b]Población[/b] puedes suspender las nuevas llegadas, activar Control natal o establecer ayudas por menor y renta básica universal. En [b]Salud[/b] puedes ajustar el sueldo funerario. En [b]Trabajo[/b] puedes fijar el salario mínimo, la edad de jubilación, la pensión pública y la prestación por desempleo. En [b]Fiscalidad[/b] puedes establecer impuestos sobre ventas y salarios. En [b]Seguridad[/b] puedes ajustar las penas por delito, el sueldo policial y los patrulleros por comisaría.
+Busca por nombre o ámbito en [b]Activas[/b] y [b]Derogadas[/b]. En [b]Inmigración[/b] puedes regular la entrada y la acogida de familias. En [b]Población[/b] puedes activar Control natal. En [b]Protección social[/b] puedes ajustar la pensión pública, la prestación por desempleo, la ayuda por menor y la renta básica universal. En [b]Salud[/b] puedes ajustar el sueldo funerario. En [b]Trabajo[/b] puedes fijar el salario mínimo y la edad de jubilación. En [b]Fiscalidad[/b] puedes establecer impuestos sobre ventas y salarios. En [b]Seguridad[/b] puedes ajustar las penas por delito, el sueldo policial y los patrulleros por comisaría.
 
 Si intentas salir de Leyes con cambios pendientes, puedes seguir editando o descartarlos."""],
 	["Tiempo y partidas guardadas", CLOCK, ASH, """Usa los controles junto a la fecha para [b]pausar[/b] o cambiar la velocidad. Puedes planificar y construir en pausa. Reanuda el reloj para que avancen los trayectos, turnos y cierres diarios.

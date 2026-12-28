@@ -5,6 +5,8 @@ const CityLaws := preload("res://laws/city_laws.gd")
 const INFORMATIONAL_BALANCE_IDS := [
 	CityLaws.MINOR_RENT_EXEMPTION,
 	CityLaws.SOCIAL_RENT_EXEMPTION,
+	CityLaws.UNEMPLOYED_RENT_EXEMPTION,
+	CityLaws.RETIRED_RENT_EXEMPTION,
 ]
 
 var _balance_laws: CityLaws
@@ -33,7 +35,7 @@ func bind_laws(laws: CityLaws) -> void:
 			table.add_child(cell)
 			cell.hide()
 		title.text = CityLaws.BALANCE_LABELS[id]
-		if id in [CityLaws.MINOR_RENT_EXEMPTION, CityLaws.SOCIAL_RENT_EXEMPTION]:
+		if id in INFORMATIONAL_BALANCE_IDS:
 			title.mouse_filter = Control.MOUSE_FILTER_PASS
 			title.tooltip_text = "Importe que la ciudad dejó de cobrar. Ya está descontado del alquiler de vivienda."
 		_law_balance_rows[id] = [title, today, yesterday]

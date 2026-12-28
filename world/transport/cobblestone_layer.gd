@@ -55,9 +55,11 @@ var _preview_locations: Array[Vector2] = []
 var _preview_allowed := false
 var _demolition: Dictionary[Vector2, bool] = {}
 var _overview := false
+var _wear := ShaderMaterial.new()
 
 
 func _ready() -> void:
+	_wear.shader = preload("res://world/transport/pavement_wear.gdshader")
 	z_index = -1
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
@@ -357,6 +359,7 @@ func _new_item() -> RID:
 
 
 func _draw_tile(item: RID, center: Vector2, cells: int) -> void:
+	RenderingServer.canvas_item_set_material(item, RID() if _overview else _wear.get_rid())
 	var rect := Rect2(Camera.PROJECTION * center - TILE_SIZE * 0.5, TILE_SIZE)
 	RenderingServer.canvas_item_clear(item)
 	RenderingServer.canvas_item_set_self_modulate(item, DEMOLITION_COLOR if _demolition.has(center) else Color.WHITE)

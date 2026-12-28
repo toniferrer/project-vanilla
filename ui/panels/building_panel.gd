@@ -241,6 +241,10 @@ func update_residents(residents: Array[Building.Inhabitant]) -> void:
 	_building_residents_loaded = true
 
 
+func update_age(days: int) -> void:
+	%BuildingAge.text = "Antigüedad: %d %s" % [days, "día" if days == 1 else "días"]
+
+
 func update_details(building: Building, rent_rate: int, wage: int, housing_upgrade_cost: int) -> void:
 	var kind := building.kind()
 	%UpgradeHousing.visible = housing_upgrade_cost >= 0
@@ -345,6 +349,8 @@ func _update_work_shifts(building: Building, employment: Building.ServiceQueue) 
 				status = "Patrullando"
 		elif building.kind() == Building.Kind.GOVERNMENT_HOUSE and worker.governor_food_errand:
 			status = "Llevando comida" if worker.governor_food_cargo > 0 else "Comprando comida"
+		elif worker.is_on_weekly_rest():
+			status = "Día libre"
 		rosters[shift].append("%s · %s" % [worker.full_name, status])
 	for shift in shift_count:
 		if _shift_buttons[shift].button_pressed:
@@ -414,21 +420,27 @@ func _update_industry_details(industry: Industry, rent_rate: int, wage: int) -> 
 		"Producción hoy · %d ud.\nExistencias · %d ud.\nProducción por turno · %d ud." % [
 			industry.today.produced, industry.inventory, Industry.PRODUCTS_PER_SHIFT])
 	var sale_price := Currency.format_amount(_economy.indexed_price(Industry.PRODUCT_PRICE))
-	_update_business_section(BusinessSection.COSTS, "Precios y costes · %s/u de venta" % sale_price,
-		"Venta local y exportación · %s/u\nCoste salarial · %s/u\nAlquiler diario · %s" % [
-			sale_price, Currency.format_amount(roundi(float(wage) / Industry.PRODUCTS_PER_SHIFT)),
-			Currency.format_amount(industry.daily_rent(rent_rate), true)])
+	var cost_details := "Venta local y exportación · %s/u\nCoste salarial · %s/u\nAlquiler diario · %s" % [
+		sale_price, Currency.format_amount(roundi(float(wage) / Industry.PRODUCTS_PER_SHIFT)),
+		Currency.format_amount(industry.daily_rent(rent_rate), true)]
+	var environmental_tax_per_unit := _economy.industrial_environmental_tax(1)
+	if environmental_tax_per_unit > 0:
+		cost_details += "\nTasa ambiental · %s/u" % Currency.format_amount(environmental_tax_per_unit)
+	_update_business_section(BusinessSection.COSTS, "Precios y costes · %s/u de venta" % sale_price, cost_details)
 	var close := industry.yesterday
 	if close.is_empty():
 		_update_business_close("Ayer · Sin datos", "Aún no hay un cierre diario.")
 		return
-	var result: int = close.revenue - close.wages - close.rent
+	var environmental_tax := int(close.get("environmental_tax", 0))
+	var result: int = close.revenue - close.wages - close.rent - environmental_tax
 	var signed_result := ("+" if result > 0 else "") + Currency.format_amount(result, true)
-	_update_business_close("Ayer · %s de resultado" % signed_result,
-		"Vendidas a tiendas · %d ud.\nExportadas · %d ud.\nIngresos · %s\nSalarios · %s\nAlquiler · %s\nResultado · %s" % [
-			close.local, close.exported, Currency.format_amount(close.revenue, true),
-			Currency.format_amount(close.wages, true), Currency.format_amount(close.rent, true),
-			BalanceText.format_balance(self, result, true, true)], result)
+	var close_details := "Vendidas a tiendas · %d ud.\nExportadas · %d ud.\nIngresos · %s\nSalarios · %s\nAlquiler · %s" % [
+		close.local, close.exported, Currency.format_amount(close.revenue, true),
+		Currency.format_amount(close.wages, true), Currency.format_amount(close.rent, true)]
+	if environmental_tax > 0:
+		close_details += "\nTasa ambiental · %s" % Currency.format_amount(environmental_tax, true)
+	close_details += "\nResultado · %s" % BalanceText.format_balance(self, result, true, true)
+	_update_business_close("Ayer · %s de resultado" % signed_result, close_details, result)
 
 
 func _update_commerce_details(shop: Commerce, rent_rate: int, wage: int) -> void:

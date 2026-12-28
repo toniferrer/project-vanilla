@@ -4,6 +4,7 @@ const PRIORITY_SPACING_FACTOR := 0.5
 
 var pedestrian_detail_area := Rect2()
 var spacing: float
+var native_solver: RefCounted
 var _pedestrian_cells: Dictionary[Vector2i, Dictionary] = {}
 var _pedestrian_positions: Dictionary[int, Vector2] = {}
 var _pedestrian_priorities: Dictionary[int, float] = {}
@@ -18,11 +19,18 @@ class PedestrianBlock:
 	var center: Vector2
 
 
-func _init(radius: float) -> void:
+func _init(radius: float, use_native := true) -> void:
 	spacing = radius * 2.0
+	if use_native and radius > 0.0 and ClassDB.class_exists(&"DistopiaNavigation") \
+			and not OS.get_cmdline_user_args().has("--sin-navegacion-nativa"):
+		native_solver = ClassDB.instantiate(&"DistopiaNavigation")
+		native_solver.set_spacing(spacing)
 
 
 func update_pedestrian(id: int, point: Vector2, priority := 0.0) -> void:
+	if native_solver != null:
+		native_solver.update_pedestrian(id, point, priority)
+		return
 	if point.is_finite():
 		_pedestrian_priorities[id] = priority
 	else:
@@ -52,11 +60,16 @@ func update_pedestrian(id: int, point: Vector2, priority := 0.0) -> void:
 
 
 func set_pedestrian_priority(id: int, priority: float) -> void:
+	if native_solver != null:
+		native_solver.set_pedestrian_priority(id, priority)
+		return
 	if _pedestrian_positions.has(id):
 		_pedestrian_priorities[id] = priority
 
 
 func pedestrian_crowding(point: Vector2, radius := -1.0) -> int:
+	if native_solver != null:
+		return native_solver.pedestrian_crowding(point, radius)
 	if radius < 0.0:
 		radius = spacing
 	var radius_squared := radius * radius
@@ -100,6 +113,8 @@ func pedestrian_detail_applies(start: Vector2, end: Vector2) -> bool:
 
 func pedestrian_step_is_clear(id: int, start: Vector2, end: Vector2, spacing_factor := 1.0,
 		fair := false, priority_override := INF) -> bool:
+	if native_solver != null:
+		return native_solver.step_is_clear(id, start, end, spacing_factor, fair, priority_override, pedestrian_detail_area)
 	if _pedestrian_cells.is_empty() or not pedestrian_detail_applies(start, end):
 		return true
 	var step_spacing := spacing * spacing_factor

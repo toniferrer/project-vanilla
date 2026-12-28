@@ -241,17 +241,11 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 30
 text = "0"
 
-[node name="PolicyButtons" type="HBoxContainer" parent="." unique_id=1263726538]
-anchors_preset = 2
-anchor_top = 1.0
-anchor_bottom = 1.0
+[node name="PolicyButtons" type="VBoxContainer" parent="."]
 offset_left = 16.0
-offset_top = -22.0
-offset_right = 16.0
-offset_bottom = -22.0
-grow_vertical = 0
+offset_top = 82.0
 theme = ExtResource("2_theme")
-
+theme_override_constants/separation = 2
 [node name="LawsButtonPanel" type="PanelContainer" parent="PolicyButtons" unique_id=1986737515]
 material = SubResource("GlassMaterial")
 theme_type_variation = &"PixelSurface"
@@ -558,13 +552,24 @@ mouse_filter = 2
 theme = ExtResource("2_theme")
 theme_override_constants/separation = 8
 
-[node name="HelpButtonPanel" type="PanelContainer" parent="RightHUD"]
+[node name="Utilities" type="HBoxContainer" parent="." unique_id=1263726538]
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 16.0
+offset_top = -22.0
+offset_right = 16.0
+offset_bottom = -22.0
+grow_vertical = 0
+theme = ExtResource("2_theme")
+
+[node name="HelpButtonPanel" type="PanelContainer" parent="Utilities"]
 material = SubResource("GlassMaterial")
 theme_type_variation = &"PixelSurface"
 layout_mode = 2
 size_flags_vertical = 0
 
-[node name="HelpButton" type="Button" parent="RightHUD/HelpButtonPanel"]
+[node name="HelpButton" type="Button" parent="Utilities/HelpButtonPanel"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 31)
 layout_mode = 2
@@ -574,13 +579,13 @@ theme_type_variation = &"HUDButton"
 toggle_mode = true
 text = "Ayuda"
 
-[node name="SessionPanel" type="PanelContainer" parent="RightHUD" unique_id=2055314854]
+[node name="SessionPanel" type="PanelContainer" parent="Utilities" unique_id=2055314854]
 material = SubResource("GlassMaterial")
 theme_type_variation = &"PixelSurface"
 layout_mode = 2
 size_flags_vertical = 0
 
-[node name="SessionButton" type="Button" parent="RightHUD/SessionPanel" unique_id=52140474]
+[node name="SessionButton" type="Button" parent="Utilities/SessionPanel" unique_id=52140474]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 31)
 layout_mode = 2
@@ -609,7 +614,7 @@ vertical_alignment = 1
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 31)
 layout_mode = 2
-text = "1/1/1"
+text = "Lunes 01/01 del año 1"
 vertical_alignment = 1
 
 [node name="PauseSimulation" type="Button" parent="RightHUD/DayPanel/DayAndTime"]
@@ -749,26 +754,24 @@ grow_horizontal = 2
 grow_vertical = 0
 theme = ExtResource("2_theme")
 
-[node name="ConstructionButton" type="Button" parent="BuildControls"]
-layout_mode = 2
-text = "Construcción"
-icon = ExtResource("14_hammer")
-
 [node name="BuildMenuIdleTimer" type="Timer" parent="."]
 process_mode = 3
 wait_time = 30.0
 one_shot = true
 ignore_time_scale = true
 
-[node name="Content" type="VBoxContainer" parent="BuildControls" unique_id=2066507219]
+[node name="Stack" type="VBoxContainer" parent="BuildControls"]
+layout_mode = 2
+
+[node name="Content" type="VBoxContainer" parent="BuildControls/Stack" unique_id=2066507219]
 visible = false
 layout_mode = 2
 mouse_filter = 2
 
-[node name="Header" type="HBoxContainer" parent="BuildControls/Content"]
+[node name="Header" type="HBoxContainer" parent="BuildControls/Stack/Content"]
 layout_mode = 2
 
-[node name="Hammer" type="TextureRect" parent="BuildControls/Content/Header"]
+[node name="Hammer" type="TextureRect" parent="BuildControls/Stack/Content/Header"]
 custom_minimum_size = Vector2(26, 26)
 layout_mode = 2
 mouse_filter = 2
@@ -776,91 +779,85 @@ texture = ExtResource("14_hammer")
 expand_mode = 1
 stretch_mode = 5
 
-[node name="Title" type="Label" parent="BuildControls/Content/Header"]
+[node name="Title" type="Label" parent="BuildControls/Stack/Content/Header"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 23
 text = "Construcción"
 
-[node name="Minimize" type="Button" parent="BuildControls/Content/Header"]
+[node name="Minimize" type="Button" parent="BuildControls/Stack/Content/Header"]
 layout_mode = 2
 custom_minimum_size = Vector2(36, 30)
 tooltip_text = "Minimizar menú de construcción"
 text = "−"
 
-[node name="BuildSearch" type="LineEdit" parent="BuildControls/Content"]
+[node name="BuildSearch" type="LineEdit" parent="BuildControls/Stack/Content"]
 layout_mode = 2
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 34)
 placeholder_text = "Buscar edificio o herramienta…"
 clear_button_enabled = true
 
-[node name="Catalog" type="HBoxContainer" parent="BuildControls/Content"]
+[node name="Catalog" type="HBoxContainer" parent="BuildControls/Stack/Content"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 194)
 theme_override_constants/separation = 10
 
-[node name="CategoryScroll" type="ScrollContainer" parent="BuildControls/Content/Catalog"]
+[node name="CategoryScroll" type="ScrollContainer" parent="BuildControls/Stack/Content/Catalog"]
 layout_mode = 2
 custom_minimum_size = Vector2(200, 0)
 follow_focus = true
 horizontal_scroll_mode = 0
 
-[node name="BuildCategories" type="VBoxContainer" parent="BuildControls/Content/Catalog/CategoryScroll"]
+[node name="BuildCategories" type="VBoxContainer" parent="BuildControls/Stack/Content/Catalog/CategoryScroll"]
 layout_mode = 2
 unique_name_in_owner = true
 size_flags_horizontal = 3
 
-[node name="EntryScroll" type="ScrollContainer" parent="BuildControls/Content/Catalog"]
+[node name="EntryScroll" type="ScrollContainer" parent="BuildControls/Stack/Content/Catalog"]
 layout_mode = 2
 unique_name_in_owner = true
 size_flags_horizontal = 3
 follow_focus = true
 horizontal_scroll_mode = 0
 
-[node name="BuildEntries" type="VBoxContainer" parent="BuildControls/Content/Catalog/EntryScroll"]
+[node name="BuildEntries" type="VBoxContainer" parent="BuildControls/Stack/Content/Catalog/EntryScroll"]
 layout_mode = 2
 unique_name_in_owner = true
 size_flags_horizontal = 3
 
-[node name="BuildNoResults" type="Label" parent="BuildControls/Content/Catalog/EntryScroll/BuildEntries"]
+[node name="BuildNoResults" type="Label" parent="BuildControls/Stack/Content/Catalog/EntryScroll/BuildEntries"]
 layout_mode = 2
 unique_name_in_owner = true
 visible = false
 text = "No se encontraron elementos."
 horizontal_alignment = 1
 
-[node name="BuildCapacityHint" type="Label" parent="BuildControls/Content"]
+[node name="BuildCapacityHint" type="Label" parent="BuildControls/Stack/Content"]
 layout_mode = 2
 unique_name_in_owner = true
 visible = false
 horizontal_alignment = 1
 clip_text = true
 
-[node name="BulldozerTool" type="Button" parent="BuildControls/Content"]
+[node name="Actions" type="HBoxContainer" parent="BuildControls/Stack"]
+layout_mode = 2
+alignment = 1
+[node name="ConstructionButton" type="Button" parent="BuildControls/Stack/Actions"]
+layout_mode = 2
+text = "Construcción"
+icon = ExtResource("14_hammer")
+
+[node name="BulldozerTool" type="Button" parent="BuildControls/Stack/Actions"]
 layout_mode = 2
 unique_name_in_owner = true
-custom_minimum_size = Vector2(150, 34)
+custom_minimum_size = Vector2(124, 34)
 size_flags_horizontal = 4
 tooltip_text = "Pulsa un módulo o una vía para demolerlo. Esc para salir."
 theme_type_variation = &"DemolishButton"
 toggle_mode = true
 text = "Demoler"
 icon = ExtResource("15_bulldozer")
-
-[node name="SecurityButtons" type="HBoxContainer" parent="."]
-anchors_preset = 3
-anchor_left = 1.0
-anchor_top = 1.0
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = -16.0
-offset_top = -22.0
-offset_right = -16.0
-offset_bottom = -22.0
-grow_horizontal = 0
-grow_vertical = 0
-theme = ExtResource("2_theme")
 
 [node name="HelpPanel" parent="." instance=ExtResource("10_help")]
 material = SubResource("GlassMaterial")
@@ -994,7 +991,7 @@ layout_mode = 2
 autowrap_mode = 2
 
 [connection signal="minimum_size_changed" from="HUD/PopulationPanel/PopulationCount/PopulationBadge" to="HUD/PopulationPanel/PopulationCount/PopulationBadge" method="reset_size"]
-[connection signal="pressed" from="BuildControls/ConstructionButton" to="." method="_open_build_menu"]
-[connection signal="pressed" from="BuildControls/Content/Header/Minimize" to="." method="_collapse_build_menu"]
+[connection signal="pressed" from="BuildControls/Stack/Actions/ConstructionButton" to="." method="_open_build_menu"]
+[connection signal="pressed" from="BuildControls/Stack/Content/Header/Minimize" to="." method="_collapse_build_menu"]
 [connection signal="timeout" from="BuildMenuIdleTimer" to="." method="_collapse_build_menu"]
-[connection signal="toggled" from="BuildControls/Content/BulldozerTool" to="." method="_on_bulldozer_toggled"]
+[connection signal="toggled" from="BuildControls/Stack/Actions/BulldozerTool" to="." method="_on_bulldozer_toggled"]

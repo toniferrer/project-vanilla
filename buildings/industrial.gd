@@ -8,7 +8,7 @@ const JOB_CAPACITY := MORNING_JOBS + 2 * OTHER_SHIFT_JOBS
 const PRODUCTS_PER_SHIFT := 20
 const PRODUCT_PRICE := 60
 const ACTIVITY := {"produced": 0, "wages": 0}
-const CLOSING := {"local": 0, "exported": 0, "revenue": 0, "wages": 0, "rent": 0}
+const CLOSING := {"local": 0, "exported": 0, "revenue": 0, "wages": 0, "rent": 0, "environmental_tax": 0}
 
 var balance := 0
 var inventory := 0
@@ -48,24 +48,25 @@ func _update_occupancy(used: int) -> void:
 		roof_activity_changed.emit()
 
 
-func complete_shift(wage: int) -> void:
+func complete_shift(wage: int, worked := true) -> void:
 	balance -= wage
-	inventory += PRODUCTS_PER_SHIFT
-	today.produced += PRODUCTS_PER_SHIFT
 	today.wages += wage
+	if worked:
+		inventory += PRODUCTS_PER_SHIFT
+		today.produced += PRODUCTS_PER_SHIFT
 
 
 func daily_rent(rate: int) -> int:
 	return rate * (group_job_capacity() / JOB_CAPACITY)
 
 
-func settle_day(rent: int, local_units: int, price := PRODUCT_PRICE) -> void:
+func settle_day(rent: int, local_units: int, price := PRODUCT_PRICE, environmental_tax := 0) -> void:
 	var revenue := inventory * price
 	yesterday = {
 		"local": local_units, "exported": inventory - local_units, "revenue": revenue,
-		"wages": today.wages, "rent": rent,
+		"wages": today.wages, "rent": rent, "environmental_tax": environmental_tax,
 	}
-	balance += revenue - rent
+	balance += revenue - rent - environmental_tax
 	inventory = 0
 	today = ACTIVITY.duplicate()
 

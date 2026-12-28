@@ -13,6 +13,8 @@ const POPULATION := "M12 10A4 4 0 1 0 12 2A4 4 0 1 0 12 10 M4 22V20A8 8 0 0 1 20
 const SCOPES := {
 	"rent": ["Precio del alquiler", HOUSE],
 	"work": ["Trabajo", WORK],
+	"social": ["Protección social", "M12 21L3 12C-2 4 7 0 12 7C17 0 26 4 21 12Z"],
+	"immigration": ["Inmigración", "M13 3H21V21H13M2 12H16M10 6L16 12L10 18"],
 	"population": ["Población", POPULATION],
 	"health": ["Salud", "M12 4V20 M4 12H20"],
 	"commerce": ["Comercio", WORK],
@@ -33,6 +35,9 @@ var _rows: Dictionary[String, LawRow] = {}
 var _active_groups: Dictionary[String, LawGroup] = {}
 var _repealed_groups: Dictionary[String, LawGroup] = {}
 var _after_close: Callable
+var _query := ""
+var _saved_scroll := Vector2i.ZERO
+var _pending_scroll := Vector2i(-1, -1)
 
 
 class LawGroup:
@@ -40,6 +45,7 @@ class LawGroup:
 	var toggle := Button.new()
 	var summary := Label.new()
 	var list := VBoxContainer.new()
+	var expanded_before_search := false
 
 
 func bind_laws(laws: CityLaws) -> void:
@@ -49,6 +55,12 @@ func bind_laws(laws: CityLaws) -> void:
 	%InspectGovernor.pressed.connect(governor_requested.emit)
 	%Continue.pressed.connect(_cancel_close)
 	%DiscardAll.pressed.connect(_discard_and_close)
+	%ActiveTab.pressed.connect(_select_tab.bind(0))
+	%RepealedTab.pressed.connect(_select_tab.bind(1))
+	%LawTabs.tab_changed.connect(_select_tab)
+	%LawSearch.right_icon = _icon("M16 16L22 22M17 10A7 7 0 1 0 3 10A7 7 0 1 0 17 10", 22)
+	%LawSearch.text_changed.connect(_search)
+	%FoldAll.pressed.connect(_fold_all)
 	for scope: String in SCOPES:
 		_active_groups[scope] = _make_group(%ActiveList, SCOPES[scope][0], SCOPES[scope][1], scope == "rent")
 		_repealed_groups[scope] = _make_group(%RepealedList, SCOPES[scope][0], SCOPES[scope][1], true)
@@ -76,10 +88,10 @@ func open(governor_name: String) -> void:
 			row.reparent(list, false)
 		row.reset()
 	_refresh_summary()
+	%LawSearch.clear()
+	_search("")
 	%GovernmentTabs.current_tab = 0
-	%LawTabs.current_tab = 0
-	%Activas.set_deferred("scroll_vertical", 0)
-	%Derogadas.set_deferred("scroll_vertical", 0)
+	_select_tab(0)
 	show()
 	%CloseLaws.grab_focus()
 
@@ -118,8 +130,11 @@ func _on_law_changed(id: String) -> void:
 		row.reparent(group.list, false)
 		row.reset()
 		_refresh_summary()
+		if not _query.is_empty() and row.visible:
+			group.toggle.button_pressed = true
 		if focused:
-			%LawTabs.get_tab_bar().grab_focus()
+			var tab: Button = %ActiveTab if %LawTabs.current_tab == 0 else %RepealedTab
+			tab.grab_focus()
 		return
 	row.reset()
 	_refresh_summary()
@@ -157,7 +172,7 @@ func _make_group(parent: VBoxContainer, title: String, path: String, expanded :=
 	_toggle_group(expanded, group.list, group.toggle, path)
 	group.toggle.toggled.connect(func(opened: bool) -> void:
 		_toggle_group(opened, group.list, group.toggle, path)
-		_refresh_summary()
+		_update_fold_button()
 	)
 	return group
 
@@ -168,37 +183,117 @@ func _toggle_group(expanded: bool, list: VBoxContainer, toggle: Button, path: St
 	toggle.icon = _icon(chevron, 25, path)
 
 
+func _select_tab(index: int) -> void:
+	if %LawTabs.current_tab != index:
+		%LawTabs.current_tab = index
+		return
+	%ActiveTab.set_pressed_no_signal(index == 0)
+	%RepealedTab.set_pressed_no_signal(index == 1)
+	_update_fold_button()
+	_restore_scroll(index)
+
+
+static func _normalize(text: String) -> String:
+	return text.strip_edges().to_lower().replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u")
+
+
+func _search(text: String) -> void:
+	var query := _normalize(text)
+	if query == _query:
+		return
+	if _query.is_empty():
+		_saved_scroll = Vector2i(%Activas.scroll_vertical, %Derogadas.scroll_vertical)
+		for group: LawGroup in _active_groups.values() + _repealed_groups.values():
+			group.expanded_before_search = group.list.visible
+	_query = query
+	var terms := query.split(" ", false)
+	for id in _rows:
+		var rule: Dictionary = CityLaws.CATALOG[id]
+		var key := _normalize("%s %s" % [rule.title, SCOPES[rule.scope][0]])
+		var matched := true
+		for term in terms:
+			if not key.contains(term):
+				matched = false
+				break
+		_rows[id].visible = matched
+	_refresh_summary()
+	for group: LawGroup in _active_groups.values() + _repealed_groups.values():
+		group.toggle.button_pressed = group.expanded_before_search if query.is_empty() else group.card.visible
+	_pending_scroll = _saved_scroll if query.is_empty() else Vector2i.ZERO
+	_restore_scroll(%LawTabs.current_tab)
+
+
+func _restore_scroll(index: int) -> void:
+	if _pending_scroll[index] < 0:
+		return
+	# Las barras recalculan sus límites después de ordenar las filas y sus grupos.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if %LawTabs.current_tab == index and _pending_scroll[index] >= 0:
+		var scroll: ScrollContainer = %LawTabs.get_tab_control(index)
+		scroll.scroll_vertical = _pending_scroll[index]
+		_pending_scroll[index] = -1
+
+
+func _current_groups() -> Array:
+	return _active_groups.values() if %LawTabs.current_tab == 0 else _repealed_groups.values()
+
+
+func _any_expanded() -> bool:
+	for group: LawGroup in _current_groups():
+		if group.card.visible and group.list.visible:
+			return true
+	return false
+
+
+func _fold_all() -> void:
+	var expand := not _any_expanded()
+	for group: LawGroup in _current_groups():
+		if group.card.visible:
+			group.toggle.button_pressed = expand
+
+
+func _update_fold_button() -> void:
+	%FoldAll.text = "Plegar todo" if _any_expanded() else "Desplegar todo"
+	var empty := true
+	for group: LawGroup in _current_groups():
+		if group.card.visible:
+			empty = false
+			break
+	%FoldAll.disabled = empty
+	%NoLaws.visible = empty
+	%NoLaws.text = "No hay leyes en esta pestaña." if _query.is_empty() else "No hay coincidencias en esta pestaña."
+
+
 func _refresh_summary() -> void:
 	var total := 0
-	for scope: String in SCOPES:
-		total += _group_summary(_active_groups[scope], false)
-		total += _group_summary(_repealed_groups[scope], true)
+	for row in _rows.values():
+		total += int(row.pending)
+	%ActiveTab.text = "Activas (%s)" % _summarize(_active_groups)
+	%RepealedTab.text = "Derogadas (%s)" % _summarize(_repealed_groups)
+	_update_fold_button()
 	%PendingCount.visible = total > 0
 	%PendingCount.text = "◷  1 cambio pendiente" if total == 1 else "◷  %d cambios pendientes" % total
 	if total == 0 and %Warning.visible:
 		_cancel_close()
 
 
-func _group_summary(group: LawGroup, repealed: bool) -> int:
-	var pending := 0
-	for row: LawRow in group.list.get_children():
-		pending += int(row.pending)
-	_update_group_summary(group, group.list.get_child_count(), pending, repealed)
-	return pending
-
-
-func _update_group_summary(group: LawGroup, count: int, pending: int, repealed: bool) -> void:
-	group.card.visible = count > 0
-	group.summary.theme_type_variation = &"EconomyImpact" if pending else &"StatLabel"
-	if pending:
-		group.summary.text = "◷  1 pendiente" if pending == 1 else "◷  %d pendientes" % pending
-	elif group.list.visible and count > 0:
-		group.summary.text = ""
-	elif repealed:
-		group.summary.text = "1 derogada" if count == 1 else "%d derogadas" % count
-	else:
-		group.summary.text = "1 vigente" if count == 1 else "%d vigentes" % count
-
+func _summarize(groups: Dictionary[String, LawGroup]) -> String:
+	var count := 0
+	var matches := 0
+	for group in groups.values():
+		var shown := 0
+		var pending := 0
+		for row: LawRow in group.list.get_children():
+			shown += int(row.visible)
+			pending += int(row.pending and row.visible)
+		count += group.list.get_child_count()
+		matches += shown
+		group.card.visible = shown > 0
+		group.summary.theme_type_variation = &"EconomyImpact" if pending else &"Label"
+		var note := "◷  1 pendiente" if pending == 1 else "◷  %d pendientes" % pending
+		group.summary.text = "%s     ·     %d" % [note, shown] if pending else str(shown)
+	return str(count) if _query.is_empty() else "%d de %d" % [matches, count]
 
 static func _icon(path: String, height: int, second_path := "") -> ImageTexture:
 	var width := 24 if second_path.is_empty() else 42

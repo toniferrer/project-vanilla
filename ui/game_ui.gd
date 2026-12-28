@@ -102,6 +102,9 @@ var _security_panel: PanelContainer
 var _security_legend: PanelContainer
 var _pollution_panel: PanelContainer
 var _pollution_legend: PanelContainer
+var _admin_buttons: Dictionary[Button, String] = {}
+var _security_button: Button
+var _pollution_button: Button
 var _views_button: Button
 var _views_menu: PopupMenu
 var _overlay_status: Label
@@ -134,6 +137,7 @@ var _governor_defeat := false
 
 
 func _ready() -> void:
+	_setup_administration()
 	%CloseExterior.pressed.connect(_exterior_panel.hide)
 	%SessionButton.pressed.connect(_open_session_menu)
 	_game_speed.item_selected.connect(_on_game_speed_selected)
@@ -182,7 +186,66 @@ func _ready() -> void:
 		_hud_buttons[index].toggled.connect(_toggle_hud_popover.bind(index))
 		_hud_popovers[index].minimum_size_changed.connect(_position_hud_popover.bind(index), CONNECT_DEFERRED)
 	_hud.resized.connect(_position_hud_popovers)
+	$PolicyButtons.resized.connect(_position_hud_popovers)
 	get_viewport().size_changed.connect(_position_hud_popovers)
+
+
+func _setup_administration() -> void:
+	var menu := _admin_button("Administración", "M3 5H21M3 12H21M3 19H21")
+	$PolicyButtons.move_child(menu.get_parent(), 0)
+	menu.toggled.connect(_expand_administration)
+	_admin_button("Gobierno", "M2 9L12 3L22 9ZM5 12V18M12 12V18M19 12V18M2 21H22", %LawsButton)
+	_admin_button("Economía", HelpPanel.COIN, %EconomyButton)
+	var people := _admin_button("Población", HelpPanel.POPULATION)
+	people.pressed.connect(func() -> void: _toggle_hud_popover(not $PopulationDetails.visible, 1))
+	$PopulationDetails.visibility_changed.connect(func() -> void:
+		people.set_pressed_no_signal($PopulationDetails.visible))
+	_security_button = _admin_button("Seguridad", HelpPanel.SHIELD)
+	_pollution_button = _admin_button("Medio ambiente", "M3 21L15 9M6 18Q1 7 21 3Q21 23 6 18Z")
+	_views_button = _admin_button("Vistas", "M2 12Q12 -2 22 12Q12 26 2 12ZM9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12")
+	for button in [_security_button, _pollution_button, _views_button]:
+		button.disabled = true
+	_views_button.toggle_mode = false
+	%HelpButton.icon = HelpPanel._icon("M7 8A5 5 0 1 1 14 12Q12 13 12 16M12 20V21", 22, HelpPanel.BONE)
+	%SessionButton.icon = HelpPanel._icon("M10 2H14L15 5L18 6L21 5L23 9L20 12L23 15L21 19L18 18L15 19L14 22H10L9 19L6 18L3 19L1 15L4 12L1 9L3 5L6 6L9 5ZM8 12A4 4 0 1 0 16 12A4 4 0 1 0 8 12", 22, HelpPanel.BONE)
+	%SessionButton.tooltip_text = "Partida"
+	menu.tooltip_text = "Mostrar u ocultar los nombres de la barra"
+	%HelpButton.text = ""
+	%SessionButton.text = ""
+	_expand_administration(false)
+
+
+func _admin_button(caption: String, path: String, button: Button = null) -> Button:
+	if button == null:
+		var frame := PanelContainer.new()
+		frame.material = $PolicyButtons/LawsButtonPanel.material
+		frame.theme_type_variation = &"PixelSurface"
+		$PolicyButtons.add_child(frame)
+		button = Button.new()
+		button.theme_type_variation = &"HUDButton"
+		button.toggle_mode = true
+		frame.add_child(button)
+		button.tooltip_text = caption
+	button.icon = HelpPanel._icon(path, 22)
+	button.add_theme_color_override(&"icon_normal_color", Color(HelpPanel.BONE))
+	button.add_theme_color_override(&"icon_disabled_color", Color(HelpPanel.ASH))
+	button.custom_minimum_size = Vector2(38, 34)
+	_admin_buttons[button] = caption
+	return button
+
+
+func _expand_administration(expanded: bool) -> void:
+	for button in _admin_buttons:
+		button.text = _admin_buttons[button] if expanded else ""
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT if expanded else HORIZONTAL_ALIGNMENT_CENTER
+		button.icon_alignment = button.alignment
+	$PolicyButtons.reset_size()
+	if _security_panel != null:
+		_fit_view_panels.call_deferred()
+
+
+func _toggle_view(mode: ViewMode) -> void:
+	_on_view_selected(ViewMode.NONE if _current_view == mode else mode)
 
 
 func set_game_speed(multiplier: int) -> void:
@@ -252,32 +315,25 @@ func bind_views(city: Node2D, security_overlay: SecurityOverlay, pollution_overl
 	add_child(_pollution_panel)
 	_pollution_panel.close_requested.connect(_close_pollution)
 	
-	# Botón Vistas con menú desplegable
-	var surface := PanelContainer.new()
-	surface.material = glass
-	surface.theme_type_variation = &"PixelSurface"
-	$SecurityButtons.add_child(surface)
-	_views_button = Button.new()
-	_views_button.text = "Vistas"
-	_views_button.tooltip_text = "Seleccionar vista del mapa"
-	_views_button.theme_type_variation = &"HUDButton"
-	_views_button.custom_minimum_size = Vector2(32.0, 31.0)
-	surface.add_child(_views_button)
-	
+	for button in [_security_button, _pollution_button, _views_button]:
+		button.disabled = false
+	_security_button.pressed.connect(_toggle_view.bind(ViewMode.SECURITY))
+	_pollution_button.pressed.connect(_toggle_view.bind(ViewMode.POLLUTION))
 	_views_menu = PopupMenu.new()
+	_views_menu.theme = $PolicyButtons.theme
 	_views_menu.add_radio_check_item("Ninguna", ViewMode.NONE)
 	_views_menu.add_radio_check_item("Seguridad", ViewMode.SECURITY)
 	_views_menu.add_radio_check_item("Contaminación", ViewMode.POLLUTION)
 	_views_menu.set_item_checked(0, true)
 	_views_menu.id_pressed.connect(_on_view_selected)
 	_views_button.pressed.connect(func() -> void:
-		_views_menu.position = Vector2i(_views_button.global_position) + Vector2i(0, _views_button.size.y)
+		_views_menu.position = Vector2i($PolicyButtons.get_global_rect().end.x + 8, _views_button.global_position.y)
 		_views_menu.popup())
 	add_child(_views_menu)
 	
 	# Leyenda de seguridad
 	_security_legend = PanelContainer.new()
-	_security_legend.theme = $SecurityButtons.theme
+	_security_legend.theme = $PolicyButtons.theme
 	_security_legend.material = glass
 	_security_legend.theme_type_variation = &"PixelSurface"
 	add_child(_security_legend)
@@ -317,7 +373,7 @@ func bind_views(city: Node2D, security_overlay: SecurityOverlay, pollution_overl
 	
 	# Leyenda de contaminación
 	_pollution_legend = PanelContainer.new()
-	_pollution_legend.theme = $SecurityButtons.theme
+	_pollution_legend.theme = $PolicyButtons.theme
 	_pollution_legend.material = glass
 	_pollution_legend.theme_type_variation = &"PixelSurface"
 	add_child(_pollution_legend)
@@ -361,6 +417,8 @@ func _on_view_selected(mode: ViewMode) -> void:
 			_pollution_legend.hide()
 	
 	_current_view = mode
+	_security_button.set_pressed_no_signal(mode == ViewMode.SECURITY)
+	_pollution_button.set_pressed_no_signal(mode == ViewMode.POLLUTION)
 	
 	# Actualizar el check del menú
 	for i in _views_menu.item_count:
@@ -398,6 +456,9 @@ func _fit_view_panels() -> void:
 	if not is_inside_tree():
 		return
 	var screen := get_viewport().get_visible_rect().size
+	var left: float = $PolicyButtons.get_global_rect().end.x + 8.0
+	_security_panel.position.x = left
+	_pollution_panel.position.x = left
 	_security_panel.get_node("Content/Scroll").custom_minimum_size.y = clampf(screen.y - 235.0, 120.0, 420.0)
 	_security_panel.reset_size()
 	_security_legend.reset_size()
@@ -751,8 +812,8 @@ func _normalize_build_query(value: String) -> String:
 	return value.strip_edges().to_lower().replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u").replace("ü", "u")
 
 
-func update_day(day: int, month: int, year: int) -> void:
-	_day_count.text = "%d/%d/%d" % [day, month, year]
+func update_day(weekday: String, day: int, month: int, year: int) -> void:
+	_day_count.text = "%s %02d/%02d del año %d" % [weekday, day, month, year]
 
 
 func update_clock(minute_of_day: int, simulation_minute: int) -> void:
@@ -812,7 +873,8 @@ func _position_hud_popover(index: int) -> void:
 		)
 	panel.reset_size()
 	var max_x := get_viewport().get_visible_rect().end.x - panel.size.x - 16.0
-	panel.position = Vector2(clampf(trigger.position.x, 16.0, maxf(16.0, max_x)), trigger.end.y + 8.0)
+	var left: float = $PolicyButtons.get_global_rect().end.x + 8.0
+	panel.position = Vector2(minf(maxf(trigger.position.x, left), maxf(16.0, max_x)), trigger.end.y + 8.0)
 
 
 func _hud_card_rect(index: int) -> Rect2:
@@ -934,7 +996,7 @@ func set_central_bank_built(built: bool) -> void:
 	if not built:
 		close_economy()
 	%EconomyButton.disabled = not built
-	%EconomyButton.tooltip_text = "" if built else "Construye un Banco Central en Gobierno para abrir Economía."
+	%EconomyButton.tooltip_text = "Economía" if built else "Construye un Banco Central en Gobierno para abrir Economía."
 	update_money(_economy.money)
 
 
@@ -943,7 +1005,7 @@ func set_government_house_built(built: bool) -> void:
 	if not built:
 		close_laws()
 	%LawsButton.disabled = not built
-	%LawsButton.tooltip_text = "" if built else "Construye la Casa de Gobierno en Gobierno para abrir Gobierno."
+	%LawsButton.tooltip_text = "Gobierno" if built else "Construye la Casa de Gobierno en Gobierno para abrir Gobierno."
 	update_money(_economy.money)
 
 
@@ -1012,6 +1074,10 @@ func refresh_building_residents() -> void:
 
 func update_building_residents(residents: Array[Building.Inhabitant]) -> void:
 	_building_panel.update_residents(residents)
+
+
+func update_building_age(days: int) -> void:
+	_building_panel.update_age(days)
 
 
 func update_building_details(building: Building, rent_rate: int, wage: int, housing_upgrade_cost: int) -> void:
@@ -1089,10 +1155,11 @@ func covers_pointer(viewport_position: Vector2) -> bool:
 		or development_panel_covers_pointer(viewport_position)
 		or $Notifications.covers_pointer(viewport_position)
 		or _game_speed.get_popup().visible
-		or $RightHUD/HelpButtonPanel.get_global_rect().has_point(viewport_position)
-		or $RightHUD/SessionPanel.get_global_rect().has_point(viewport_position)
+		or $Utilities.get_global_rect().has_point(viewport_position)
 		or $PolicyButtons.get_global_rect().has_point(viewport_position)
-		or $SecurityButtons.get_global_rect().has_point(viewport_position)
+		or (_views_menu != null and _views_menu.visible)
+		or (_pollution_panel != null and _pollution_panel.visible and _pollution_panel.get_global_rect().has_point(viewport_position))
+		or (_pollution_legend != null and _pollution_legend.visible and _pollution_legend.get_global_rect().has_point(viewport_position))
 		or (_economy_panel.visible and _economy_panel.get_global_rect().has_point(viewport_position))
 		or (_laws_panel.visible and _laws_panel.get_global_rect().has_point(viewport_position))
 		or (_help_panel.visible and _help_panel.get_global_rect().has_point(viewport_position))
@@ -1157,13 +1224,13 @@ func _update_development_row(row_name: String, count: int, total: int) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not $BuildControls/Content.visible or $BuildMenuIdleTimer.is_stopped():
+	if not $BuildControls/Stack/Content.visible or $BuildMenuIdleTimer.is_stopped():
 		return
 	if event is InputEventMouseButton and $BuildControls.get_global_rect().has_point(event.position):
 		$BuildMenuIdleTimer.start()
 	elif event.is_action_pressed("ui_accept") or event.is_action_pressed("ui_focus_next") or event.is_action_pressed("ui_focus_prev"):
 		var focused := get_viewport().gui_get_focus_owner()
-		if focused != null and $BuildControls/Content.is_ancestor_of(focused):
+		if focused != null and $BuildControls/Stack/Content.is_ancestor_of(focused):
 			$BuildMenuIdleTimer.start()
 
 
@@ -1171,12 +1238,12 @@ func set_construction_mode_active(active: bool) -> void:
 	_construction_mode_active = active
 	if active:
 		$BuildMenuIdleTimer.stop()
-	elif $BuildControls/Content.visible:
+	elif $BuildControls/Stack/Content.visible:
 		$BuildMenuIdleTimer.start()
 
 
 func _open_build_menu() -> void:
-	var had_focus: bool = $BuildControls/ConstructionButton.has_focus()
+	var had_focus: bool = $BuildControls/Stack/Actions/ConstructionButton.has_focus()
 	_set_build_menu_expanded(true)
 	if not _construction_mode_active:
 		$BuildMenuIdleTimer.start()
@@ -1187,21 +1254,21 @@ func _open_build_menu() -> void:
 func _collapse_build_menu() -> void:
 	$BuildMenuIdleTimer.stop()
 	var focused := get_viewport().gui_get_focus_owner()
-	var had_focus: bool = focused != null and $BuildControls/Content.is_ancestor_of(focused)
+	var had_focus: bool = focused != null and $BuildControls/Stack/Content.is_ancestor_of(focused)
 	_set_build_menu_expanded(false)
 	if had_focus:
-		$BuildControls/ConstructionButton.grab_focus()
+		$BuildControls/Stack/Actions/ConstructionButton.grab_focus()
 
 
 func _set_build_menu_expanded(expanded: bool) -> void:
-	$BuildControls/Content.visible = expanded
-	$BuildControls/ConstructionButton.visible = not expanded
+	$BuildControls/Stack/Content.visible = expanded
+	$BuildControls/Stack/Actions/ConstructionButton.visible = not expanded
 	_resize_build_menu()
 
 
 func _resize_build_menu() -> void:
 	var panel: PanelContainer = $BuildControls
-	panel.custom_minimum_size.x = minf(760.0, get_viewport().get_visible_rect().size.x - 32.0) if $BuildControls/Content.visible else 0.0
+	panel.custom_minimum_size.x = minf(760.0, get_viewport().get_visible_rect().size.x - 32.0) if $BuildControls/Stack/Content.visible else 0.0
 	panel.reset_size()
 
 
