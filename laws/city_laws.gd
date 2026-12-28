@@ -12,6 +12,9 @@ const RETIREMENT_AGE := "retirement_age"
 const MEN_WORK_BAN := "men_work_ban"
 const WOMEN_WORK_BAN := "women_work_ban"
 const ARRIVAL_SEX_RESTRICTION := "arrival_sex_restriction"
+const DAILY_ARRIVAL_QUOTA := "daily_arrival_quota"
+const WELCOME_BONUS := "welcome_bonus"
+const ARRIVAL_CONFISCATION := "arrival_confiscation"
 const PUBLIC_PENSION := "public_pension"
 const CHILD_ALLOWANCE := "child_allowance"
 const UNEMPLOYMENT_BENEFIT := "unemployment_benefit"
@@ -31,6 +34,8 @@ const DEATH_PENALTY := "death_penalty"
 const LEGACY_POLICE_FUNDING := "police_funding"
 const POLICE_PATROL_QUOTA := "police_patrol_quota"
 const POLICE_WAGE := "police_wage"
+const GOVERNOR_HOUSE_BALANCE := "governor_house"
+const PRISON_WAGES_BALANCE := "prison_wages"
 const FUNERAL_WAGE := "funeral_wage"
 const DEFAULT_FUNERAL_WAGE := 5 * Currency.UNIT
 const DEFAULT_POLICE_PATROL_QUOTA := 2
@@ -65,7 +70,11 @@ const BALANCE_LABELS := {
 	UNEMPLOYMENT_BENEFIT: "Prestaciones por desempleo",
 	UNIVERSAL_BASIC_INCOME: "Renta básica universal",
 	POLICE_WAGE: "Sueldos de la policía",
+	GOVERNOR_HOUSE_BALANCE: "Casa del gobernador",
+	PRISON_WAGES_BALANCE: "Sueldos de cárceles",
 	FUNERAL_WAGE: "Sueldos funerarios",
+	WELCOME_BONUS: "Bonos de acogida",
+	ARRIVAL_CONFISCATION: "Expropiación en frontera",
 }
 const CATALOG := {
 	THEFT_PENALTY: {
@@ -195,6 +204,21 @@ const CATALOG := {
 		"description": "En las nuevas llegadas solo se admiten personas del sexo seleccionado; se rechaza la familia si no queda un adulto admitido. Quienes ya están en camino terminan de entrar.",
 		"min": SEX_MAN, "max": SEX_WOMAN, "step": 1, "format": "%d", "initial": null, "proposal": SEX_MAN,
 		"options": {SEX_MAN: "Solo hombres", SEX_WOMAN: "Solo mujeres"},
+	},
+	DAILY_ARRIVAL_QUOTA: {
+		"scope": "population", "title": "Cupo diario de entrada",
+		"description": "Máximo de personas admitidas por día. La familia entra junta si cabe en el cupo. Una reserva cancelada el mismo día libera su cupo.",
+		"min": 0, "max": 100, "step": 1, "format": "%d personas/día", "initial": null, "proposal": 10,
+	},
+	WELCOME_BONUS: {
+		"scope": "population", "title": "Bono de acogida",
+		"description": "Pago único del ayuntamiento a cada familia del exterior cuando se instala en su vivienda.",
+		"min": 0, "max": 100 * Currency.UNIT, "step": 1, "format": "currency", "initial": null, "proposal": 10 * Currency.UNIT,
+	},
+	ARRIVAL_CONFISCATION: {
+		"scope": "population", "title": "Expropiación en frontera",
+		"description": "Al admitir a una nueva familia, el ayuntamiento recibe todo el dinero que trae. El bono de acogida se liquida aparte al instalarse.",
+		"min": 1, "max": 1, "step": 1, "format": "Expropiación activa", "initial": null,
 	},
 	BIRTH_CONTROL: {
 		"scope": "population",

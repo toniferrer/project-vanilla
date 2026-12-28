@@ -80,6 +80,7 @@ static func capture_entities(
 			members.append(state)
 		arrivals.append({
 			"home": indices[arrival.home], "slot": arrival.slot,
+			"admission_day": arrival.admission_day,
 			"family_id": arrival.family.save_id, "balance": arrival.family.balance, "members": members,
 		})
 	var frequent_visits := routes.save_frequent_visits(SaveGames, indices, route_ids)

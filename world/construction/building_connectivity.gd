@@ -60,15 +60,15 @@ static func edge_neighbors(footprints: Dictionary[Building, Rect2], cell_size: f
 
 
 static func adjacent_entrances(
-	footprint: Rect2, kind: Building.Kind, corner: Vector2, building_entrances: Dictionary[Building, Building]
+	footprint: Rect2, kind: Building.Kind, building_entrances: Dictionary[Building, Building]
 ) -> Array[Building]:
 	var entrances: Array[Building] = []
-	if kind == Building.Kind.LOW_DENSITY_RESIDENTIAL or kind == Building.Kind.HIGH_DENSITY_RESIDENTIAL:
+	if Building.is_independent_module(kind):
 		return entrances
 	for tile: Building in building_entrances:
 		if tile.kind() != kind:
 			continue
-		var occupied := Rect2(tile.position + corner, footprint.size)
+		var occupied := Building.module_footprint(tile.position, tile.kind())
 		if Building.shares_edge(footprint, occupied):
 			var entrance: Building = building_entrances[tile]
 			if not entrances.has(entrance):
@@ -77,15 +77,15 @@ static func adjacent_entrances(
 
 
 static func entrance_to_keep(
-	entrances: Array[Building], footprint: Rect2, location: Vector2, kind: Building.Kind, turns: int, corner: Vector2,
+	entrances: Array[Building], footprint: Rect2, location: Vector2, kind: Building.Kind, turns: int,
 	prefer_module_entrance: bool, building_entrances: Dictionary[Building, Building]
 ) -> Building:
 	if not entrances.is_empty():
-		var module_access := Routes.access_area(location, turns)
+		var module_access := Routes.access_area(location, turns, footprint.size.x * 0.5)
 		for tile: Building in building_entrances:
 			if tile.kind() != kind:
 				continue
-			var occupied := Rect2(tile.position + corner, footprint.size)
+			var occupied := Building.module_footprint(tile.position, tile.kind())
 			if module_access.intersects(occupied) and Building.shares_edge(footprint, occupied):
 				return building_entrances[tile]
 	if prefer_module_entrance:

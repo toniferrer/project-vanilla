@@ -24,7 +24,6 @@ const MODELS := {
 	Building.Kind.SECURITY_LIGHT: preload("res://buildings/security_light_isometric/building.tscn"),
 	Building.Kind.SECURITY_CAMERA: preload("res://buildings/security_camera_isometric/building.tscn"),
 }
-const INDUSTRIAL_ANIMATED := preload("res://buildings/industrial_isometric/animated.tscn")
 # Variantes visuales adicionales por tipo de módulo. La vivienda unifamiliar
 # sortea entre el modelo original, el modelo con seto perimetral y la casa en L
 # con garaje. El edificio residencial sortea entre el modelo original y estas
@@ -55,14 +54,12 @@ class ModelViews:
 	var textures: Array[Texture2D] = []
 	var night_textures: Array[Texture2D] = []
 	var offsets: Array[Vector2] = []
-	var animation_frames: Array = []
-	var animation_offsets: Array[Vector2] = []
-	var animation_fps := 6.0
 	var sprite_scale: Vector2
 
 
 class PedestrianOccluder:
 	var feet_area: Rect2
+	var footprint: Rect2
 	var depth: float
 
 
@@ -74,9 +71,6 @@ var _pedestrian_occluders: Dictionary[Building, PedestrianOccluder] = {}
 var _pedestrian_occlusion_cells: Dictionary[Vector2i, Array] = {}
 var _pedestrian_texture_bounds: Dictionary[Texture2D, Rect2] = {}
 var _night_occupied: Dictionary[Building, bool] = {}
-var _industrial_active: Dictionary[Building, bool] = {}
-var _animation_time := 0.0
-var _animation_frame := 0
 var _preview: Array[Sprite2D] = []
 var _demolition_targets: Array[Sprite2D] = []
 var _build_mode_dim := false
@@ -113,7 +107,7 @@ func _ready() -> void:
 		var model := scene.instantiate()
 		var diamond: Vector2 = model.get_meta(&"tile_diamond_pixels")
 		var security_module := Building.is_security_module(kind)
-		var size := Building.SECURITY_MODULE_SIZE if security_module else Building.MODULE_SIZE
+		var size := Building.module_size(kind)
 		var view_names := SECURITY_VIEWS if security_module else VIEW_NAMES
 		var sprite_scale := Camera.PROJECTION.x.x * size * 2.0 / diamond.x
 		var variants: Array = [_read_views(model, view_names, sprite_scale)]
@@ -125,10 +119,6 @@ func _ready() -> void:
 			variants.append(_read_views(variant, view_names, variant_scale))
 			variant.free()
 		_models[kind] = variants
-		if kind == Building.Kind.INDUSTRIAL:
-			var animated := INDUSTRIAL_ANIMATED.instantiate()
-			_read_animation(animated, view_names, variants[0])
-			animated.free()
 	var tree := PARK_TREE.instantiate()
 	var pixels_per_meter: float = tree.get_meta(&"reference_pixels_per_meter")
 	_tree_views = _read_views(tree, PARK_TREE_VIEWS, Park.SIZE.x / PARK_TILE_METERS / pixels_per_meter)
@@ -139,60 +129,6 @@ func _ready() -> void:
 	tree_b.free()
 	_park_trees.y_sort_enabled = true
 	add_child(_park_trees)
-
-
-func _process(delta: float) -> void:
-	if _industrial_active.is_empty():
-		return
-	_animation_time += delta
-	var variants: Array = _models.get(Building.Kind.INDUSTRIAL, [])
-	if variants.is_empty():
-		return
-	var views: ModelViews = variants[0]
-	if views.animation_frames.is_empty():
-		return
-	var frame_count: int = views.animation_frames[0].size()
-	var frame := floori(_animation_time * views.animation_fps) % frame_count
-	if frame == _animation_frame:
-		return
-	_animation_frame = frame
-	for module: Building in _industrial_active:
-		if _industrial_active[module] and _modules.has(module):
-			update_module(module)
-
-
-func _read_animation(model: Node, view_names: Array, views: ModelViews) -> void:
-	var diamond: Vector2 = model.get_meta(&"tile_diamond_pixels")
-	var animated_scale := Camera.PROJECTION.x.x * Building.MODULE_SIZE * 2.0 / diamond.x
-	if not is_equal_approx(animated_scale, views.sprite_scale.x):
-		push_error("La animación industrial y el modelo estático deben compartir escala")
-		return
-	var frames_by_view: Array = []
-	var offsets: Array[Vector2] = []
-	var fps := -1.0
-	var frame_count := -1
-	for view_name in view_names:
-		var view := model.get_node_or_null(NodePath(view_name)) as AnimatedSprite2D
-		if view == null or view.sprite_frames == null or not view.sprite_frames.has_animation(&"default"):
-			return
-		var frames := view.sprite_frames
-		var count := frames.get_frame_count(&"default")
-		var view_fps := frames.get_animation_speed(&"default")
-		if count <= 0 or (frame_count >= 0 and count != frame_count):
-			return
-		if fps >= 0.0 and not is_equal_approx(fps, view_fps):
-			return
-		frame_count = count
-		fps = view_fps
-		var textures: Array[Texture2D] = []
-		for index in count:
-			textures.append(frames.get_frame_texture(&"default", index))
-		frames_by_view.append(textures)
-		offsets.append(view.offset)
-	if frames_by_view.size() == views.textures.size():
-		views.animation_frames = frames_by_view
-		views.animation_offsets = offsets
-		views.animation_fps = fps
 
 
 func _read_views(model: Node, view_names: Array, sprite_scale: float) -> ModelViews:
@@ -351,9 +287,8 @@ func set_module_night_occupied(module: Building, occupied: bool) -> void:
 
 
 func set_module_industrial_active(module: Building, active: bool) -> void:
-	if not _modules.has(module) or _industrial_active.get(module, false) == active:
+	if not _modules.has(module) or _night_occupied.get(module, false) == active:
 		return
-	_industrial_active[module] = active
 	# La ocupación del servicio industrial también indica si hay personas dentro
 	# para seleccionar la textura nocturna sin esperar al refresco periódico.
 	_night_occupied[module] = active
@@ -388,17 +323,14 @@ func _add_contact_shadow(sprite: Sprite2D, projected_size: Vector2, offset_y: fl
 func update_module(module: Building) -> void:
 	if _modules.has(module):
 		var use_night: bool = _night and _night_occupied.get(module, false)
-		var use_animation: bool = module.kind() == Building.Kind.INDUSTRIAL \
-			and _industrial_active.get(module, false) and not use_night
 		_set_view(_modules[module], _views_for(module.kind(), module.variant),
-			module.global_position, module.entrance_turns, use_night, use_animation)
-		_update_pedestrian_occluder(module, _modules[module], use_animation)
+			module.global_position, module.entrance_turns, use_night)
+		_update_pedestrian_occluder(module, _modules[module])
 
 
 func remove_module(module: Building) -> void:
 	var sprite: Sprite2D = _modules.get(module)
 	_night_occupied.erase(module)
-	_industrial_active.erase(module)
 	if sprite != null:
 		_remove_pedestrian_occluder(module)
 		_modules.erase(module)
@@ -407,35 +339,40 @@ func remove_module(module: Building) -> void:
 		sprite.queue_free()
 
 
-func pedestrian_foreground_depth(feet: Vector2) -> float:
-	var candidates: Variant = _pedestrian_occlusion_cells.get(_pedestrian_occlusion_cell(feet))
+func pedestrian_foreground_depth(feet: Vector2, projected_feet: Vector2) -> float:
+	var candidates: Variant = _pedestrian_occlusion_cells.get(_pedestrian_occlusion_cell(projected_feet))
 	var depth := -INF
 	if candidates != null:
 		for occluder: PedestrianOccluder in candidates:
-			if occluder.depth > depth and occluder.depth < feet.y and occluder.feet_area.has_point(feet):
+			if occluder.depth <= depth or not occluder.feet_area.has_point(projected_feet):
+				continue
+			# En el suelo, +X y +Y son las dos fachadas que miran a la cámara.
+			var front := occluder.footprint.end
+			if feet.x >= front.x or feet.y >= front.y:
 				depth = occluder.depth
 	return depth
 
 
-func _update_pedestrian_occluder(module: Building, sprite: Sprite2D, animated: bool) -> void:
+func _update_pedestrian_occluder(module: Building, sprite: Sprite2D) -> void:
 	var rect := sprite.get_rect()
-	if not animated:
-		if not _pedestrian_texture_bounds.has(sprite.texture):
-			var image := sprite.texture.get_image()
-			var used := image.get_used_rect() if image != null and not image.is_compressed() else Rect2i()
-			_pedestrian_texture_bounds[sprite.texture] = Rect2(used) if used.has_area() else Rect2(Vector2.ZERO, rect.size)
-		var opaque := _pedestrian_texture_bounds[sprite.texture]
-		rect = Rect2(rect.position + opaque.position, opaque.size)
+	if not _pedestrian_texture_bounds.has(sprite.texture):
+		var image := sprite.texture.get_image()
+		var used := image.get_used_rect() if image != null and not image.is_compressed() else Rect2i()
+		_pedestrian_texture_bounds[sprite.texture] = Rect2(used) if used.has_area() else Rect2(Vector2.ZERO, rect.size)
+	var opaque := _pedestrian_texture_bounds[sprite.texture]
+	rect = Rect2(rect.position + opaque.position, opaque.size)
 	var area := sprite.transform * rect
 	# Indexa dónde pueden estar los pies para que el cuerpo se cruce con el sprite.
 	area.position -= Vector2(PEDESTRIAN_HALF_WIDTH, PEDESTRIAN_BOTTOM)
 	area.size += Vector2(2.0 * PEDESTRIAN_HALF_WIDTH, PEDESTRIAN_TOP + PEDESTRIAN_BOTTOM)
+	var footprint := Building.module_footprint(module.global_position, module.kind())
 	var previous: PedestrianOccluder = _pedestrian_occluders.get(module)
-	if previous != null and previous.feet_area == area and previous.depth == sprite.position.y:
+	if previous != null and previous.feet_area == area and previous.footprint == footprint:
 		return
 	_remove_pedestrian_occluder(module)
 	var occluder := PedestrianOccluder.new()
 	occluder.feet_area = area
+	occluder.footprint = footprint
 	occluder.depth = sprite.position.y
 	_pedestrian_occluders[module] = occluder
 	var first := _pedestrian_occlusion_cell(area.position)
@@ -556,7 +493,7 @@ func _new_sprite() -> Sprite2D:
 	return sprite
 
 
-func _set_view(sprite: Sprite2D, model: ModelViews, location: Vector2, turns: int, night := false, animated := false) -> void:
+func _set_view(sprite: Sprite2D, model: ModelViews, location: Vector2, turns: int, night := false) -> void:
 	var view := posmod(turns, model.textures.size())
 	sprite.position = Camera.PROJECTION * location
 	if sprite.scale != model.sprite_scale and sprite.get_child_count() > 0:
@@ -567,7 +504,3 @@ func _set_view(sprite: Sprite2D, model: ModelViews, location: Vector2, turns: in
 	sprite.scale = model.sprite_scale
 	sprite.texture = model.night_textures[view] if night and not model.night_textures.is_empty() else model.textures[view]
 	sprite.offset = model.offsets[view]
-	if animated and not model.animation_frames.is_empty():
-		var frames: Array = model.animation_frames[view]
-		sprite.texture = frames[posmod(_animation_frame, frames.size())]
-		sprite.offset = model.animation_offsets[view]

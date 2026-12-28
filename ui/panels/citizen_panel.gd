@@ -75,6 +75,7 @@ func refresh() -> void:
 	var age := "1 año" if _citizen.age == 1 else "%d años" % _citizen.age
 	_update_text(%CitizenName, "%s · %s" % [_citizen.full_name, age])
 	_update_text(%CitizenSex, "Sexo: %s" % ("Mujer" if _citizen.sex == Inhabitant.Sex.WOMAN else "Hombre"))
+	_update_text(%CitizenOrigin, _origin_text())
 	_update_text(%CitizenActivity, _activity_text())
 	var execution_status: String = _execution_status.call(_citizen)
 	%ExecuteResident.disabled = not execution_status.is_empty()
@@ -88,6 +89,15 @@ func refresh() -> void:
 	_refresh_household()
 	_refresh_record()
 	_fit_panel.call_deferred()
+
+
+func _origin_text() -> String:
+	match _citizen.origin:
+		Inhabitant.Origin.NATIVE:
+			return "Origen: Nació en la ciudad"
+		Inhabitant.Origin.OUTSIDE:
+			return "Origen: Llegó del exterior"
+	return "Origen: Desconocido"
 
 
 func _valid_citizen() -> bool:

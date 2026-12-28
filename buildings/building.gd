@@ -11,6 +11,7 @@ const HIGH_DENSITY_CONSTRUCTION_COST := 250 * Currency.UNIT
 const MEDIUM_DENSITY_MIN_POPULATION := 200
 const HIGH_DENSITY_MIN_POPULATION := 500
 const MODULE_SIZE := 48.0
+const PRISON_MODULE_SIZE := 3.0 * MODULE_SIZE
 const SECURITY_MODULE_SIZE := 12.0
 
 # Los valores coinciden con los identificadores de las partidas guardadas.
@@ -65,12 +66,22 @@ static func is_residential(building_kind: Kind) -> bool:
 	return building_kind in [Kind.RESIDENTIAL, Kind.LOW_DENSITY_RESIDENTIAL, Kind.HIGH_DENSITY_RESIDENTIAL]
 
 
+static func is_independent_module(building_kind: Kind) -> bool:
+	return is_residential(building_kind) or building_kind == Kind.INDUSTRIAL
+
+
 static func is_security_module(building_kind: Kind) -> bool:
 	return building_kind in [Kind.SECURITY_CAMERA, Kind.SECURITY_FENCE, Kind.SECURITY_LIGHT]
 
 
+static func module_size(building_kind: Kind) -> float:
+	if building_kind == Kind.PRISON:
+		return PRISON_MODULE_SIZE
+	return SECURITY_MODULE_SIZE if is_security_module(building_kind) else MODULE_SIZE
+
+
 static func module_footprint(center: Vector2, building_kind: Kind) -> Rect2:
-	var size := Vector2.ONE * (SECURITY_MODULE_SIZE if is_security_module(building_kind) else MODULE_SIZE)
+	var size := Vector2.ONE * module_size(building_kind)
 	return Rect2(center - size * 0.5, size)
 
 
@@ -102,11 +113,17 @@ static func employment_schedule(building_kind: Kind) -> Array[int]:
 			return COMMERCIAL_SHIFTS
 		Kind.INDUSTRIAL, Kind.POLICE_STATION, Kind.CEMETERY:
 			return CONTINUOUS_SHIFTS
+		Kind.GOVERNMENT_HOUSE, Kind.PRISON:
+			return [480]
 	return []
 
 
 func employment_shift_count() -> int:
 	return maxi(1, employment_schedule(kind()).size())
+
+
+func has_scheduled_work() -> bool:
+	return not employment_schedule(kind()).is_empty()
 
 
 func work_shift_start(shift: int) -> int:
@@ -148,6 +165,10 @@ func group_occupancy() -> int:
 func set_entrance_turns(turns: int) -> void:
 	entrance_turns = turns
 	$Entrance.rotation = turns * PI / 2.0
+	if kind() == Kind.PRISON:
+		var ratio := PRISON_MODULE_SIZE / MODULE_SIZE
+		$Entrance.scale = Vector2.ONE / ratio
+		$Entrance.position = Vector2.RIGHT.rotated($Entrance.rotation) * (PRISON_MODULE_SIZE - MODULE_SIZE) / (2.0 * ratio)
 
 
 func set_entrance(entrance: Polygon2D) -> void:

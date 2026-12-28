@@ -396,6 +396,42 @@ theme_override_styles/normal = SubResource("WastelandInput")
 theme_override_styles/focus = SubResource("WastelandInputFocus")
 max_length = 48
 
+[node name="GovernorNameCaption" type="Label" parent="PageScroll/PageMargin/PageVBox/Center/Layout/MenuHolder/MenuPanel/MenuMargin/Options"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_colors/font_color = Color(0.898, 0.663, 0.235, 1)
+text = "NOMBRE DEL GOBERNADOR"
+
+[node name="GovernorName" type="LineEdit" parent="PageScroll/PageMargin/PageVBox/Center/Layout/MenuHolder/MenuPanel/MenuMargin/Options"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_colors/font_color = Color(0.902, 0.871, 0.784, 1)
+theme_override_colors/caret_color = Color(0.898, 0.663, 0.235, 1)
+theme_override_styles/normal = SubResource("WastelandInput")
+theme_override_styles/focus = SubResource("WastelandInputFocus")
+max_length = 48
+
+[node name="GovernorSexCaption" type="Label" parent="PageScroll/PageMargin/PageVBox/Center/Layout/MenuHolder/MenuPanel/MenuMargin/Options"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_colors/font_color = Color(0.898, 0.663, 0.235, 1)
+text = "SEXO DEL GOBERNADOR"
+
+[node name="GovernorSex" type="OptionButton" parent="PageScroll/PageMargin/PageVBox/Center/Layout/MenuHolder/MenuPanel/MenuMargin/Options"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"GlassOptionButton"
+item_count = 1
+selected = 0
+popup/item_0/text = "Selecciona una opción"
+popup/item_0/id = 2
+popup/item_0/disabled = true
+
 [node name="SlotsScroll" type="ScrollContainer" parent="PageScroll/PageMargin/PageVBox/Center/Layout/MenuHolder/MenuPanel/MenuMargin/Options" unique_id=1157325082]
 unique_name_in_owner = true
 visible = false

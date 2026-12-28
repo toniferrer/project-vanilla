@@ -37,6 +37,9 @@ var _upgrade_rows: Dictionary[String, Button] = {}
 var _prison_panel: VBoxContainer
 var _work_shifts: VBoxContainer
 var _funeral_details: Label
+var _governor_details: Label
+var _governor_button: Button
+var _governor: Building.Inhabitant
 var _shift_buttons: Array[Button] = []
 var _shift_rosters: Array[Label] = []
 var _business_toggles: Array[Button] = []
@@ -63,6 +66,16 @@ func _ready() -> void:
 	%ResidentsToggle.toggled.connect(_on_residents_toggled)
 	%UpgradeHousing.pressed.connect(housing_upgrade_requested.emit)
 	%ResidentList.meta_clicked.connect(_on_resident_clicked)
+	%EmployeesToggle.toggled.connect(func(expanded: bool) -> void:
+		%EmployeeSettings.visible = expanded
+		%EmployeesToggle.text = "▾ Empleados" if expanded else "▸ Empleados"
+		_fit_building_panel.call_deferred())
+	%StaffCount.value_changed.connect(func(value: float) -> void:
+		if _city != null and %GovernorEmployees.visible:
+			_city.set_governor_staff(roundi(value)))
+	%StaffWage.value_changed.connect(func(value: float) -> void:
+		if _city != null and %GovernorEmployees.visible:
+			_city.set_governor_wage(roundi(value * Currency.UNIT)))
 	get_viewport().size_changed.connect(_fit_building_panel)
 	for section in _business_summaries.size():
 		var card := PanelContainer.new()
@@ -114,6 +127,16 @@ func _ready() -> void:
 	_funeral_details = Label.new()
 	_funeral_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.add_child(_funeral_details)
+	_governor_details = Label.new()
+	_governor_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_child(_governor_details)
+	_governor_button = Button.new()
+	_governor_button.text = "Inspeccionar gobernador"
+	_governor_button.pressed.connect(func() -> void:
+		if _city != null and is_instance_valid(_governor):
+			_city._ui.open_citizen_panel(_governor)
+	)
+	body.add_child(_governor_button)
 	_security_toggle = Button.new()
 	_security_toggle.toggle_mode = true
 	_security_toggle.text = "▸ Seguridad"
@@ -143,6 +166,7 @@ func _ready() -> void:
 func open(family: Building.Inhabitant.Family = null) -> void:
 	_selected_family = family
 	_security_toggle.button_pressed = false
+	%EmployeesToggle.button_pressed = false
 	for toggle in _shift_buttons:
 		toggle.button_pressed = false
 	for toggle in _business_toggles:
@@ -232,6 +256,25 @@ func update_details(building: Building, rent_rate: int, wage: int, housing_upgra
 	_security_toggle.visible = not is_cemetery
 	_security_content.visible = not is_cemetery and _security_toggle.button_pressed
 	_funeral_details.visible = is_cemetery and _city != null
+	_governor = building.get("governor") if kind == Building.Kind.GOVERNMENT_HOUSE else null
+	_governor_details.visible = is_instance_valid(_governor)
+	_governor_button.visible = _governor_details.visible
+	%GovernorEmployees.visible = _governor_details.visible and _city != null
+	if %GovernorEmployees.visible:
+		var limit: int = _city.governor_staff_limit()
+		if %StaffCount.max_value != limit:
+			%StaffCount.set_block_signals(true)
+			%StaffCount.max_value = limit
+			%StaffCount.set_block_signals(false)
+		%StaffCount.set_value_no_signal(building.group_job_capacity())
+		%StaffCount.editable = limit > 0
+		%StaffLabel.text = "Puestos de trabajo · Máximo %d" % limit
+		%StaffWage.set_value_no_signal(float(wage) / Currency.UNIT)
+	if _governor_details.visible:
+		_governor_details.text = "%s\nSalud %d / 100 · Energía %d / 100\nDespensa: %d raciones · %s" % [
+			_governor.full_name, _governor.health, roundi(_governor.energy), building.get("food_stock"),
+			"Ha comido hoy" if _governor.has_eaten_today() else "Aún no ha comido",
+		]
 	if is_residential and _city != null:
 		used = _city._family_count(building)
 	elif _funeral_details.visible:
@@ -264,7 +307,7 @@ func update_details(building: Building, rent_rate: int, wage: int, housing_upgra
 		_update_commerce_details(building, rent_rate, wage)
 	_prison_panel.visible = kind == Building.Kind.PRISON
 	if _prison_panel.visible and _city != null:
-		_prison_panel.refresh(building, _city._crime.imprisoned)
+		_prison_panel.refresh(building, _city, wage)
 	_update_security(building)
 	_fit_building_panel.call_deferred()
 
@@ -300,6 +343,8 @@ func _update_work_shifts(building: Building, employment: Building.ServiceQueue) 
 				status = "Atendiendo un aviso"
 			elif is_station and _city != null and _city._police.is_patrolling(worker):
 				status = "Patrullando"
+		elif building.kind() == Building.Kind.GOVERNMENT_HOUSE and worker.governor_food_errand:
+			status = "Llevando comida" if worker.governor_food_cargo > 0 else "Comprando comida"
 		rosters[shift].append("%s · %s" % [worker.full_name, status])
 	for shift in shift_count:
 		if _shift_buttons[shift].button_pressed:

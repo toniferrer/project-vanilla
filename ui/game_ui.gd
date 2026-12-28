@@ -17,7 +17,7 @@ signal building_residents_requested
 signal citizen_changed(citizen: Building.Inhabitant)
 signal citizen_building_requested(building: Building, family: Building.Inhabitant.Family)
 signal negative_family_selected(family: Building.Inhabitant.Family)
-signal stock_warning_activated(shop: Building)
+signal building_warning_activated(building: Building)
 
 const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const BalancesPanel := preload("res://ui/panels/balances_panel.gd")
@@ -26,8 +26,15 @@ const TramPanel := preload("res://ui/panels/tram_panel.gd")
 const TramLine := preload("res://world/transport/tram_line.gd")
 const Currency := preload("res://world/economy/currency.gd")
 const Building := preload("res://buildings/building.gd")
+const Origin := Building.Inhabitant.Origin
+const POPULATION_ORIGINS := {
+	Origin.NATIVE: "Nacidos en la ciudad",
+	Origin.OUTSIDE: "Llegados del exterior",
+	Origin.UNKNOWN: "Origen desconocido",
+}
 const Park := preload("res://buildings/park.gd")
 const CityLaws := preload("res://laws/city_laws.gd")
+const ExternalConnection := preload("res://world/external_connection.gd")
 const LawsPanel := preload("res://laws/laws_panel.gd")
 const HelpPanel := preload("res://ui/panels/help_panel.gd")
 const CityEconomy := preload("res://world/economy/city_economy.gd")
@@ -89,6 +96,7 @@ var _displayed_minute := -1
 var _simulation_minute := -1
 var _has_central_bank := false
 var _has_government_house := false
+var _read_governor: Callable
 var _population := 0
 var _security_panel: PanelContainer
 var _security_legend: PanelContainer
@@ -104,6 +112,7 @@ var _current_view: ViewMode = ViewMode.NONE
 
 var _negative_family_count := 0
 var _negative_families: Array[Dictionary] = []
+var _governor_defeat := false
 
 @onready var _hud: HBoxContainer = $HUD
 @onready var _wealth_stat: RichTextLabel = %WealthStat
@@ -119,11 +128,13 @@ var _negative_families: Array[Dictionary] = []
 @onready var _clock: Label = %Clock
 @onready var _game_speed: OptionButton = %GameSpeed
 @onready var _tram_panel: TramPanel = $TramPanel
+@onready var _exterior_panel: PanelContainer = $ExteriorPanel
 @onready var _building_panel: BuildingPanel = $BuildingPanel
 @onready var _citizen_panel: CitizenPanel = $CitizenPanel
 
 
 func _ready() -> void:
+	%CloseExterior.pressed.connect(_exterior_panel.hide)
 	%SessionButton.pressed.connect(_open_session_menu)
 	_game_speed.item_selected.connect(_on_game_speed_selected)
 	%PauseSimulation.toggled.connect(_on_simulation_pause_toggled)
@@ -146,21 +157,26 @@ func _ready() -> void:
 	_building_panel.resident_selected.connect(open_citizen_panel)
 	_citizen_panel.citizen_changed.connect(citizen_changed.emit)
 	_citizen_panel.building_requested.connect(citizen_building_requested.emit)
-	$Notifications.stock_warning_activated.connect(stock_warning_activated.emit)
+	$Notifications.building_warning_activated.connect(building_warning_activated.emit)
 	%PopulationContent.minimum_size_changed.connect(
 		_position_hud_popover.bind(1), CONNECT_DEFERRED
 	)
 	%BirthToggle.toggled.connect(_toggle_birth_factors)
 	%PopulationAgeToggle.toggled.connect(_toggle_population_ages)
+	%PopulationOriginToggle.toggled.connect(_toggle_population_origins)
 	%NegativeBalancesToggle.toggled.connect(_toggle_negative_families)
 	_laws_panel.close_requested.connect(close_laws)
+	_laws_panel.governor_requested.connect(_open_governor)
 	for caption in ["Vivienda", "Comida", "Saldo", "Bienestar", "Empleo"]:
 		_add_population_stat(%BirthFactors, caption)
 	for caption in ["Menores de 5 años", "De 5 a 13 años", "De 14 a 17 años",
 			"De 18 a 67 años", "Mayores de 67 años"]:
 		_add_population_stat(%PopulationAges, caption)
+	for caption: String in POPULATION_ORIGINS.values():
+		_add_population_stat(%PopulationOrigins, caption)
 	update_demography(2.0, PackedFloat32Array([0, 0, 0, 0, 0]), 0)
 	update_population_age_counts(PackedInt32Array([0, 0, 0, 0, 0]))
+	update_population_origin_counts({})
 	update_average_wealth(0.0)
 	for index in _hud_buttons.size():
 		_hud_buttons[index].toggled.connect(_toggle_hud_popover.bind(index))
@@ -189,8 +205,8 @@ func _make_swatch(color: Color) -> ImageTexture:
 	return ImageTexture.create_from_image(image)
 
 
-func update_city_notifications(stock_warnings: Array[Dictionary]) -> void:
-	$Notifications.update_city_warnings(stock_warnings)
+func update_city_notifications(warnings: Array[Dictionary]) -> void:
+	$Notifications.update_city_warnings(warnings)
 
 
 func show_crime_approach(crime_type: int, minute: int, destination: Vector2) -> void:
@@ -446,6 +462,14 @@ func update_population_age_counts(counts: PackedInt32Array) -> void:
 		value.text = Currency.format_whole(counts[age_index])
 
 
+func update_population_origin_counts(counts: Dictionary[Origin, int]) -> void:
+	var row := 0
+	for origin: Origin in POPULATION_ORIGINS:
+		var value: Label = %PopulationOrigins.get_child(row).get_child(1)
+		value.text = Currency.format_whole(counts.get(origin, 0))
+		row += 1
+
+
 func _add_population_stat(container: VBoxContainer, caption: String) -> void:
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -553,6 +577,12 @@ func _toggle_birth_factors(expanded: bool) -> void:
 func _toggle_population_ages(expanded: bool) -> void:
 	%PopulationAgeToggle.text = "▾ Ver por edades" if expanded else "▸ Ver por edades"
 	%AgeDetails.visible = expanded
+	_position_hud_popover.call_deferred(1)
+
+
+func _toggle_population_origins(expanded: bool) -> void:
+	%PopulationOriginToggle.text = "▾ Ver por origen" if expanded else "▸ Ver por origen"
+	%OriginDetails.visible = expanded
 	_position_hud_popover.call_deferred(1)
 
 
@@ -790,7 +820,8 @@ func _hud_card_rect(index: int) -> Rect2:
 	return card.get_global_transform() * Rect2(Vector2.ZERO, card.size)
 
 
-func bind_laws(laws: CityLaws) -> void:
+func bind_laws(laws: CityLaws, read_governor: Callable) -> void:
+	_read_governor = read_governor
 	_laws_panel.bind_laws(laws)
 	_balances_panel.bind_laws(laws)
 
@@ -833,8 +864,21 @@ func open_laws() -> void:
 	close_economy()
 	_close_help()
 	_close_hud_popovers()
-	_laws_panel.open()
+	var governor: Building.Inhabitant = _read_governor.call()
+	_laws_panel.open(governor.full_name if is_instance_valid(governor) else "")
 	%LawsButton.set_pressed_no_signal(true)
+
+
+func _open_governor() -> void:
+	var governor: Building.Inhabitant = _read_governor.call()
+	if is_instance_valid(governor) and not governor.is_queued_for_deletion():
+		_laws_panel.request_close(_close_laws_and_open.bind(_inspect_governor))
+
+
+func _inspect_governor() -> void:
+	var governor: Building.Inhabitant = _read_governor.call()
+	if is_instance_valid(governor) and not governor.is_queued_for_deletion():
+		open_citizen_panel(governor)
 
 
 func close_laws() -> bool:
@@ -899,7 +943,7 @@ func set_government_house_built(built: bool) -> void:
 	if not built:
 		close_laws()
 	%LawsButton.disabled = not built
-	%LawsButton.tooltip_text = "" if built else "Construye la Casa de Gobierno en Gobierno para abrir Leyes."
+	%LawsButton.tooltip_text = "" if built else "Construye la Casa de Gobierno en Gobierno para abrir Gobierno."
 	update_money(_economy.money)
 
 
@@ -918,6 +962,7 @@ func update_daily_balances(transport: int, rent: int, transport_yesterday: int, 
 
 
 func open_tram_panel(line: TramLine) -> void:
+	close_exterior_panel()
 	close_building_panel()
 	_tram_panel.open(line)
 
@@ -931,6 +976,7 @@ func close_tram_panel(line: TramLine = null) -> bool:
 
 
 func open_building_panel(family: Building.Inhabitant.Family = null) -> void:
+	close_exterior_panel()
 	close_tram_panel()
 	if family != null:
 		_close_hud_popovers()
@@ -942,6 +988,7 @@ func close_building_panel() -> bool:
 
 
 func open_citizen_panel(citizen: Building.Inhabitant) -> void:
+	close_exterior_panel()
 	close_building_panel()
 	close_tram_panel()
 	_citizen_panel.open(citizen)
@@ -971,6 +1018,61 @@ func update_building_details(building: Building, rent_rate: int, wage: int, hous
 	_building_panel.update_details(building, rent_rate, wage, housing_upgrade_cost)
 
 
+func open_exterior_panel() -> void:
+	close_building_panel()
+	close_tram_panel()
+	close_citizen_panel()
+	_exterior_panel.show()
+	%CloseExterior.grab_focus()
+
+
+func is_exterior_panel_open() -> bool:
+	return _exterior_panel.visible
+
+
+func close_exterior_panel() -> bool:
+	var was_open := is_exterior_panel_open()
+	_exterior_panel.hide()
+	return was_open
+
+
+func update_exterior_details(profile: Dictionary, laws: CityLaws, admitted: int, families: int) -> void:
+	%ExteriorProfile.text = "%s\nRégimen político · %s" % [profile.name, profile.regime]
+	%ExteriorStability.text = "Estabilidad · %d %%" % profile.stability
+	%ExteriorStabilityMeter.value = profile.stability
+	var change := int(profile.get("stability_change", 0))
+	%ExteriorStabilityChange.visible = change != 0
+	if change != 0:
+		var points := "%+d puntos" % change if absi(change) != 1 else "%+d punto" % change
+		%ExteriorStabilityChange.text = "Último cambio · %s · %s" % [
+			points, ExternalConnection.STABILITY_REASONS[profile.stability_reason],
+		]
+	var suspension: Variant = laws.active_value(CityLaws.SUSPEND_ARRIVALS)
+	var restriction: Variant = laws.active_value(CityLaws.ARRIVAL_SEX_RESTRICTION)
+	var quota: Variant = laws.active_value(CityLaws.DAILY_ARRIVAL_QUOTA)
+	var bonus: Variant = laws.active_value(CityLaws.WELCOME_BONUS)
+	var confiscation: Variant = laws.active_value(CityLaws.ARRIVAL_CONFISCATION)
+	var access := "Permitidas por ley"
+	if suspension != null:
+		access = "Suspendidas"
+	elif quota != null and admitted >= int(quota):
+		access = "Cupo agotado"
+	elif restriction != null:
+		access = "Solo hombres" if restriction == CityLaws.SEX_MAN else "Solo mujeres"
+	var quota_text := "%d admitidas hoy (sin límite)" % admitted
+	if quota != null:
+		quota_text = "%d de %d admitidas · %d plazas libres" % [admitted, int(quota), maxi(0, int(quota) - admitted)]
+	var bonus_text := "Derogado" if bonus == null else "%s por familia" % Currency.format_amount(int(bonus))
+	var confiscation_text := "Derogada" if confiscation == null else "En vigor"
+	%ExteriorAdmissions.text = "\n".join([
+		"Nuevas entradas · " + access,
+		"Cupo diario · " + quota_text,
+		"Familias en camino · %d" % families,
+		"Bono de acogida · " + bonus_text,
+		"Expropiación en frontera · " + confiscation_text,
+	])
+
+
 func covers_pointer(viewport_position: Vector2) -> bool:
 	var badge: Control = %PopulationBadge
 	var badge_position := badge.get_global_transform().affine_inverse() * viewport_position
@@ -995,6 +1097,7 @@ func covers_pointer(viewport_position: Vector2) -> bool:
 		or (_laws_panel.visible and _laws_panel.get_global_rect().has_point(viewport_position))
 		or (_help_panel.visible and _help_panel.get_global_rect().has_point(viewport_position))
 		or (_tram_panel.visible and _tram_panel.get_global_rect().has_point(viewport_position))
+		or (_exterior_panel.visible and _exterior_panel.get_global_rect().has_point(viewport_position))
 		or (_building_panel.visible and _building_panel.get_global_rect().has_point(viewport_position))
 		or (_citizen_panel.visible and _citizen_panel.get_global_rect().has_point(viewport_position))
 		or (_security_panel != null and _security_panel.visible and _security_panel.get_global_rect().has_point(viewport_position))
@@ -1031,7 +1134,7 @@ func update_development_routes(routes: Routes) -> void:
 		population += 1
 		if person._visit != null:
 			continue
-		if person._service_retry_remaining > 0.0:
+		if person.is_retrying_route():
 			retrying += 1
 		if person._movement == Building.Inhabitant.Movement.TRAVELING \
 				and not person._sleeping and not person._is_inside_home() \
@@ -1199,6 +1302,21 @@ func _open_session_menu() -> void:
 	session_menu_changed.emit(true)
 
 
+func show_governor_defeat() -> void:
+	_governor_defeat = true
+	_show_leave_confirmation(true)
+	%SessionTitle.text = "Partida terminada"
+	%SaveAndLeave.hide()
+	%CancelLeave.hide()
+	%DiscardCity.text = "Volver al menú principal"
+	%DiscardCity.focus_next = %DiscardCity.get_path_to(%DiscardCity)
+	%DiscardCity.focus_previous = %DiscardCity.focus_next
+	%SessionOverlay.show()
+	show_session_message("El gobernador ha muerto.")
+	%DiscardCity.grab_focus()
+	session_menu_changed.emit(true)
+
+
 func _close_session_menu() -> void:
 	%SessionOverlay.hide()
 	%SessionButton.grab_focus()
@@ -1231,6 +1349,9 @@ func _show_leave_confirmation(confirming: bool) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _governor_defeat:
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.keycode == KEY_F12 and event.pressed and not event.echo:
 		if not %SessionOverlay.visible:
 			$DevelopmentMode.visible = not $DevelopmentMode.visible
@@ -1242,6 +1363,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if not %SessionOverlay.visible:
 		if _close_help():
+			get_viewport().set_input_as_handled()
+			return
+		if close_exterior_panel():
 			get_viewport().set_input_as_handled()
 			return
 		if _current_view != ViewMode.NONE:

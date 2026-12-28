@@ -99,13 +99,14 @@ static func allowed_upgrades(kind: Building.Kind) -> Array[String]:
 		allowed.append("safe_box")
 	if kind == Building.Kind.CENTRAL_BANK:
 		allowed.append("underground_vault")
-	if kind >= Building.Kind.SECURITY_CAMERA:
+	if kind >= Building.Kind.SECURITY_CAMERA and kind != Building.Kind.GOVERNMENT_HOUSE:
 		allowed.clear()
 	return allowed
 
 
 static func municipal(kind: Building.Kind) -> bool:
-	return kind in [Building.Kind.CENTRAL_BANK, Building.Kind.POLICE_STATION, Building.Kind.PRISON]
+	return kind in [Building.Kind.CENTRAL_BANK, Building.Kind.POLICE_STATION, Building.Kind.PRISON,
+		Building.Kind.GOVERNMENT_HOUSE]
 
 
 func buy_municipal(building: Building, upgrade: String, economy) -> void:
@@ -114,7 +115,10 @@ func buy_municipal(building: Building, upgrade: String, economy) -> void:
 		return
 	var price: int = economy.indexed_price(UPGRADE_COSTS[upgrade])
 	if economy.can_afford(price):
-		economy.change_money(-price)
+		if building.kind() == Building.Kind.GOVERNMENT_HOUSE:
+			economy.pay_governor_house(price)
+		else:
+			economy.change_money(-price)
 		building.security_upgrades.add_upgrade(upgrade)
 		invalidate()
 

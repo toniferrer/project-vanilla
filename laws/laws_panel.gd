@@ -1,6 +1,7 @@
 extends PanelContainer
 
 signal close_requested
+signal governor_requested
 
 const CityLaws := preload("res://laws/city_laws.gd")
 const LawRow := preload("res://laws/law_row.gd")
@@ -10,7 +11,6 @@ const HOUSE := "M2 11L12 3L22 11 M5 9V21H10V14H14V21H19V9"
 const WORK := "M3 7H21V21H3Z M8 7V3H16V7 M3 12H21 M12 11V14"
 const POPULATION := "M12 10A4 4 0 1 0 12 2A4 4 0 1 0 12 10 M4 22V20A8 8 0 0 1 20 20V22"
 const SCOPES := {
-	"government": ["Gobierno", SCALES],
 	"rent": ["Precio del alquiler", HOUSE],
 	"work": ["Trabajo", WORK],
 	"population": ["Población", POPULATION],
@@ -46,12 +46,15 @@ func bind_laws(laws: CityLaws) -> void:
 	_laws = laws
 	%Scales.texture = _icon(SCALES, 38)
 	%CloseLaws.pressed.connect(close_requested.emit)
+	%InspectGovernor.pressed.connect(governor_requested.emit)
 	%Continue.pressed.connect(_cancel_close)
 	%DiscardAll.pressed.connect(_discard_and_close)
 	for scope: String in SCOPES:
 		_active_groups[scope] = _make_group(%ActiveList, SCOPES[scope][0], SCOPES[scope][1], scope == "rent")
 		_repealed_groups[scope] = _make_group(%RepealedList, SCOPES[scope][0], SCOPES[scope][1], true)
 	for id in CityLaws.CATALOG:
+		if id == CityLaws.GOVERNMENT_TYPE:
+			continue
 		var row: LawRow = ROW.instantiate()
 		_group_for(id).list.add_child(row)
 		_rows[id] = row
@@ -61,7 +64,11 @@ func bind_laws(laws: CityLaws) -> void:
 	_refresh_summary()
 
 
-func open() -> void:
+func open(governor_name: String) -> void:
+	%GovernorName.text = "Gobernador: %s" % governor_name if not governor_name.is_empty() else "Gobernador: sin titular"
+	%InspectGovernor.disabled = governor_name.is_empty()
+	var government: Dictionary = CityLaws.CATALOG[CityLaws.GOVERNMENT_TYPE]
+	%GovernmentType.text = "%s: %s" % [government.title, government.format]
 	for id in _rows:
 		var row := _rows[id]
 		var list := _group_for(id).list
@@ -69,6 +76,7 @@ func open() -> void:
 			row.reparent(list, false)
 		row.reset()
 	_refresh_summary()
+	%GovernmentTabs.current_tab = 0
 	%LawTabs.current_tab = 0
 	%Activas.set_deferred("scroll_vertical", 0)
 	%Derogadas.set_deferred("scroll_vertical", 0)
@@ -100,6 +108,8 @@ func _discard_and_close() -> void:
 
 
 func _on_law_changed(id: String) -> void:
+	if not _rows.has(id):
+		return
 	var row := _rows[id]
 	var group := _group_for(id)
 	if row.get_parent() != group.list:

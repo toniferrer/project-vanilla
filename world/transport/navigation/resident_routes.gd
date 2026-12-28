@@ -1157,9 +1157,9 @@ static func access_point(building: Polygon2D, offset := ACCESS_OFFSET) -> Vector
 	return (building.get_node("Entrance") as Polygon2D).to_global(offset)
 
 
-static func access_area(location: Vector2, entrance_turns: int) -> Rect2:
+static func access_area(location: Vector2, entrance_turns: int, half_width := ACCESS_AREA.position.x) -> Rect2:
 	var transform := Transform2D(entrance_turns * PI / 2.0, location)
-	return transform * ACCESS_AREA
+	return transform * Rect2(Vector2(half_width, ACCESS_AREA.position.y), ACCESS_AREA.size)
 
 
 func add_building(building: Polygon2D, footprint: Rect2, entrance_open := true) -> void:
@@ -1324,7 +1324,7 @@ func open_building_entrance(building: Polygon2D) -> void:
 
 
 func _index_service_building(building: Polygon2D, adding: bool) -> void:
-	var serves_work: bool = building.module_job_capacity() > 0
+	var serves_work: bool = building.has_scheduled_work() or building.module_job_capacity() > 0
 	if not serves_work:
 		return
 	var cell := Vector2i((access_point(building) / SERVICE_CELL_SIZE).floor())
@@ -2751,20 +2751,26 @@ func _segment_is_clear(start: Vector2, end: Vector2) -> bool:
 
 static func segment_intersects_area(start: Vector2, end: Vector2, area: Rect2) -> bool:
 	var direction := end - start
+	var area_end := area.end
 	var enter := 0.0
 	var leave := 1.0
-	for axis in range(2):
-		if direction[axis] == 0.0:
-			if start[axis] < area.position[axis] or start[axis] > area.end[axis]:
-				return false
-			continue
-		var first := (area.position[axis] - start[axis]) / direction[axis]
-		var second := (area.end[axis] - start[axis]) / direction[axis]
+	if direction.x == 0.0:
+		if start.x < area.position.x or start.x > area_end.x:
+			return false
+	else:
+		var first := (area.position.x - start.x) / direction.x
+		var second := (area_end.x - start.x) / direction.x
 		enter = maxf(enter, minf(first, second))
 		leave = minf(leave, maxf(first, second))
 		if enter > leave:
 			return false
-	return true
+	if direction.y == 0.0:
+		return not (start.y < area.position.y or start.y > area_end.y)
+	var first_y := (area.position.y - start.y) / direction.y
+	var second_y := (area_end.y - start.y) / direction.y
+	enter = maxf(enter, minf(first_y, second_y))
+	leave = minf(leave, maxf(first_y, second_y))
+	return not (enter > leave)
 
 
 static func _rect_corners(rect: Rect2) -> PackedVector2Array:

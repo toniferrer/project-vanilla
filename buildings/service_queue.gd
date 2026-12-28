@@ -66,11 +66,11 @@ func _least_staffed_shift() -> int:
 	return best
 
 
-func assign_job(resident_id: int, preferred_shift := -1) -> int:
+func assign_job(resident_id: int, preferred_shift := -1, restore_excess := false) -> int:
 	if _employees.has(resident_id):
 		return _employees[resident_id]
 	var shift := preferred_shift
-	if shift < 0 or shift >= _shift_counts.size() or _shift_counts[shift] >= _shift_capacities[shift]:
+	if shift < 0 or shift >= _shift_counts.size() or (not restore_excess and _shift_counts[shift] >= _shift_capacities[shift]):
 		shift = _least_staffed_shift()
 	if shift < 0:
 		return -1

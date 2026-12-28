@@ -14,3 +14,28 @@ layout_mode = 2
 unique_name_in_owner = true
 layout_mode = 2
 autowrap_mode = 2
+
+[node name="StaffLabel" type="Label" parent="."]
+layout_mode = 2
+text = "Puestos de trabajo"
+
+[node name="StaffCount" type="SpinBox" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Cada empleado contratado habilita 4 plazas, hasta 80. La reducción solo se permite si quedan plazas para todos los presos."
+accessibility_name = "Puestos de trabajo de la cárcel"
+max_value = 20.0
+step = 1.0
+
+[node name="WageLabel" type="Label" parent="."]
+layout_mode = 2
+text = "Sueldo común por turno"
+
+[node name="StaffWage" type="SpinBox" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "El sueldo fijado conserva su importe al cambiar la inflación."
+accessibility_name = "Sueldo común por turno de la cárcel"
+max_value = 90071992547409.0
+step = 0.01
+suffix = "ç"

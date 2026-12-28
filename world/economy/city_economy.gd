@@ -292,6 +292,10 @@ func apply_law_balance(id: String, amount: int) -> void:
 	daily_income_changed.emit()
 
 
+func pay_governor_house(amount: int) -> void:
+	apply_law_balance(CityLaws.GOVERNOR_HOUSE_BALANCE, -amount)
+
+
 func _record_law_balance(id: String, amount: int) -> void:
 	law_balance_today[id] = int(law_balance_today.get(id, 0)) + amount
 

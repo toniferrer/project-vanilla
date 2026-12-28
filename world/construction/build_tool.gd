@@ -265,7 +265,7 @@ func placement_position(pointer: Vector2) -> Vector2:
 	if placing_street:
 		return _street_placement(map_pointer)
 	var module_parent := buildings
-	var module_size := _building_outline[2] - _building_outline[0]
+	var module_size := Vector2.ONE * Building.module_size(kind)
 	if placing_park:
 		module_parent = _parks
 		module_size = Park.SIZE
@@ -332,10 +332,8 @@ func _current_outline() -> PackedVector2Array:
 		return PackedVector2Array(Park.OUTLINE)
 	if placing_street:
 		return PackedVector2Array(CobblestoneStreet.OUTLINE)
-	if Building.is_security_module(kind):
-		return Transform2D(0.0, Vector2.ONE * Building.SECURITY_MODULE_SIZE / Building.MODULE_SIZE,
-			0.0, Vector2.ZERO) * _building_outline
-	return _building_outline
+	return Transform2D(0.0, Vector2.ONE * Building.module_size(kind) / Building.MODULE_SIZE,
+		0.0, Vector2.ZERO) * _building_outline
 
 
 func _can_place_at(location: Vector2) -> bool:

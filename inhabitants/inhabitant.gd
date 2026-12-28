@@ -59,7 +59,7 @@ const MINUTES_PER_SECOND := WORK_SHIFT_MINUTES / WORK_DURATION
 const JOB_REVIEW_INTERVAL_DAYS := 7
 const WORK_ROUTE_NIGHT_MINUTES := 360
 const NEIGHBOR_VISIT_PERCENT := 30  # Probabilidad diaria, de 0 a 100.
-const LEISURE_DECAY_PER_HOUR := 2.0
+const LEISURE_DECAY_PER_HOUR := 1.0
 const LEISURE_GAIN_PER_HOUR := 20.0
 const LEISURE_SEEK_THRESHOLD := 80.0
 const ENERGY_DECAY_PER_HOUR := 4.0
@@ -70,6 +70,7 @@ const BASE_WAGE := 5 * Currency.UNIT
 const FOOD_PRICE := Currency.UNIT
 const FOOD_PURCHASE_UNITS := 15
 const FOOD_RESTOCK_THRESHOLD := 10
+const GOVERNOR_RESTOCK_THRESHOLD := 4
 const LEGACY_DEPARTURE_DAYS_WITHOUT_FOOD := 3
 const PURCHASE_DURATION := 5.0
 const SERVICE_RETRY_DELAY := 2.0
@@ -77,6 +78,7 @@ const HOME_SERVICE_RETRY_MIN := 4.0
 const HOME_SERVICE_RETRY_SPREAD := 2.0
 
 enum Sex { MAN, WOMAN }
+enum Origin { UNKNOWN, NATIVE, OUTSIDE }
 enum Movement { EXITING, TRAVELING, ENTERING, PARKING, WAITING_FOR_TRAM, RIDING_TRAM }
 enum Activity { WORK, RENT_HOME, FREE_TIME, BUY_FOOD, VISIT_NEIGHBOR, RETURN_HOME, SLEEP_HOME, REST_HOME, LEGACY_STROLL = 8, PARK = 9 }
 const ROUTE_ACTIVITY_NAMES := ["trabajo", "alquiler", "ocio", "compra", "visita vecinal",
@@ -90,6 +92,11 @@ static var _hour_generation := 0
 static var unwalkable_recoveries := 0  # Rescates acumulados desde que se cargó la partida.
 
 var save_id := _save_id_generator.generate_random_bytes(16).hex_encode()
+var is_governor := false
+var governor_house: Callable
+var buy_governor_food: Callable
+var governor_food_errand := false
+var governor_food_cargo := 0
 var age := _identity_rng.randi_range(0, MAX_INITIAL_AGE)
 var health := 100
 var age_limit_day := 0
@@ -105,6 +112,7 @@ var _security_revision := -1
 var _security_routes: Routes
 var _prison_confined := false
 var sex := _identity_rng.randi_range(Sex.MAN, Sex.WOMAN) as Sex
+var origin := Origin.UNKNOWN
 var full_name := _random_full_name()
 
 # El generador asigna el color, el sistema de rutas y el cuadrado de origen.
@@ -254,6 +262,7 @@ var _waypoint := 0:  # Índice del siguiente punto del camino.
 var _route_revision := -1  # Versión del mapa con la que se calculó la ruta.
 var _wait_remaining := 0.0
 var _service_retry_remaining := 0.0
+var _last_service_retry_frame := -2
 var _sleeping := false
 var _waiting_at_home := false
 var _exiting_tree := false
@@ -477,7 +486,7 @@ func record_rent_payment(affordable: bool) -> void:
 
 
 func can_work() -> bool:
-	return is_working_age() and not is_work_banned()
+	return not is_governor and is_working_age() and not is_work_banned()
 
 
 func is_working_age() -> bool:
@@ -618,6 +627,10 @@ func end_security_trip() -> void:
 	_security_path.clear()
 	_security_waypoint = 0
 	_security_routes = null
+	if is_governor:
+		settle_at_home()
+		set_physics_process(false)
+		return
 	if visible and _service == null:
 		_activity = Activity.RETURN_HOME
 		_movement = Movement.TRAVELING
@@ -678,6 +691,14 @@ func grow_older() -> void:
 
 
 func tick_needs() -> void:
+	if is_governor:
+		if _sleeping:
+			energy = minf(100.0, energy + ENERGY_GAIN_PER_HOUR)
+			_sleeping = energy < 100.0
+		else:
+			energy = maxf(0.0, energy - ENERGY_DECAY_PER_HOUR)
+			_sleeping = energy <= ENERGY_SEEK_THRESHOLD
+		return
 	if _prison_confined or is_leaving_city() or _inbound:
 		return
 	if _sleeping:
@@ -754,6 +775,12 @@ func _pay_rent_if_due() -> void:
 
 
 func begin_day(day: int) -> void:
+	if is_governor:
+		if _day == 0:
+			_birth_day = day
+		_day = day
+		_ate_today = home_building.feed_governor()
+		return
 	if _prison_confined:
 		_day = day
 		_ate_today = true
@@ -766,7 +793,7 @@ func begin_day(day: int) -> void:
 	var continuing_park_trip := _activity == Activity.FREE_TIME \
 		and _arrival_activity == Activity.PARK \
 		and _visit != null and _trip_day == day - 1
-	var continuing_trip := continuing_work_shift or continuing_park_trip
+	var continuing_trip := continuing_work_shift or continuing_park_trip or governor_food_errand
 	if not continuing_trip:
 		_last_boarded_line = 0
 		_prepaid_line = 0
@@ -1043,6 +1070,8 @@ func _move_for_activity(delta: float) -> void:
 	if _security_destination.is_finite():
 		_advance_security_trip(delta)
 		return
+	if is_governor:
+		return
 	if is_leaving_city():
 		if not _departure_progress_position.is_finite():
 			_departure_progress_position = global_position
@@ -1082,7 +1111,7 @@ func _move_for_activity(delta: float) -> void:
 		if _waiting_at_home:
 			_schedule_home_wake()
 			return
-		if _activity == Activity.FREE_TIME and _finished_daily_activities() \
+		if _activity == Activity.FREE_TIME and not governor_food_errand and _finished_daily_activities() \
 				and leisure >= LEISURE_SEEK_THRESHOLD:
 			if _is_inside_home():
 				if not can_work():
@@ -1168,7 +1197,9 @@ func _move_for_activity(delta: float) -> void:
 		_release_door_access()
 		_release_tram_access()
 		_recover_unwalkable_position()
-		if _activity in [Activity.WORK, Activity.FREE_TIME]:
+		if governor_food_errand:
+			_retry_service_trip(delta)
+		elif _activity in [Activity.WORK, Activity.FREE_TIME]:
 			if _activity == Activity.FREE_TIME and _is_inside_home():
 				_wait_at_home()
 			else:
@@ -1281,7 +1312,16 @@ func _can_retry_daytime_trip() -> bool:
 	))
 
 
+func is_retrying_route() -> bool:
+	# El panel puede actualizarse antes del paso de física del habitante.
+	return _last_service_retry_frame >= Engine.get_physics_frames() - 1 \
+		and _visit == null and _service_retry_remaining > 0.0 \
+		and is_physics_processing() and can_process() and is_instance_valid(routes) \
+		and _route_revision == routes.revision
+
+
 func _retry_service_trip(delta: float) -> void:
+	_last_service_retry_frame = Engine.get_physics_frames()
 	_service_retry_remaining -= delta
 	if _service_retry_remaining <= 0.0:
 		_route_revision = -1
@@ -1580,7 +1620,7 @@ func _hour_now() -> float:
 
 
 func _work_is_due() -> bool:
-	if not can_work() or _worked_today or not current_hour.is_valid():
+	if governor_food_errand or not can_work() or _worked_today or not current_hour.is_valid():
 		return false
 	var start := work_start_minute()
 	var minute := _hour_now() * 60.0
@@ -1621,7 +1661,7 @@ func _prioritize_work_over_leisure(work_due: Variant = null) -> bool:
 
 
 func _check_sleep_need(work_due: Variant = null) -> void:
-	if _sleeping or _prison_confined or is_leaving_city() or _inbound or _funeral_trip \
+	if governor_food_errand or _sleeping or _prison_confined or is_leaving_city() or _inbound or _funeral_trip \
 			or _security_destination.is_finite() or _wait_remaining > 0.0 \
 			or _movement in [Movement.ENTERING, Movement.WAITING_FOR_TRAM, Movement.RIDING_TRAM]:
 		return
@@ -1733,7 +1773,7 @@ func _schedule_home_wake() -> void:
 
 
 func _refresh_home_wake() -> void:
-	if _exiting_tree or _prison_confined or is_leaving_city() or _inbound:
+	if is_governor or _exiting_tree or _prison_confined or is_leaving_city() or _inbound:
 		return
 	if not _is_inside_home() or not (_sleeping or _waiting_at_home or _activity == Activity.REST_HOME):
 		return
@@ -1856,7 +1896,26 @@ func _warm_work_route(request: Routes.RouteRequest) -> void:
 
 
 func _job_review_due() -> bool:
-	return not _funeral_trip and _day - _last_job_review_day >= JOB_REVIEW_INTERVAL_DAYS
+	return not _funeral_trip and not _works_for_governor() \
+		and _day - _last_job_review_day >= JOB_REVIEW_INTERVAL_DAYS
+
+
+func _works_for_governor() -> bool:
+	return has_job() and governor_house.is_valid() and _workplace == governor_house.call()
+
+
+func can_join_governor_staff() -> bool:
+	return can_work() and is_instance_valid(home_building) and is_available_for_security_trip() \
+		and not _works_for_governor() and not governor_food_errand and not _security_destination.is_finite() \
+		and not (_arrival_activity == Activity.WORK and _service != null and _saved_wait_remaining(_wait_remaining) > 0.0)
+
+
+func join_governor_staff(house: Polygon2D) -> void:
+	_cancel_work_trip()
+	if _activity == Activity.WORK:
+		_cancel_route_request()
+		_route_revision = -1
+	_set_workplace(house)
 
 
 func _review_job(request: Routes.RouteRequest, start: Vector2, budget: int) -> void:
@@ -1907,6 +1966,9 @@ func _can_pay_commute() -> bool:
 
 
 func _plan_route(request: Routes.RouteRequest, start: Vector2) -> void:
+	if governor_food_errand:
+		await _plan_governor_food_trip(request, start)
+		return
 	var budget := maxi(0, money)
 	if _visit != null:
 		# Si cambia el mapa, intenta conservar el destino del trayecto actual.
@@ -1996,6 +2058,27 @@ func _resolve_route_request(request: Routes.RouteRequest, from_home := false) ->
 
 func _food_price() -> int:
 	return indexed_price.call(FOOD_PRICE) if indexed_price.is_valid() else FOOD_PRICE
+
+
+func _plan_governor_food_trip(request: Routes.RouteRequest, start: Vector2) -> void:
+	var house: Polygon2D = governor_house.call()
+	_release_service()
+	_trip_day = _day
+	_arrival_activity = Activity.BUY_FOOD
+	var visit: Routes.Visit
+	if governor_food_cargo > 0:
+		visit = await routes.find_requested_visit(start, house, transport_preferences, -1, request)
+	elif house.food_stock < GOVERNOR_RESTOCK_THRESHOLD:
+		visit = await routes.reserve_shopping_visit(start, house, transport_preferences,
+			-1, request, FOOD_PURCHASE_UNITS)
+	if not routes.request_is_current(request):
+		return
+	_visit = visit
+	if visit != null:
+		_service = visit.service
+	elif governor_food_cargo == 0:
+		governor_food_errand = false
+		_activity = Activity.RENT_HOME
 
 
 func _eat_from_family_stock() -> void:
@@ -2089,18 +2172,19 @@ func _plan_work_trip(request: Routes.RouteRequest, start: Vector2) -> void:
 				_visit = _work_commute.for_commute(_service)
 
 
-func _set_workplace(building: Polygon2D, finishing_shift := false, preferred_shift := -1) -> void:
+func _set_workplace(building: Polygon2D, finishing_shift := false, preferred_shift := -1,
+		restore_excess := false) -> void:
 	if _workplace == building or (building != null and not can_work() and not finishing_shift):
 		return
 	var shift := -1
 	if building != null:
-		shift = building.employment_service().assign_job(get_instance_id(), preferred_shift)
+		shift = building.employment_service().assign_job(get_instance_id(), preferred_shift, restore_excess)
 		if shift < 0:
 			return
 	if is_instance_valid(_workplace):
 		_workplace.employment_service().release_job(get_instance_id())
 	_workplace = building
-	_work_shift = shift if building != null and building.employment_shift_count() > 1 else -1
+	_work_shift = shift if building != null and building.has_scheduled_work() else -1
 	_work_commute = null
 	_refresh_home_wake()
 
@@ -2112,7 +2196,12 @@ func restore_workplace(building: Polygon2D, motion: Variant, preferred_shift := 
 	if _legacy_police_shift:
 		var minute := floori(_hour_now() * 60.0)
 		preferred_shift = posmod(minute - int(building.work_shift_start(0)), MINUTES_PER_DAY) / WORK_SHIFT_MINUTES
-	_set_workplace(building, not is_work_banned() and age >= minimum_working_age and is_retired() and working, preferred_shift)
+	var governor_restore: bool = governor_house.is_valid() and building == governor_house.call()
+	if governor_restore and preferred_shift < 0:
+		preferred_shift = 0
+	var prison_shift := building is Prison and working
+	_set_workplace(building, not is_work_banned() and age >= minimum_working_age and is_retired() and working,
+		preferred_shift, governor_restore or prison_shift)
 
 
 static func saved_shift_in_progress(motion: Variant) -> bool:
@@ -2127,6 +2216,12 @@ func release_excess_job(building: Polygon2D) -> void:
 	if _workplace == building and building.employment_service().job_exceeds_capacity(get_instance_id()):
 		_set_workplace(null)
 		_cancel_work_trip()
+
+
+func release_excess_job_after_shift(building: Polygon2D) -> void:
+	if _arrival_activity == Activity.WORK and _service != null and _saved_wait_remaining(_wait_remaining) > 0.0:
+		return
+	release_excess_job(building)
 
 
 func _check_transport_affordability(start: Vector2, request: Routes.RouteRequest) -> void:
@@ -2171,7 +2266,13 @@ func _complete_arrival() -> void:
 			_activity = _daytime_activity()
 			_wait_at_home()
 		return
-	if _trip_day != _day and not (_arrival_activity == Activity.WORK and _work_shift_crosses_midnight()
+	if governor_food_errand and governor_food_cargo > 0 and _door_building == governor_house.call():
+		_door_building.food_stock += governor_food_cargo
+		governor_food_cargo = 0
+		governor_food_errand = false
+		_activity = Activity.RENT_HOME
+		return
+	if not governor_food_errand and _trip_day != _day and not (_arrival_activity == Activity.WORK and _work_shift_crosses_midnight()
 			and _trip_day == _day - 1):
 		return
 
@@ -2207,10 +2308,18 @@ func _complete_service() -> void:
 		Activity.WORK:
 			shift_completed.emit(_door_building)
 			_worked_today = _work_shift < 0 or _trip_day == _day
-			_activity = Activity.RENT_HOME
+			_activity = Activity.FREE_TIME if governor_food_errand else Activity.RENT_HOME
 			if is_retired():
 				_set_workplace(null)
 		Activity.BUY_FOOD:
+			if governor_food_errand:
+				if buy_governor_food.call(_door_building, get_instance_id(), _food_price() * FOOD_PURCHASE_UNITS):
+					governor_food_cargo = FOOD_PURCHASE_UNITS
+				else:
+					governor_food_errand = false
+					_activity = Activity.RENT_HOME
+				_release_service()
+				return
 			var unit_price := _food_price()
 			var price := unit_price * FOOD_PURCHASE_UNITS
 			if _can_shop_for_family() and _door_building.try_sell_food(FOOD_PURCHASE_UNITS, price, get_instance_id()):
@@ -2463,7 +2572,7 @@ func _step_toward(target: Vector2, distance: float, duration: float, spacing_del
 			return false
 		_record_pedestrian_block(target, step_time)
 		if _relaxed_pedestrian_step_is_clear(start, direct, spacing_delay):
-			direct_clear = geometry.pedestrian_detour_is_clear(start, direct, target)
+			direct_clear = _lane_geometry_check or geometry.pedestrian_detour_is_clear(start, direct, target)
 			_detour_point = Vector2.INF
 		elif half != start and half != direct \
 				and _relaxed_pedestrian_step_is_clear(start, half, spacing_delay) \
@@ -2492,15 +2601,24 @@ func _step_toward(target: Vector2, distance: float, duration: float, spacing_del
 
 	var heading := start.direction_to(target)
 	var preferred_side := _detour_side if _detour_side != 0.0 else 1.0
+	# La segunda pasada cambia la separación, pero conserva la geometría de los cuatro desvíos.
+	var walkable_detours := 0
 	for relaxed in [false, true]:
 		if relaxed and _blocked_time < spacing_delay:
 			continue
+		var detour_bit := 1
 		for side: float in [preferred_side, -preferred_side]:
 			for angle: float in [PI / 4.0, PI / 2.0]:
+				var candidate_bit := detour_bit
+				detour_bit <<= 1
+				if relaxed and (walkable_detours & candidate_bit) == 0:
+					continue
 				var heading_to_side := heading.rotated(angle * side)
 				var alternate := start + heading_to_side * distance
-				if not geometry.pedestrian_detour_is_clear(start, alternate, target):
-					continue
+				if not relaxed:
+					if not geometry.pedestrian_detour_is_clear(start, alternate, target):
+						continue
+					walkable_detours |= candidate_bit
 				var alternate_clear := _relaxed_pedestrian_step_is_clear(start, alternate, spacing_delay) \
 					if relaxed else routes.pedestrian_step_is_clear(get_instance_id(), start, alternate, 1.0, true)
 				if not alternate_clear:
@@ -2634,6 +2752,7 @@ func save_progress(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 		"health": health,
 		"age_limit_day": age_limit_day,
 		"sex": int(sex),
+		"origin": int(origin),
 		"full_name": full_name,
 		"walking": transport_preferences.walking, "tram": transport_preferences.tram,
 		"activity": _activity, "birth": _birth_day, "ate": _ate_today,
@@ -2653,6 +2772,8 @@ func save_progress(indices: Dictionary, route_ids: Dictionary) -> Dictionary:
 		state["park_position"] = [_park_module.global_position.x, _park_module.global_position.y]
 	if _work_shift >= 0:
 		state["work_shift"] = _work_shift
+	if governor_food_errand:
+		state["governor_food_cargo"] = governor_food_cargo
 	if criminal_profile != null:
 		state["criminal_profile"] = criminal_profile.save_state()
 	if crime_wellbeing_loss > 0.0:
@@ -2903,6 +3024,8 @@ func _restore_entrance_alignment() -> void:
 
 
 func restore_progress(state: Dictionary, day: int) -> void:
+	governor_food_errand = state.has("governor_food_cargo")
+	governor_food_cargo = int(state.get("governor_food_cargo", 0))
 	if state.has("criminal_profile"):
 		criminal_profile = CriminalProfile.new()
 		criminal_profile.restore_state(state.criminal_profile)
@@ -2912,6 +3035,7 @@ func restore_progress(state: Dictionary, day: int) -> void:
 	transport_preferences = Routes.TransportPreferences.new(int(state.walking), int(state.tram))
 	_day = day
 	_birth_day = int(state.birth)
+	origin = int(state.get("origin", Origin.UNKNOWN)) as Origin
 	age = int(state.get("age", age))
 	save_id = state.get("id", save_id)
 	health = int(state.get("health", 100))

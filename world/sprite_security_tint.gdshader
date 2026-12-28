@@ -8,7 +8,7 @@ instance uniform vec4 pollution_tint : source_color = vec4(1.0, 1.0, 1.0, 0.0);
 
 void fragment() {
 	vec4 tex = texture(TEXTURE, UV);
-	COLOR = tex * COLOR;
+	// COLOR ya incluye el color de la textura.
 	if (security_tint.a > 0.0) {
 		COLOR.rgb = mix(COLOR.rgb, security_tint.rgb, security_tint.a * tex.a);
 	}

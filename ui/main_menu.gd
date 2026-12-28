@@ -35,7 +35,16 @@ func _ready() -> void:
 	%ConfirmDelete.pressed.connect(_confirm_delete_slot)
 	%CancelDelete.pressed.connect(_cancel_delete_slot)
 	%CityName.text_changed.connect(func(_text: String) -> void: _update_confirm())
-	%CityName.text_submitted.connect(func(_text: String) -> void: _confirm())
+	%CityName.text_submitted.connect(func(_text: String) -> void: %GovernorName.grab_focus())
+	%GovernorName.text_changed.connect(func(_text: String) -> void: _update_confirm())
+	%GovernorName.text_submitted.connect(func(_text: String) -> void:
+		if %GovernorSex.selected == 0:
+			%GovernorSex.grab_focus()
+		else:
+			_confirm())
+	%GovernorSex.add_item("Hombre", SaveGames.Resident.Sex.MAN)
+	%GovernorSex.add_item("Mujer", SaveGames.Resident.Sex.WOMAN)
+	%GovernorSex.item_selected.connect(func(_index: int) -> void: _update_confirm())
 	resized.connect(_update_responsive_layout)
 	get_window().size_changed.connect(_update_responsive_layout)
 	_show_view(View.HOME)
@@ -94,10 +103,15 @@ func _show_view(view: View) -> void:
 	%LoadCity.visible = view == View.HOME
 	%CityNameCaption.visible = view == View.NEW_CITY
 	%CityName.visible = view == View.NEW_CITY
+	%GovernorNameCaption.visible = view == View.NEW_CITY
+	%GovernorName.visible = view == View.NEW_CITY
+	%GovernorSexCaption.visible = view == View.NEW_CITY
+	%GovernorSex.visible = view == View.NEW_CITY
 	%SlotsScroll.visible = view == View.LOAD_CITY
 	%Confirm.visible = view != View.HOME
 	%Back.visible = view != View.HOME
 	%LoadHint.hide()
+	%MenuSubtitle.visible = view != View.NEW_CITY
 	match view:
 		View.HOME:
 			var empty := SaveGames.list_slots().is_empty()
@@ -109,10 +123,11 @@ func _show_view(view: View) -> void:
 			%NewCity.grab_focus.call_deferred()
 		View.NEW_CITY:
 			%CityName.clear()
+			%GovernorName.clear()
+			%GovernorSex.select(0)
 			%Confirm.text = "Fundar ciudad"
 			%MenuEyebrow.hide()
-			%MenuTitle.text = "Nombre de la ciudad"
-			%MenuSubtitle.text = "Asigne un nombre al asentamiento para iniciar las operaciones."
+			%MenuTitle.text = "Nueva partida"
 			%CityName.grab_focus.call_deferred()
 		View.LOAD_CITY:
 			_refresh_slots()
@@ -317,13 +332,14 @@ func _update_confirm() -> void:
 		View.HOME:
 			%Confirm.disabled = true
 		View.NEW_CITY:
-			%Confirm.disabled = %CityName.text.strip_edges().is_empty()
+			%Confirm.disabled = %CityName.text.strip_edges().is_empty() \
+				or %GovernorName.text.strip_edges().is_empty() or %GovernorSex.selected <= 0
 		View.LOAD_CITY:
 			%Confirm.disabled = _selected_slot < 0
 
 
 func _update_responsive_layout() -> void:
-	if not is_node_ready():
+	if not is_node_ready() or not is_inside_tree():
 		return
 	var window_size := get_window().size
 	var safe_size := Vector2(maxf(size.x, 1.0), maxf(size.y, 1.0))
@@ -333,6 +349,9 @@ func _update_responsive_layout() -> void:
 	if wide != _wide:
 		_wide = wide
 	%Layout.columns = 2 if wide else 1
+	var menu_index := 0 if not wide and _view == View.NEW_CITY else 1
+	if %MenuHolder.get_index() != menu_index:
+		%Layout.move_child(%MenuHolder, menu_index)
 	var horizontal_margin := int(round(_scaled(clampf(window_size.x * 0.038, 22.0, 64.0))))
 	var vertical_margin := int(round(_scaled(clampf(window_size.y * 0.038, 18.0, 44.0))))
 	%PageMargin.add_theme_constant_override("margin_left", horizontal_margin)
@@ -380,6 +399,11 @@ func _update_responsive_layout() -> void:
 	_set_font(%LoadHint, 14.0)
 	_set_font(%CityNameCaption, 13.0)
 	_set_font(%CityName, 18.0)
+	_set_font(%GovernorNameCaption, 13.0)
+	_set_font(%GovernorName, 18.0)
+	_set_font(%GovernorSexCaption, 13.0)
+	_set_font(%GovernorSex, 18.0)
+	%GovernorSex.get_popup().add_theme_font_size_override("font_size", int(round(_scaled(16.0))))
 	_set_font(%Confirm, 18.0)
 	_set_font(%Back, 16.0)
 	_set_font(%Message, 14.0)
@@ -390,6 +414,8 @@ func _update_responsive_layout() -> void:
 	%NewCity.custom_minimum_size.y = _scaled(52.0)
 	%LoadCity.custom_minimum_size.y = _scaled(52.0)
 	%CityName.custom_minimum_size.y = _scaled(50.0)
+	%GovernorName.custom_minimum_size.y = _scaled(50.0)
+	%GovernorSex.custom_minimum_size.y = _scaled(50.0)
 	%Confirm.custom_minimum_size.y = _scaled(50.0)
 	%Back.custom_minimum_size.y = _scaled(46.0)
 	%ConfirmDelete.custom_minimum_size.y = _scaled(38.0)
@@ -421,7 +447,8 @@ func _confirm() -> void:
 		return
 	var message := ""
 	if _view == View.NEW_CITY:
-		if SaveGames.start_city(%CityName.text.strip_edges()) == OK:
+		var identity := {"full_name": %GovernorName.text.strip_edges(), "sex": %GovernorSex.get_selected_id()}
+		if SaveGames.start_city(%CityName.text.strip_edges(), "", {}, identity) == OK:
 			return
 		message = "No se pudo abrir el mapa."
 	elif _view == View.LOAD_CITY:

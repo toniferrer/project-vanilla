@@ -572,17 +572,10 @@ func prison_occupancy(prison: Building) -> int:
 	return count
 
 
-func redistribute_inmates(previous: Building, prisons: Array[Building]) -> void:
-	var capacity := {}
-	for prison in prisons:
-		capacity[prison] = prison.group_capacity()
+func transfer_inmates(previous: Building, replacement: Building) -> void:
 	for entry: Dictionary in imprisoned.values():
 		if entry.prison == previous:
-			for prison in prisons:
-				if capacity[prison] > 0:
-					entry.prison = prison
-					capacity[prison] -= 1
-					break
+			entry.prison = replacement
 
 
 func transfer_building_security(previous: Building, replacement: Building) -> void:
@@ -834,7 +827,7 @@ func _valid_target(resident: Resident, crime_type: Crime.Type, target: Dictionar
 			return is_instance_valid(target.get("park"))
 		Crime.Type.ASSAULT, Crime.Type.MURDER:
 			if not is_instance_valid(victim) or victim.is_queued_for_deletion() or not victim.visible \
-					or victim.family == resident.family or victim == resident:
+					or victim.is_governor or victim.family == resident.family or victim == resident:
 				return false
 			if crime_type == Crime.Type.ASSAULT:
 				return victim.age >= Resident.ADULT_AGE and resident.criminal_profile.criminal_index >= 85.0

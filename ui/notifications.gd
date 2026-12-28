@@ -1,6 +1,6 @@
 extends VBoxContainer
 
-signal stock_warning_activated(shop: Node)
+signal building_warning_activated(building: Node)
 
 const STACK_STEP := 10.0
 const MAX_STACK_RISE := 30.0
@@ -8,8 +8,8 @@ const LIST_GAP := 6.0
 const MAX_LIST_HEIGHT := 320.0
 const TRANSITION_DURATION := 0.24
 
-var _stock_warnings: Array[Dictionary] = []
-var _stock_shops: Dictionary = {}
+var _city_warnings: Array[Dictionary] = []
+var _warning_buildings: Dictionary = {}
 var _body_warnings: Dictionary = {}
 var _crime_warnings: Array[Dictionary] = []
 var _next_crime_id := 0
@@ -41,10 +41,10 @@ func _input(event: InputEvent) -> void:
 	_set_expanded(_scroll.get_global_rect().has_point(event.position))
 
 
-func update_city_warnings(stock_warnings: Array[Dictionary]) -> void:
-	if _stock_warnings == stock_warnings:
+func update_city_warnings(warnings: Array[Dictionary]) -> void:
+	if _city_warnings == warnings:
 		return
-	_stock_warnings = stock_warnings
+	_city_warnings = warnings
 	_refresh_messages()
 
 
@@ -83,13 +83,13 @@ func expire_crime_alerts(simulation_minute: int) -> void:
 
 func _refresh_messages() -> void:
 	var active := {}
-	for warning in _stock_warnings:
-		var shop: Node = warning["shop"]
-		if not is_instance_valid(shop):
+	_warning_buildings.clear()
+	for warning in _city_warnings:
+		var building: Node = warning.building
+		if not is_instance_valid(building):
 			continue
-		var key := "stock:%d" % shop.get_instance_id()
-		active[key] = warning["text"]
-		_stock_shops[key] = shop
+		active[warning.id] = warning.text
+		_warning_buildings[warning.id] = building
 	active.merge(_body_warnings)
 	for alert in _crime_warnings:
 		active[alert.id] = alert.message
@@ -98,7 +98,6 @@ func _refresh_messages() -> void:
 	for id in _messages.keys():
 		if not active.has(id):
 			_messages.erase(id)
-			_stock_shops.erase(id)
 	_messages.merge(active, true)
 
 	var restore_focus := is_instance_valid(_minimize_button) and _minimize_button.has_focus()
@@ -137,12 +136,12 @@ func _make_card(id: Variant, newest: bool) -> PanelContainer:
 	if id is int:
 		label.add_theme_color_override("font_color", Color("#E5A93C"))
 	row.add_child(label)
-	var shop: Variant = _stock_shops.get(id)
-	if shop is Node and is_instance_valid(shop):
+	var building: Node = _warning_buildings.get(id)
+	if is_instance_valid(building):
 		card.mouse_filter = Control.MOUSE_FILTER_STOP
 		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		card.tooltip_text = "Pulsa para ver el comercio"
-		card.gui_input.connect(_on_stock_card_gui_input.bind(shop))
+		card.tooltip_text = "Pulsa para ver el edificio"
+		card.gui_input.connect(_on_building_card_gui_input.bind(building))
 		card.mouse_entered.connect(func() -> void: card.modulate = Color(1.25, 1.25, 1.25))
 		card.mouse_exited.connect(func() -> void: card.modulate = Color.WHITE)
 	if newest:
@@ -159,9 +158,9 @@ func _make_card(id: Variant, newest: bool) -> PanelContainer:
 	return card
 
 
-func _on_stock_card_gui_input(event: InputEvent, shop: Node) -> void:
+func _on_building_card_gui_input(event: InputEvent, building: Node) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-		stock_warning_activated.emit(shop)
+		building_warning_activated.emit(building)
 
 
 func _set_expanded(expanded: bool) -> void:

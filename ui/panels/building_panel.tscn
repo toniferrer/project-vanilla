@@ -134,6 +134,54 @@ layout_mode = 2
 theme_type_variation = &"StatLabel"
 text = "Empleos"
 
+[node name="GovernorEmployees" type="PanelContainer" parent="Details/Scroll/Body"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_type_variation = &"CompactPanelGroup"
+
+[node name="Content" type="VBoxContainer" parent="Details/Scroll/Body/GovernorEmployees"]
+layout_mode = 2
+
+[node name="EmployeesToggle" type="Button" parent="Details/Scroll/Body/GovernorEmployees/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+toggle_mode = true
+text = "▸ Empleados"
+alignment = 0
+
+[node name="EmployeeSettings" type="VBoxContainer" parent="Details/Scroll/Body/GovernorEmployees/Content"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="StaffLabel" type="Label" parent="Details/Scroll/Body/GovernorEmployees/Content/EmployeeSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Puestos de trabajo"
+
+[node name="StaffCount" type="SpinBox" parent="Details/Scroll/Body/GovernorEmployees/Content/EmployeeSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Hasta el 10 % de la población. Si reduces la plantilla, los turnos en curso se completan."
+accessibility_name = "Puestos de trabajo de la Casa del Gobernador"
+step = 1.0
+update_on_text_changed = false
+
+[node name="WageLabel" type="Label" parent="Details/Scroll/Body/GovernorEmployees/Content/EmployeeSettings"]
+layout_mode = 2
+text = "Sueldo común por turno"
+
+[node name="StaffWage" type="SpinBox" parent="Details/Scroll/Body/GovernorEmployees/Content/EmployeeSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Si fijas el sueldo, conservará su importe al cambiar la inflación."
+accessibility_name = "Sueldo común por turno"
+max_value = 90071992547409.0
+step = 0.01
+suffix = "ç"
+update_on_text_changed = false
+
 [node name="UpgradeHousing" type="Button" parent="Details/Scroll/Body"]
 unique_name_in_owner = true
 visible = false

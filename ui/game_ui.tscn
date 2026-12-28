@@ -261,11 +261,11 @@ layout_mode = 2
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 31)
 layout_mode = 2
-tooltip_text = "Construye la Casa de Gobierno en Gobierno para abrir Leyes."
+tooltip_text = "Construye la Casa de Gobierno en Gobierno para abrir Gobierno."
 theme_type_variation = &"HUDButton"
 disabled = true
 toggle_mode = true
-text = "Leyes"
+text = "Gobierno"
 
 [node name="EconomyButtonPanel" type="PanelContainer" parent="PolicyButtons" unique_id=771821921]
 material = SubResource("GlassMaterial")
@@ -497,6 +497,26 @@ unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
 
+[node name="PopulationOriginToggle" type="Button" parent="PopulationDetails/PopulationScroll/PopulationContent"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"HUDButton"
+toggle_mode = true
+text = "▸ Ver por origen"
+alignment = 0
+
+[node name="OriginDetails" type="PanelContainer" parent="PopulationDetails/PopulationScroll/PopulationContent"]
+unique_name_in_owner = true
+layout_mode = 2
+visible = false
+mouse_filter = 2
+theme_type_variation = &"EconomyInset"
+
+[node name="PopulationOrigins" type="VBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/OriginDetails"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+
 [node name="NegativeBalancesToggle" type="Button" parent="PopulationDetails/PopulationScroll/PopulationContent"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -617,6 +637,68 @@ popup/item_2/text = "×3"
 popup/item_2/id = 3
 popup/item_3/text = "×4"
 popup/item_3/id = 4
+
+[node name="ExteriorPanel" type="PanelContainer" parent="."]
+visible = false
+material = SubResource("GlassMaterial")
+theme = ExtResource("2_theme")
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -480.0
+offset_top = 78.0
+offset_right = -16.0
+grow_horizontal = 0
+
+[node name="Content" type="VBoxContainer" parent="ExteriorPanel"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="ExteriorPanel/Content"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.94902, 0.54902, 0.2, 1)
+theme_override_font_sizes/font_size = 24
+text = "Conexión exterior"
+
+[node name="ExteriorProfile" type="Label" parent="ExteriorPanel/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 21
+autowrap_mode = 3
+
+[node name="ExteriorStability" type="Label" parent="ExteriorPanel/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 21
+
+[node name="ExteriorStabilityMeter" type="ProgressBar" parent="ExteriorPanel/Content"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 16)
+layout_mode = 2
+mouse_filter = 2
+value = 100.0
+show_percentage = false
+
+[node name="ExteriorStabilityChange" type="Label" parent="ExteriorPanel/Content"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 21
+autowrap_mode = 3
+
+[node name="Separator" type="HSeparator" parent="ExteriorPanel/Content"]
+layout_mode = 2
+
+[node name="ExteriorAdmissions" type="Label" parent="ExteriorPanel/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 21
+autowrap_mode = 3
+
+[node name="CloseExterior" type="Button" parent="ExteriorPanel/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 21
+text = "Cerrar"
 
 [node name="TramPanel" parent="." unique_id=1732774921 instance=ExtResource("12_tram")]
 material = SubResource("GlassMaterial")
