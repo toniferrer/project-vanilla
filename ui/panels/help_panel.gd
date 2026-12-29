@@ -10,6 +10,7 @@ const WORK := "M3 7H21V21H3Z M8 7V3H16V7 M3 12H21 M12 11V14"
 const TRAIN := "M4 3H20V15H4Z M4 15L2 21 M20 15L22 21 M8 18H16 M7 7H17 M9 11H15"
 const SHIELD := "M12 2L21 6V12Q21 18 12 22Q3 18 3 12V6Z M12 7V13 M12 16V17"
 const COIN := "M12 2V22 M17 6H9.5A3.5 3.5 0 0 0 9.5 13H14.5A3.5 3.5 0 0 1 14.5 20H6"
+const EURO := "M19 5A7.5 7.5 0 0 0 6 10V14A7.5 7.5 0 0 0 19 19 M3 10H15 M3 14H14"
 const SCALES := "M12 2V21 M6 21H18 M3 6H21 M5 6L1 15H9L5 6 M1 15Q5 21 9 15 M19 6L15 15H23L19 6 M15 15Q19 21 23 15"
 const CLOCK := "M12 22A10 10 0 1 0 12 2A10 10 0 1 0 12 22 M12 6V12L16 14"
 
@@ -50,7 +51,7 @@ Los cuerpos pendientes aparecen en [b]Notificaciones[/b]. Para demoler un cement
 La industria produce durante los turnos, abastece primero a los comercios y exporta el excedente al cierre del día. Las tiendas venden alimentos y reponen sus existencias al cierre con mercancía local o importada.
 
 Si un comercio se queda sin comida, revisa sus existencias y si hay otras tiendas accesibles. Si faltan empleos, construye otra industria o amplía el comercio. Cada industria tiene su propia entrada y sus propias cuentas."""],
-	["Calles adoquinadas y tranvías", TRAIN, POLICE, """En [b]Transporte[/b], elige [b]Calle adoquinada[/b] y coloca sus módulos de una casilla con un clic o arrastrando para alinear varios. Los tramos que comparten un lateral se conectan y forman esquinas y cruces automáticamente. Los habitantes caminan un 20 % más rápido por estas calles.
+	["Calles y tranvías", TRAIN, POLICE, """En [b]Transporte[/b], elige [b]Calle adoquinada[/b] o [b]Calle peatonal[/b] y coloca sus módulos de una casilla con un clic o arrastrando para alinear varios. Los tramos que comparten un lateral se conectan y forman esquinas y cruces automáticamente. Los habitantes caminan un 20 % más rápido por ambas calles. La calle peatonal tiene acera en todo su ancho.
 
 Para un tranvía, marca el origen y al menos otra parada. Pulsa [b]Intro[/b] o [b]Finalizar línea[/b]. Coloca las paradas cerca de viviendas, empleos o tiendas, con acceso a pie. Pulsa la línea en el mapa para ajustar el precio del billete, el número de tranvías y los vagones.
 

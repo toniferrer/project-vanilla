@@ -1,5 +1,7 @@
 extends RefCounted
 
+signal prison_occupancy_changed(prison: Building, delta: int)
+
 const Building := preload("res://buildings/building.gd")
 const Resident := Building.Inhabitant
 const Profile := Resident.CriminalProfile
@@ -25,7 +27,8 @@ var security := SecurityManager.new()
 var average_criminal_index := 0.0
 var active: Dictionary[Resident, Dictionary] = {}
 var executions: Dictionary[Resident, Resident] = {}
-var imprisoned: Dictionary[Resident, Dictionary] = {}
+# Una sentencia pendiente de limpiar puede referirse a un habitante ya destruido.
+var imprisoned: Dictionary[Variant, Dictionary] = {}
 var rehabilitating: Dictionary[Resident, int] = {}
 var arresting_officers: Dictionary[Resident, Array] = {}
 var recent_attempts: Dictionary[Building, int] = {}
@@ -124,8 +127,8 @@ func restore_state(state: Dictionary, buildings: Array, parks: Array, residents:
 		park.set_vandalized(true)
 	for record: Dictionary in state.sentences:
 		var resident: Resident = residents[record.resident]
-		imprisoned[resident] = {"prison": buildings[int(record.prison)], "until": int(record.until),
-			"last_meal": int(record.last_meal)}
+		_set_prison_sentence(resident, {"prison": buildings[int(record.prison)], "until": int(record.until),
+			"last_meal": int(record.last_meal)})
 		resident.confine_for_crime()
 	for key: String in state.rehabilitation:
 		rehabilitating[residents[key]] = int(state.rehabilitation[key])
@@ -499,7 +502,7 @@ func remove_resident(resident: Resident) -> void:
 			event.responders.erase(resident)
 	scheduled.erase(resident)
 	rehabilitating.erase(resident)
-	imprisoned.erase(resident)
+	_set_prison_sentence(resident, {})
 	arresting_officers.erase(resident)
 	for officers: Array in arresting_officers.values():
 		officers.erase(resident)
@@ -539,7 +542,7 @@ func _arrest(resident: Resident, officer: Resident, crime: Crime, map, now: int)
 	if int(sentence) > 0:
 		var prison := _find_prison(resident, map)
 		if prison != null:
-			imprisoned[resident] = {"prison": prison, "until": now + int(sentence) * 1440, "last_meal": now}
+			_set_prison_sentence(resident, {"prison": prison, "until": now + int(sentence) * 1440, "last_meal": now})
 			resident.criminal_profile.state = Profile.State.IN_PRISON
 			resident.criminal_profile.days_in_prison_remaining = int(sentence)
 			resident.confine_for_crime()
@@ -573,9 +576,28 @@ func prison_occupancy(prison: Building) -> int:
 
 
 func transfer_inmates(previous: Building, replacement: Building) -> void:
+	var transferred := 0
 	for entry: Dictionary in imprisoned.values():
 		if entry.prison == previous:
 			entry.prison = replacement
+			transferred += 1
+	if transferred > 0 and previous != replacement:
+		prison_occupancy_changed.emit(previous, -transferred)
+		prison_occupancy_changed.emit(replacement, transferred)
+
+
+func _set_prison_sentence(resident: Variant, sentence: Dictionary) -> void:
+	var previous: Building = imprisoned.get(resident, {}).get("prison")
+	if sentence.is_empty():
+		imprisoned.erase(resident)
+	else:
+		imprisoned[resident] = sentence
+	var next: Building = sentence.get("prison")
+	if previous != next:
+		if is_instance_valid(previous):
+			prison_occupancy_changed.emit(previous, -1)
+		if is_instance_valid(next):
+			prison_occupancy_changed.emit(next, 1)
 
 
 func transfer_building_security(previous: Building, replacement: Building) -> void:
@@ -591,17 +613,17 @@ func transfer_building_security(previous: Building, replacement: Building) -> vo
 
 
 func _update_sentences(map, now: int) -> void:
-	for resident: Resident in imprisoned.keys():
-		var entry := imprisoned[resident]
+	for resident: Variant in imprisoned.keys():
 		if not is_instance_valid(resident) or resident.is_queued_for_deletion():
-			imprisoned.erase(resident)
+			_set_prison_sentence(resident, {})
 			continue
+		var entry := imprisoned[resident]
 		if now - int(entry.last_meal) >= 1440:
 			entry.last_meal += 1440
 			map._economy.change_money(-map._economy.indexed_price(Resident.FOOD_PRICE))
 		resident.criminal_profile.days_in_prison_remaining = maxi(0, ceili((int(entry.until) - now) / 1440.0))
 		if now >= int(entry.until):
-			imprisoned.erase(resident)
+			_set_prison_sentence(resident, {})
 			rehabilitating[resident] = now + 7 * 1440
 			resident.criminal_profile.state = Profile.State.REHABILITATED
 			resident.release_from_prison()

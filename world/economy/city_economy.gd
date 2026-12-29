@@ -19,12 +19,39 @@ const MIN_INFLATION := -2.0
 const MIN_FACTOR := 1.0e-12
 const MAX_FACTOR := 1.0e12
 const MAX_AMOUNT := 9_007_199_254_740_991
+const CONFIDENCE_NEUTRAL := 50
+const CONFIDENCE_GRACE := 7
+const COMMITMENT_DAYS := 30
+const COMMITMENT_COOLDOWN := 7
+const SCARCE_RESERVES := 0.01
+const COMMITTED_RESERVES := 0.03
+const RECOVERY_RESERVES := 0.05
+const RESERVE_PERCENT_SCALE := 10_000
+const AUTO_EURO_DEFAULTS := {
+	"enabled": false, "minimum": 150, "target": 200,
+	"daily_limit": 2000 * Currency.UNIT, "cash_floor": 10000 * Currency.UNIT,
+}
+const CONFIDENCE_DEFAULTS := {
+	"score": CONFIDENCE_NEUTRAL, "grace": CONFIDENCE_GRACE,
+	"scarce_days": 0, "adequate_days": 0, "stable_days": 0, "issue_streak": 0,
+	"opening_euros": 0, "net_euros_sold": 0,
+	"commitment_euros": 0, "commitment_days": 0, "cooldown": 0,
+	"last_delta": 0, "last_reason": "",
+}
 
 enum Reserve { EURO, GOLD }
+enum AutoEuroStatus { DISABLED, NO_BANK, NO_GDP, COVERED, NO_BUDGET, BUY }
 
 var money := STARTING_MONEY
 var annual_inflation := 0.0
-var euros_per_crown := INITIAL_EUROS_PER_CROWN
+var base_euros_per_crown := INITIAL_EUROS_PER_CROWN
+var euros_per_crown: float:
+	get:
+		return _exchange_with_confidence(base_euros_per_crown, confidence.score)
+var bank_available := false
+var confidence := CONFIDENCE_DEFAULTS.duplicate()
+var auto_euro := AUTO_EURO_DEFAULTS.duplicate()
+var replenishing_euros := false
 var euro_cents := 0
 var gold_grams := 0
 var issued_today := 0
@@ -102,13 +129,182 @@ func annual_gdp_per_capita() -> float:
 	return annual_gdp / _population if _population > 0 else NAN
 
 
-func forecast_inflation(additional_issue := 0) -> float:
+func forecast_inflation(additional_issue := 0, euro_change := 0, gold_change := 0) -> float:
 	var pressure := 0.0
 	if annual_gdp > 0.0:
-		var reserves_in_euros := float(euro_cents) / Currency.UNIT + float(gold_grams) / 1000.0 * GOLD_EUROS_PER_KG
-		var reserve_coverage := reserves_in_euros / euros_per_crown * Currency.UNIT / annual_gdp
+		var reserves_in_euros := float(euro_cents + euro_change) / Currency.UNIT \
+			+ float(gold_grams + gold_change) / 1000.0 * GOLD_EUROS_PER_KG
+		var reserve_coverage := reserves_in_euros / base_euros_per_crown * Currency.UNIT / annual_gdp
 		pressure = 100.0 * (issued_today + additional_issue) / annual_gdp - minf(2.0, 2.0 * reserve_coverage)
 	return maxf(lerpf(annual_inflation, pressure, 0.1), MIN_INFLATION)
+
+
+func reserve_threshold(share: float) -> int:
+	return ceili(clampf(annual_gdp * base_euros_per_crown * share, 0.0, float(MAX_AMOUNT)))
+
+
+func reserve_coverage_percent(cents: int) -> float:
+	return 100.0 * cents / (annual_gdp * base_euros_per_crown) if annual_gdp > 0.0 else 0.0
+
+
+func can_announce_commitment() -> bool:
+	var minimum := reserve_threshold(COMMITTED_RESERVES)
+	return bank_available and confidence.commitment_euros == 0 and confidence.cooldown == 0 \
+		and minimum > 0 and euro_cents >= minimum
+
+
+func announce_commitment() -> void:
+	if not can_announce_commitment():
+		return
+	confidence.commitment_euros = reserve_threshold(COMMITTED_RESERVES)
+	confidence.commitment_days = COMMITMENT_DAYS
+	monetary_state_changed.emit()
+
+
+func cancel_commitment() -> void:
+	if confidence.commitment_days == 0:
+		return
+	confidence.commitment_days = 0
+	monetary_state_changed.emit()
+
+
+func set_auto_euro(settings: Dictionary) -> void:
+	if not valid_auto_euro_limits(settings.minimum, settings.target, settings.daily_limit, settings.cash_floor):
+		return
+	if auto_euro != settings:
+		replenishing_euros = false
+	auto_euro = settings.duplicate()
+	monetary_state_changed.emit()
+
+
+static func valid_auto_euro_limits(minimum: int, target: int, daily_limit: int, cash_floor: int) -> bool:
+	return minimum > 0 and minimum <= target and target <= RESERVE_PERCENT_SCALE \
+		and daily_limit > 0 and daily_limit <= MAX_AMOUNT and cash_floor >= 0 and cash_floor <= MAX_AMOUNT
+
+
+func automatic_euro_forecast(settings: Dictionary, euro_change := 0, cash_change := 0) -> Dictionary:
+	var result := {"amount": 0, "cost": 0, "replenishing": false, "status": AutoEuroStatus.DISABLED}
+	if not settings.enabled:
+		return result
+	if not bank_available:
+		result.status = AutoEuroStatus.NO_BANK
+		result.replenishing = replenishing_euros
+		return result
+	if annual_gdp <= 0.0:
+		result.status = AutoEuroStatus.NO_GDP
+		result.replenishing = replenishing_euros
+		return result
+	var euros := euro_cents + euro_change
+	var minimum := reserve_threshold(float(settings.minimum) / RESERVE_PERCENT_SCALE)
+	var target := reserve_threshold(float(settings.target) / RESERVE_PERCENT_SCALE)
+	var continuing := settings == auto_euro and replenishing_euros
+	if euros >= target or (euros >= minimum and not continuing):
+		result.status = AutoEuroStatus.COVERED
+		return result
+	var budget := mini(int(settings.daily_limit), money + cash_change - int(settings.cash_floor))
+	var amount := _affordable_euro_purchase(target - euros, budget)
+	result.amount = amount
+	result.cost = reserve_quote(Reserve.EURO, amount, true)
+	result.replenishing = euros + amount < target
+	result.status = AutoEuroStatus.BUY if amount > 0 else AutoEuroStatus.NO_BUDGET
+	return result
+
+
+func _affordable_euro_purchase(wanted: int, budget: int) -> int:
+	if budget <= 0:
+		return 0
+	var full_cost := reserve_quote(Reserve.EURO, wanted, true)
+	if full_cost > 0 and full_cost <= budget:
+		return wanted
+	# Find the largest purchase whose rounded quote fits both spending limits.
+	var lower := 0
+	var upper := wanted
+	while lower < upper:
+		var amount := lower + (upper - lower + 1) / 2
+		var cost := reserve_quote(Reserve.EURO, amount, true)
+		if cost > 0 and cost <= budget:
+			lower = amount
+		else:
+			upper = amount - 1
+	return lower
+
+
+func monetary_forecast(additional_issue := 0, euro_change := 0, gold_change := 0, cancel := false,
+		trade_cash_change := 0) -> Dictionary:
+	var purchase := automatic_euro_forecast(auto_euro, euro_change, trade_cash_change + additional_issue)
+	euro_change += int(purchase.amount)
+	var next := confidence.duplicate()
+	var euros := euro_cents + euro_change
+	var reasons := PackedStringArray()
+	var points := _commitment_points(next, euros, cancel, reasons)
+	if bank_available and annual_gdp > 0.0:
+		points += _reserve_confidence_points(next, euros, euro_change, additional_issue, points, reasons)
+	next.score = clampi(int(confidence.score) + clampi(points, -10, 3), 0, 100)
+	next.last_delta = int(next.score) - int(confidence.score)
+	next.last_reason = " · ".join(reasons)
+	next.opening_euros = euros
+	next.net_euros_sold = 0
+	var inflation := forecast_inflation(additional_issue, euro_change, gold_change)
+	var base := clampf(base_euros_per_crown / pow(1.0 + inflation / 100.0, 1.0 / DAYS_PER_YEAR), MIN_FACTOR, MAX_FACTOR)
+	return {"confidence": next, "inflation": inflation, "base": base, "automatic_purchase": purchase,
+		"exchange": _exchange_with_confidence(base, next.score)}
+
+
+func _commitment_points(next: Dictionary, euros: int, cancel: bool, reasons: PackedStringArray) -> int:
+	next.cooldown = maxi(int(next.cooldown) - 1, 0)
+	if next.commitment_euros == 0:
+		return 0
+	if cancel or not bank_available or next.commitment_days == 0 or euros < next.commitment_euros:
+		next.commitment_euros = 0
+		next.commitment_days = 0
+		next.cooldown = COMMITMENT_COOLDOWN
+		reasons.append("Compromiso incumplido −8")
+		return -8
+	next.commitment_days -= 1
+	if next.commitment_days == 0:
+		next.commitment_euros = 0
+		reasons.append("Compromiso completado +3")
+		return 3
+	reasons.append("Compromiso cumplido +1")
+	return 1
+
+
+func _reserve_confidence_points(next: Dictionary, euros: int, euro_change: int,
+		additional_issue: int, commitment_points: int, reasons: PackedStringArray) -> int:
+	var points := 0
+	var large_sale: bool = next.net_euros_sold - euro_change > next.opening_euros * 0.20
+	var large_issue := issued_today + additional_issue > annual_gdp * 0.01
+	next.issue_streak = mini(int(next.issue_streak) + 1, 3) if large_issue else 0
+	if large_sale:
+		points -= 3
+		reasons.append("Venta neta superior al 20 % −3")
+	if next.issue_streak >= 3:
+		points -= 2
+		reasons.append("Emisión elevada durante tres días o más −2")
+	if euros >= reserve_threshold(SCARCE_RESERVES):
+		next.adequate_days = mini(int(next.adequate_days) + 1, 3)
+		if next.adequate_days == 3:
+			next.scarce_days = 0
+	else:
+		next.adequate_days = 0
+		if next.grace == 0 and next.scarce_days < 3:
+			next.scarce_days += 1
+			points -= 2
+			reasons.append("Escasez de euros −2")
+	next.grace = maxi(int(next.grace) - 1, 0)
+	if euros >= reserve_threshold(RECOVERY_RESERVES) and not large_sale and not large_issue and commitment_points >= 0:
+		next.stable_days = mini(int(next.stable_days) + 1, 3)
+		if next.stable_days == 3 and int(next.score) + commitment_points < CONFIDENCE_NEUTRAL:
+			points += 1
+			reasons.append("Recuperación tras cierres estables +1")
+	else:
+		next.stable_days = 0
+	return points
+
+
+static func _exchange_with_confidence(base: float, score: int) -> float:
+	var adjustment := (score - CONFIDENCE_NEUTRAL) * (0.004 if score < CONFIDENCE_NEUTRAL else 0.002)
+	return clampf(base * (1.0 + adjustment), MIN_FACTOR, MAX_FACTOR)
 
 
 func close_monetary_day(output: int, starts_year: bool) -> void:
@@ -117,12 +313,20 @@ func close_monetary_day(output: int, starts_year: bool) -> void:
 	if gdp_history.size() > GDP_WINDOW:
 		gdp_history.pop_front()
 	_update_gdp()
-	annual_inflation = forecast_inflation()
+	var closing := monetary_forecast()
+	var purchase: Dictionary = closing.automatic_purchase
+	replenishing_euros = purchase.replenishing
+	euro_cents += int(purchase.amount)
+	money -= int(purchase.cost)
+	confidence = closing.confidence
+	annual_inflation = closing.inflation
 	issued_today = 0
 	var annual_factor := 1.0 + annual_inflation / 100.0
-	euros_per_crown = clampf(euros_per_crown / pow(annual_factor, 1.0 / DAYS_PER_YEAR), MIN_FACTOR, MAX_FACTOR)
+	base_euros_per_crown = closing.base
 	if starts_year:
 		price_index = clampf(price_index * annual_factor, MIN_FACTOR, MAX_FACTOR)
+	if purchase.cost > 0:
+		money_changed.emit(money)
 	monetary_state_changed.emit()
 
 
@@ -184,6 +388,7 @@ func trade(asset: Reserve, amount: int, buying: bool) -> bool:
 	var change := amount if buying else -amount
 	if asset == Reserve.EURO:
 		euro_cents += change
+		confidence.net_euros_sold -= change
 	else:
 		gold_grams += change
 	var quote := reserve_quote(asset, amount, buying)
@@ -194,10 +399,12 @@ func trade(asset: Reserve, amount: int, buying: bool) -> bool:
 
 func save_monetary_state() -> Dictionary:
 	return {
-		"annual_inflation": annual_inflation, "euros_per_crown": euros_per_crown,
+		"annual_inflation": annual_inflation, "euros_per_crown": base_euros_per_crown,
 		"euro_cents": euro_cents, "gold_grams": gold_grams, "issued_today": issued_today,
 		"price_index": price_index, "gdp_history": gdp_history.duplicate(),
 		"demolished_output_today": demolished_output_today,
+		"confidence": confidence.duplicate(),
+		"auto_euro": auto_euro.duplicate(), "replenishing_euros": replenishing_euros,
 	}
 
 
@@ -205,12 +412,26 @@ func restore_monetary_state(state: Dictionary) -> void:
 	if state.is_empty():
 		return
 	annual_inflation = float(state.annual_inflation)
-	euros_per_crown = float(state.euros_per_crown)
+	base_euros_per_crown = float(state.euros_per_crown)
 	euro_cents = int(state.euro_cents)
 	gold_grams = int(state.gold_grams)
 	issued_today = int(state.issued_today)
 	price_index = float(state.price_index)
 	demolished_output_today = int(state.get("demolished_output_today", 0))
+	confidence = CONFIDENCE_DEFAULTS.duplicate()
+	confidence.opening_euros = euro_cents
+	var saved_confidence: Dictionary = state.get("confidence", {})
+	for key in CONFIDENCE_DEFAULTS:
+		if CONFIDENCE_DEFAULTS[key] is int:
+			confidence[key] = int(saved_confidence.get(key, confidence[key]))
+	confidence.last_reason = str(saved_confidence.get("last_reason", ""))
+	var saved_auto_euro: Dictionary = state.get("auto_euro", AUTO_EURO_DEFAULTS)
+	auto_euro = {
+		"enabled": bool(saved_auto_euro.enabled),
+		"minimum": int(saved_auto_euro.minimum), "target": int(saved_auto_euro.target),
+		"daily_limit": int(saved_auto_euro.daily_limit), "cash_floor": int(saved_auto_euro.cash_floor),
+	}
+	replenishing_euros = bool(state.get("replenishing_euros", false)) and auto_euro.enabled
 	gdp_history.clear()
 	for output: Variant in state.gdp_history:
 		gdp_history.append(int(output))

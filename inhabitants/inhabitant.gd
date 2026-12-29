@@ -6,6 +6,7 @@ signal rent_due
 signal food_subsidy_paid(amount: int)
 signal shift_completed(workplace: Polygon2D)
 signal departed
+signal indoor_building_changed(building: Polygon2D)
 
 # Este script delega el cálculo de rutas en resident_routes.gd.
 const Routes := preload("res://world/transport/navigation/resident_routes.gd")
@@ -111,7 +112,10 @@ var _security_path := PackedVector2Array()
 var _security_waypoint := 0
 var _security_revision := -1
 var _security_routes: Routes
-var _prison_confined := false
+var _prison_confined := false:
+	set(confined):
+		_prison_confined = confined
+		_sync_indoor_building()
 var sex := _identity_rng.randi_range(Sex.MAN, Sex.WOMAN) as Sex
 var origin := Origin.UNKNOWN
 var full_name := _random_full_name()
@@ -244,7 +248,12 @@ var _movement := Movement.EXITING:
 					get_instance_id(), visual_appearance(), _tram_queue_ticket)
 			_tram_queue_ticket = -1
 			hide()
-var _door_building: Polygon2D
+		_sync_indoor_building()
+var _door_building: Polygon2D:
+	set(building):
+		_door_building = building
+		_sync_indoor_building()
+var _indoor_building_id := 0
 var _service: ServiceQueue
 var _tram: Routes.TramLine
 var _last_boarded_line := 0
@@ -297,6 +306,7 @@ func _enter_tree() -> void:
 		_schedule_movement.call(self, _movement_processing)
 	_snap_visual_position()
 	_sync_pedestrian_view()
+	_sync_indoor_building()
 
 
 func _ready() -> void:
@@ -309,6 +319,7 @@ func _ready() -> void:
 	_snap_visual_position()
 	_sync_pedestrian()
 	_sync_pedestrian_view()
+	_sync_indoor_building()
 
 
 func _notification(what: int) -> void:
@@ -317,14 +328,19 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESET_PHYSICS_INTERPOLATION:
 		_snap_visual_position()
 		_sync_pedestrian_view()
+		if routes != null and is_visible_in_tree():
+			routes.pedestrian_view.revision += 1
 	elif what == NOTIFICATION_LOCAL_TRANSFORM_CHANGED:
 		_track_visual_position()
+		if not Engine.is_in_physics_frame() and routes != null and is_visible_in_tree():
+			routes.pedestrian_view.revision += 1
 		_sync_pedestrian()
 		if not _visual_index_cell.has_point(_visual_current):
 			_sync_pedestrian_view()
 	elif what == NOTIFICATION_VISIBILITY_CHANGED:
 		_sync_pedestrian()
 		_sync_pedestrian_view()
+		_sync_indoor_building()
 
 
 func _sync_pedestrian_view() -> void:
@@ -367,6 +383,12 @@ func visual_facing(tick: int) -> int:
 	if _visual_tick == tick and _visual_current != _visual_previous:
 		return _visual_facing
 	return _visual_facing + 4
+
+
+func visual_positions(tick: int) -> Vector4:
+	var current := _visual_current if _visual_tick == tick else global_position
+	var previous := _visual_previous if _visual_tick == tick else current
+	return Vector4(previous.x, previous.y, current.x, current.y)
 
 
 func visual_position(tick: int, fraction: float) -> Vector2:
@@ -551,6 +573,16 @@ func current_inside_building() -> Polygon2D:
 	return _door_building if _door_building != null and is_inside_building(_door_building) else null
 
 
+func _sync_indoor_building() -> void:
+	if not is_inside_tree() or _exiting_tree:
+		return
+	var building := current_inside_building()
+	var id := building.get_instance_id() if is_instance_valid(building) else 0
+	if id != _indoor_building_id:
+		_indoor_building_id = id
+		indoor_building_changed.emit(building if id != 0 else null)
+
+
 func is_in_prison() -> bool:
 	return _prison_confined
 
@@ -688,13 +720,13 @@ func remove_from_city() -> void:
 	_leave_city()
 
 
-func is_on_weekly_rest(day := 0) -> bool:
+func is_on_weekly_rest(day := 0, start_minute: Variant = null) -> bool:
 	if day == 0:
 		day = _day
 	return not rest_weekdays.is_empty() and day > 0 and day != rest_skip_day \
-		and not _prison_confined and work_start_minute() >= 0 \
-		and weekly_rest_count.is_valid() and int(weekly_rest_count.call()) > 0 \
-		and rest_weekdays.has(posmod(day - 1, WEEKDAYS.size()))
+		and not _prison_confined and rest_weekdays.has(posmod(day - 1, WEEKDAYS.size())) \
+		and (work_start_minute() if start_minute == null else start_minute) >= 0 \
+		and weekly_rest_count.is_valid() and int(weekly_rest_count.call()) > 0
 
 
 func upcoming_rest_days() -> PackedStringArray:
@@ -1052,7 +1084,7 @@ func _advance_migration(destination: Vector2, anchor: Polygon2D, delta: float) -
 		var target := _travel_target()
 		var speed := routes.walking_speed(global_position)
 		var duration := minf(remaining, global_position.distance_to(target) / speed)
-		if not _step_to_travel_target(target, speed * remaining, duration):
+		if not _step_to_travel_target(target, speed * remaining, duration, speed):
 			return false
 		remaining -= duration
 		_waypoint += 1
@@ -1191,10 +1223,9 @@ func _move_for_activity(delta: float) -> void:
 			_route_revision = -1
 
 	var leaving_home := _movement == Movement.EXITING and _door_building == home_building
-	if _activity == Activity.WORK and (_visit == null or _arrival_activity == Activity.WORK) \
+	if not work_due and _activity == Activity.WORK and (_visit == null or _arrival_activity == Activity.WORK) \
 			and (leaving_home or _movement == Movement.TRAVELING) \
 			and current_hour.is_valid() and _hour_now() < _work_departure_hour() \
-			and not work_due \
 			and not (_work_shift_crosses_midnight() and _trip_day == _day - 1 and _visit != null):
 		if _visit == null and _is_inside_home() \
 				and (leisure < LEISURE_SEEK_THRESHOLD or _can_shop_for_family()):
@@ -1234,6 +1265,11 @@ func _move_for_activity(delta: float) -> void:
 	# Dentro del cuadrado, cruza únicamente el acceso asignado.
 	match _movement:
 		Movement.EXITING:
+			if not visible and _activity == Activity.RENT_HOME and _arrival_activity == Activity.WORK \
+					and _work_shift >= 0 and _door_building == _workplace:
+				var exit_delay: float = _workplace.shift_exit_delay_minutes()
+				if exit_delay > 0.0 and _work_shift_elapsed() < WORK_SHIFT_MINUTES + exit_delay:
+					return
 			if _move_out_of_building(delta):
 				_movement = Movement.TRAVELING
 				_release_door_access()
@@ -1291,7 +1327,7 @@ func _move_for_activity(delta: float) -> void:
 		var target := _lane_target(_travel_target(), _walk_segment_start)
 		var distance := global_position.distance_to(target)
 		var speed := routes.walking_speed(global_position)
-		if not _step_to_travel_target(target, speed * remaining, minf(remaining, distance / speed)):
+		if not _step_to_travel_target(target, speed * remaining, minf(remaining, distance / speed), speed):
 			return
 		routes.remember_walked_segment(_walk_segment_start, global_position)
 		remaining -= distance / speed
@@ -1368,7 +1404,7 @@ func _advance_security_trip(delta: float) -> void:
 		var target := _security_path[_security_waypoint]
 		var speed := routes.walking_speed(global_position)
 		var duration := minf(remaining, global_position.distance_to(target) / speed)
-		if not _step_toward(target, speed * remaining, duration):
+		if not _step_toward(target, speed * remaining, duration, PEDESTRIAN_SPACING_DELAY, speed):
 			return
 		remaining -= duration
 		_security_waypoint += 1
@@ -1595,7 +1631,8 @@ func _continue_route_from_exit_slot(slot: Vector2) -> void:
 
 func _move_to_access(target: Vector2, delta: float) -> bool:
 	var position_before_step := global_position
-	var distance := routes.walking_speed(position_before_step) * delta
+	var speed := routes.walking_speed(position_before_step)
+	var distance := speed * delta
 	var candidate := position_before_step.move_toward(target, distance)
 	# Dentro del edificio se comparte el acceso sin dibujar a los habitantes.
 	var right_edge := _door_building.polygon[2].x
@@ -1630,7 +1667,7 @@ func _move_to_access(target: Vector2, delta: float) -> bool:
 				if visible and _movement == Movement.EXITING:
 					# La salida visible usa la misma recuperación local que el resto del recorrido.
 					var before_recovery := global_position
-					var recovered := _step_toward(target, distance, delta, ACCESS_SPACING_DELAY)
+					var recovered := _step_toward(target, distance, delta, ACCESS_SPACING_DELAY, speed)
 					if global_position != before_recovery:
 						return recovered
 				_clear_exit_reservation()
@@ -1688,9 +1725,11 @@ func _hour_now() -> float:
 
 
 func _work_is_due() -> bool:
-	if governor_food_errand or not can_work() or _worked_today or not current_hour.is_valid() or is_on_weekly_rest():
+	if governor_food_errand or not can_work() or _worked_today or not current_hour.is_valid():
 		return false
 	var start := work_start_minute()
+	if is_on_weekly_rest(0, start):
+		return false
 	var minute := _hour_now() * 60.0
 	var departure := _work_departure_hour(start) * 60.0
 	var end := (float(start) if start >= 0 else departure) + WORK_SHIFT_MINUTES
@@ -2037,6 +2076,28 @@ func _can_pay_commute() -> bool:
 	return _commute_fare(_work_commute) + _commute_fare(_work_commute.return_visit) <= maxi(0, money)
 
 
+func _saved_work_return(start: Vector2, budget: int) -> Routes.Visit:
+	if _activity != Activity.RENT_HOME or _work_commute == null:
+		return null
+	var inbound := _work_commute.return_visit
+	if inbound.building != home_building:
+		return null
+	if start != inbound.origin:
+		# La ranura lateral cambia el primer tramo, pero no el resto del trayecto.
+		if not is_instance_valid(_workplace) or _door_building != _workplace \
+				or inbound.origin != Routes.access_point(_workplace) \
+				or not start.is_equal_approx(_walk_segment_start) or inbound.points.is_empty():
+			return null
+		var first := inbound.points.point_at(0)
+		if not routes.pedestrian_detour_is_clear(start, start, first):
+			return null
+	if not _has_current_commute() and not routes.commute_leg_is_passable(inbound):
+		return null
+	if _commute_fare(inbound) > budget:
+		return null
+	return inbound.for_commute()
+
+
 func _plan_route(request: Routes.RouteRequest, start: Vector2) -> void:
 	if governor_food_errand:
 		await _plan_governor_food_trip(request, start)
@@ -2065,12 +2126,8 @@ func _plan_route(request: Routes.RouteRequest, start: Vector2) -> void:
 			if _visit == null and routes.request_is_current(request):
 				await _plan_food_trip(request, start)
 		Activity.RENT_HOME, Activity.RETURN_HOME, Activity.SLEEP_HOME, Activity.REST_HOME:
-			if _activity == Activity.RENT_HOME and _work_commute != null \
-					and start == _work_commute.return_visit.origin \
-					and _work_commute.return_visit.building == home_building \
-					and (_has_current_commute() or routes.commute_leg_is_passable(_work_commute.return_visit)) \
-					and _commute_fare(_work_commute.return_visit) <= budget:
-				_visit = _work_commute.return_visit.for_commute()
+			_visit = _saved_work_return(start, budget)
+			if _visit != null:
 				return
 			var visit := await routes.find_requested_visit(start, home_building, transport_preferences, budget, request)
 			if routes.request_is_current(request):
@@ -2568,10 +2625,11 @@ func _waiting_for_door_slot() -> bool:
 		and global_position.distance_to(_visit.points.point_at(_waypoint)) <= Routes.DOOR_SLOT_DISTANCE
 
 
-func _step_to_travel_target(target: Vector2, distance: float, duration: float) -> bool:
+func _step_to_travel_target(target: Vector2, distance: float, duration: float, speed := 0.0) -> bool:
 	if _waiting_for_door_slot():
 		var access := _visit.points.point_at(_waypoint)
-		var wait_time := distance / maxf(0.001, routes.walking_speed(global_position))
+		var wait_speed := speed if speed > 0.0 else routes.walking_speed(global_position)
+		var wait_time := distance / maxf(0.001, wait_speed)
 		_record_pedestrian_block(access, wait_time)
 		return false
 	var near_door := _near_arrival_door(target)
@@ -2589,7 +2647,7 @@ func _step_to_travel_target(target: Vector2, distance: float, duration: float) -
 	var platform_access := near_tram and target != _visit.points.last()
 	var spacing_delay := ACCESS_SPACING_DELAY if near_door or near_tram else PEDESTRIAN_SPACING_DELAY
 	var previous_distance := global_position.distance_to(target)
-	if not _step_toward(target, distance, duration, spacing_delay):
+	if not _step_toward(target, distance, duration, spacing_delay, speed):
 		if crossing and (global_position.distance_to(target) >= previous_distance or _detour_point.is_finite()):
 			# Si el rodeo alejó al habitante de la ranura, debe volver a ella antes de reintentar.
 			_door_slot_reached = false
@@ -2626,7 +2684,8 @@ func _reset_pedestrian_detour() -> void:
 		routes.set_pedestrian_priority(get_instance_id(), 0.0)
 
 
-func _step_toward(target: Vector2, distance: float, duration: float, spacing_delay := PEDESTRIAN_SPACING_DELAY) -> bool:
+func _step_toward(target: Vector2, distance: float, duration: float,
+		spacing_delay := PEDESTRIAN_SPACING_DELAY, speed := 0.0) -> bool:
 	var start := global_position
 	var geometry := routes if _security_routes == null else _security_routes
 	var raw_target := target
@@ -2639,7 +2698,9 @@ func _step_toward(target: Vector2, distance: float, duration: float, spacing_del
 			if target == raw_target:
 				_lane_geometry_check = false
 		return start == target
-	var step_time := distance / routes.walking_speed(start)
+	if speed <= 0.0:
+		speed = routes.walking_speed(start)
+	var step_time := distance / speed
 	var direct_clear := routes.pedestrian_step_is_clear(get_instance_id(), start, direct, 1.0, true)
 	if _lane_geometry_check and not geometry.pedestrian_detour_is_clear(start, direct, target):
 		# La posición desviada no debe seguir una transición inválida: se recalcula desde aquí.
@@ -2669,7 +2730,7 @@ func _step_toward(target: Vector2, distance: float, duration: float, spacing_del
 		if not next_clear:
 			next_clear = _relaxed_pedestrian_step_is_clear(start, next, spacing_delay)
 		if geometry.pedestrian_detour_is_clear(start, _detour_point, target) and next_clear:
-			var next_duration := minf(step_time, start.distance_to(_detour_point) / maxf(0.001, routes.walking_speed(start)))
+			var next_duration := minf(step_time, start.distance_to(_detour_point) / maxf(0.001, speed))
 			_walk_to(next, next_duration)
 			if next == _detour_point:
 				_detour_point = Vector2.INF
@@ -2894,6 +2955,8 @@ func restore_commute(state: Dictionary, trams: Dictionary, restored_paths: Dicti
 			and routes.commute_leg_is_current(inbound, routes.revision, transport_preferences):
 		outbound.return_visit = inbound
 		_store_commute(outbound)
+		routes.remember_visit_approaches(outbound)
+		routes.remember_visit_approaches(inbound)
 
 
 func save_motion(indices: Dictionary, route_ids: Dictionary) -> Dictionary:

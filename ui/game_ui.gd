@@ -3,7 +3,7 @@ extends CanvasLayer
 signal build_requested(kind: Building.Kind)
 signal park_requested
 signal tram_toggled(enabled: bool)
-signal cobblestone_street_requested
+signal cobblestone_street_requested(pedestrian: bool)
 signal bulldozer_toggled(enabled: bool)
 signal build_tab_changed(tab: int)
 signal session_menu_changed(open: bool)
@@ -12,12 +12,14 @@ signal simulation_pause_changed(paused: bool)
 signal save_requested
 signal leave_requested(save_first: bool)
 signal building_panel_closed
+signal exterior_panel_visibility_changed(open: bool)
 signal housing_upgrade_requested
 signal building_residents_requested
 signal citizen_changed(citizen: Building.Inhabitant)
 signal citizen_building_requested(building: Building, family: Building.Inhabitant.Family)
 signal negative_family_selected(family: Building.Inhabitant.Family)
 signal building_warning_activated(building: Building)
+signal building_intro_visibility_changed(open: bool)
 
 const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const BalancesPanel := preload("res://ui/panels/balances_panel.gd")
@@ -40,18 +42,21 @@ const HelpPanel := preload("res://ui/panels/help_panel.gd")
 const CityEconomy := preload("res://world/economy/city_economy.gd")
 const EconomyPanel := preload("res://ui/panels/economy_panel.gd")
 const BuildingPanel := preload("res://ui/panels/building_panel.gd")
+const BuildingIntroModal := preload("res://ui/panels/building_intro_modal.tscn")
+const BuildingIntroModalScript := preload("res://ui/panels/building_intro_modal.gd")
 const CitizenPanel := preload("res://ui/panels/citizen_panel.gd")
 const Industry := preload("res://buildings/industrial.gd")
 const Commerce := preload("res://buildings/commercial.gd")
 const Residential := preload("res://buildings/residential.gd")
 const Cemetery := preload("res://buildings/cemetery.gd")
+const StreetLayer := preload("res://world/transport/cobblestone_layer.gd")
 const CobblestoneStreet := preload("res://world/transport/cobblestone_street.gd")
 const SecurityPanel := preload("res://ui/panels/security_panel.tscn")
 const PollutionPanel := preload("res://ui/panels/pollution_panel.tscn")
 const CrimeSystem := preload("res://crime/crime_system.gd")
 const SecurityOverlay := preload("res://ui/security_overlay.gd")
 const PollutionOverlay := preload("res://pollution/pollution_overlay.gd")
-enum CatalogTool { STREET = -3, TRAM = -2, PARK = -1 }
+enum CatalogTool { PEDESTRIAN_STREET = -4, STREET = -3, TRAM = -2, PARK = -1 }
 enum ViewMode { NONE, SECURITY, POLLUTION }
 
 const BUILD_CATALOG := {
@@ -65,7 +70,8 @@ const BUILD_CATALOG := {
 		Building.Kind.COMMERCIAL: ["Comercio", preload("res://buildings/commercial_isometric/view_01.png")],
 	},
 	"Transporte": {
-		CatalogTool.STREET: ["Calle adoquinada", preload("res://ui/cobblestone_street_thumbnail.png")],
+		CatalogTool.STREET: ["Calle adoquinada", null],
+		CatalogTool.PEDESTRIAN_STREET: ["Calle peatonal", null],
 		CatalogTool.TRAM: ["Tranvía", preload("res://world/transport/tram_wagon.png")],
 	},
 	"Espacio público": {
@@ -98,6 +104,8 @@ var _has_central_bank := false
 var _has_government_house := false
 var _read_governor: Callable
 var _population := 0
+var _municipal_balance := 0
+var _daily_balance := 0
 var _security_panel: PanelContainer
 var _security_legend: PanelContainer
 var _pollution_panel: PanelContainer
@@ -116,6 +124,7 @@ var _current_view: ViewMode = ViewMode.NONE
 var _negative_family_count := 0
 var _negative_families: Array[Dictionary] = []
 var _governor_defeat := false
+var _building_intro_modal: BuildingIntroModalScript
 
 @onready var _hud: HBoxContainer = $HUD
 @onready var _wealth_stat: RichTextLabel = %WealthStat
@@ -138,7 +147,14 @@ var _governor_defeat := false
 
 func _ready() -> void:
 	_setup_administration()
+	_building_intro_modal = BuildingIntroModal.instantiate()
+	add_child(_building_intro_modal)
+	_building_intro_modal.closed.connect(func() -> void: building_intro_visibility_changed.emit(false))
+	_building_intro_modal.action_requested.connect(_on_building_intro_action)
 	%CloseExterior.pressed.connect(_exterior_panel.hide)
+	_exterior_panel.visibility_changed.connect(func() -> void:
+		exterior_panel_visibility_changed.emit(is_exterior_panel_open())
+	)
 	%SessionButton.pressed.connect(_open_session_menu)
 	_game_speed.item_selected.connect(_on_game_speed_selected)
 	%PauseSimulation.toggled.connect(_on_simulation_pause_toggled)
@@ -195,7 +211,7 @@ func _setup_administration() -> void:
 	$PolicyButtons.move_child(menu.get_parent(), 0)
 	menu.toggled.connect(_expand_administration)
 	_admin_button("Gobierno", "M2 9L12 3L22 9ZM5 12V18M12 12V18M19 12V18M2 21H22", %LawsButton)
-	_admin_button("Economía", HelpPanel.COIN, %EconomyButton)
+	_admin_button("Economía", HelpPanel.EURO, %EconomyButton)
 	var people := _admin_button("Población", HelpPanel.POPULATION)
 	people.pressed.connect(func() -> void: _toggle_hud_popover(not $PopulationDetails.visible, 1))
 	$PopulationDetails.visibility_changed.connect(func() -> void:
@@ -648,13 +664,8 @@ func _toggle_population_origins(expanded: bool) -> void:
 
 
 func update_money(amount: int) -> void:
-	var money_text := Currency.format_amount(amount, true)
-	if amount > 0:
-		%MoneyValue.text = "[color=#E6DEC8]%s[/color]" % money_text
-	elif amount < 0:
-		%MoneyValue.text = "[color=#A62C22]%s[/color]" % money_text
-	else:
-		%MoneyValue.text = money_text
+	_municipal_balance = amount
+	_update_money_label()
 	for id in _build_cards:
 		if id == CatalogTool.TRAM:
 			continue
@@ -729,11 +740,15 @@ func _add_build_card(id: int, title: String, thumbnail: Texture2D) -> void:
 			description = "Marca el origen y las paradas con clics. Pulsa Finalizar línea o Intro para confirmar. Esc para cancelar."
 			color = TramLine.TRACK_COLOR
 			card.toggled.connect(_on_tram_toggled)
-		CatalogTool.STREET:
+		CatalogTool.STREET, CatalogTool.PEDESTRIAN_STREET:
+			var pedestrian := id == CatalogTool.PEDESTRIAN_STREET
 			base_cost = CobblestoneStreet.CONSTRUCTION_COST
 			description = "Los tramos vecinos se conectan automáticamente. Los peatones caminan un 20 % más rápido."
 			color = CobblestoneStreet.COLOR
-			card.pressed.connect(cobblestone_street_requested.emit)
+			card.icon = StreetLayer.street_thumbnail(pedestrian)
+			if pedestrian:
+				description = "Toda la calle es acera. Los peatones caminan un 20 % más rápido."
+			card.pressed.connect(cobblestone_street_requested.emit.bind(pedestrian))
 		CatalogTool.PARK:
 			base_cost = Park.CONSTRUCTION_COST
 			description = "Coloca un parque con césped, árboles y flores."
@@ -991,6 +1006,49 @@ func open_economy() -> void:
 	%EconomyButton.set_pressed_no_signal(true)
 
 
+func show_building_intro(kind: Building.Kind) -> void:
+	if _building_intro_modal == null:
+		return
+	match kind:
+		Building.Kind.GOVERNMENT_HOUSE:
+			_building_intro_modal.open(
+				"Casa de Gobierno",
+				"Has establecido la sede del gobierno municipal. Desde aquí diriges la ciudad.",
+				[
+					"Desbloquea el botón Gobierno para promulgar leyes por ámbitos (trabajo, vivienda, inmigración, fiscalidad, protección social, seguridad y medio ambiente).",
+					"Alberga al gobernador y permite gestionar su personal y reservas de comida.",
+				],
+				"Abrir Gobierno",
+				"open_laws"
+			)
+			building_intro_visibility_changed.emit(true)
+		Building.Kind.CENTRAL_BANK:
+			_building_intro_modal.open(
+				"Banco Central",
+				"Has fundado la autoridad económica de la ciudad.",
+				[
+					"Desbloquea el botón Economía para consultar el presupuesto municipal y el balance diario.",
+					"Permite gestionar impuestos, inflación, PIB y reservas en euros y oro.",
+				],
+				"Abrir Economía",
+				"open_economy"
+			)
+			building_intro_visibility_changed.emit(true)
+
+
+func is_building_intro_open() -> bool:
+	return _building_intro_modal != null and _building_intro_modal.visible
+
+
+func _on_building_intro_action(action_id: String) -> void:
+	match action_id:
+		"open_laws":
+			if _has_government_house and not _laws_panel.visible:
+				_toggle_laws()
+		"open_economy":
+			open_economy()
+
+
 func set_central_bank_built(built: bool) -> void:
 	_has_central_bank = built
 	if not built:
@@ -1021,6 +1079,25 @@ func close_economy() -> bool:
 func update_daily_balances(transport: int, rent: int, transport_yesterday: int, rent_yesterday: int,
 		laws_today: Dictionary, laws_yesterday: Dictionary) -> void:
 	_balances_panel.update_daily_balances(transport, rent, transport_yesterday, rent_yesterday, laws_today, laws_yesterday)
+	_daily_balance = BalancesPanel.net_cash_total(transport, rent, laws_today)
+	_update_money_label()
+
+
+func _update_money_label() -> void:
+	var label: RichTextLabel = %MoneyValue
+	var caption := "%s [font_size=22](%s)[/font_size]" % [
+		BalanceText.format_balance(label, _municipal_balance, true),
+		BalanceText.format_balance(label, _daily_balance, true, true),
+	]
+	caption = caption.replace(" ç", "ç")
+	if label.text == caption:
+		return
+	label.text = caption
+	var content: HBoxContainer = %MoneyCount.get_node("Content")
+	var padding := content.offset_left - content.offset_right
+	var chevron_width: float = %MoneyChevron.get_combined_minimum_size().x
+	var separation := content.get_theme_constant(&"separation")
+	%MoneyCount.custom_minimum_size.x = maxf(192, label.get_content_width() + padding + chevron_width + separation)
 
 
 func open_tram_panel(line: TramLine) -> void:
@@ -1160,6 +1237,7 @@ func covers_pointer(viewport_position: Vector2) -> bool:
 		or (_views_menu != null and _views_menu.visible)
 		or (_pollution_panel != null and _pollution_panel.visible and _pollution_panel.get_global_rect().has_point(viewport_position))
 		or (_pollution_legend != null and _pollution_legend.visible and _pollution_legend.get_global_rect().has_point(viewport_position))
+		or (_building_intro_modal != null and _building_intro_modal.covers_pointer(viewport_position))
 		or (_economy_panel.visible and _economy_panel.get_global_rect().has_point(viewport_position))
 		or (_laws_panel.visible and _laws_panel.get_global_rect().has_point(viewport_position))
 		or (_help_panel.visible and _help_panel.get_global_rect().has_point(viewport_position))
@@ -1291,7 +1369,7 @@ func set_build_cost_preview(pointer: Vector2, cost: int) -> void:
 	panel.position = (pointer + offset).clamp(Vector2.ZERO, (viewport_size - panel.size).max(Vector2.ZERO))
 
 
-func set_build_capacity_hint(placing: bool, kind: Building.Kind, placing_street := false, placing_park := false) -> void:
+func set_build_capacity_hint(placing: bool, kind: Building.Kind, placing_street := false, placing_park := false, pedestrian := false) -> void:
 	var hint: Label = %BuildCapacityHint
 	var message := ""
 	if placing_street:
@@ -1319,7 +1397,7 @@ func set_build_capacity_hint(placing: bool, kind: Building.Kind, placing_street 
 			continue
 		var card: Button = _build_cards[id]
 		card.set_pressed_no_signal(
-			(placing_street and id == CatalogTool.STREET)
+			(placing_street and id == (CatalogTool.PEDESTRIAN_STREET if pedestrian else CatalogTool.STREET))
 			or (placing and not placing_street and id == kind)
 			or (placing_park and id == CatalogTool.PARK)
 		)
@@ -1429,6 +1507,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not event.is_action_pressed("ui_cancel"):
 		return
 	if not %SessionOverlay.visible:
+		if _building_intro_modal != null and _building_intro_modal.dismiss():
+			get_viewport().set_input_as_handled()
+			return
 		if _close_help():
 			get_viewport().set_input_as_handled()
 			return

@@ -360,6 +360,8 @@ var _next_graph_point := 2
 var _graph_segments: Array[Dictionary] = []
 var _last_street_revision := -1
 var _paving_cells: Dictionary[Vector2i, int] = {}
+var _pedestrian_cells: Dictionary[Vector2i, int] = {}
+var _pedestrian_centers: Dictionary[Vector2i, int] = {}
 var _sidewalk_graph := AStar2D.new()
 var _next_sidewalk_point := 2
 var _sidewalk_crossings: Dictionary[int, int] = {}
@@ -1023,6 +1025,7 @@ func restore_frequent_visits(saves: Node, records: Array[Dictionary], buildings:
 		entry.fare_budget = budget
 		entry.preferences = preferences
 		_shared_visits[key] = entry
+		remember_visit_approaches(visit)
 
 
 func _collect_path_tasks() -> void:
@@ -1476,33 +1479,37 @@ func preferred_commute_fare(leg: Visit, preferences: TransportPreferences, reque
 	return unrestricted.tram.fare if unrestricted != null and unrestricted.tram != null else 0
 
 
-func add_street_area(area: Rect2) -> void:
+func add_street_area(area: Rect2, pedestrian := false) -> void:
 	_update_street_cells(area, true)
-	_update_paving_cells(area, 1)
+	_update_paving_cells(area, 1, _paving_cells)
+	if pedestrian:
+		_update_paving_cells(area, 1, _pedestrian_cells)
 	revision += 1
 	_last_street_revision = revision
 
 
-func remove_street_area(area: Rect2) -> void:
+func remove_street_area(area: Rect2, pedestrian := false) -> void:
 	_update_street_cells(area, false)
-	_update_paving_cells(area, -1)
+	_update_paving_cells(area, -1, _paving_cells)
+	if pedestrian:
+		_update_paving_cells(area, -1, _pedestrian_cells)
 	revision += 1
 	_last_street_revision = revision
 
 
-func _update_paving_cells(area: Rect2, change: int) -> void:
+func _update_paving_cells(area: Rect2, change: int, coverage: Dictionary[Vector2i, int]) -> void:
 	var first := _paving_cell(area.position)
 	var end := _paving_cell(area.end)
 	for y in range(first.y, end.y):
 		for x in range(first.x, end.x):
 			var cell := Vector2i(x, y)
-			var count := int(_paving_cells.get(cell, 0)) + change
-			if _paving_cells.has(cell) != (count > 0):
+			var count := int(coverage.get(cell, 0)) + change
+			if coverage.has(cell) != (count > 0):
 				_sidewalk_dirty_cells[cell] = true
 			if count == 0:
-				_paving_cells.erase(cell)
+				coverage.erase(cell)
 			else:
-				_paving_cells[cell] = count
+				coverage[cell] = count
 
 
 static func _paving_cell(point: Vector2) -> Vector2i:
@@ -1527,9 +1534,10 @@ func _update_street_cells(area: Rect2, added: bool) -> void:
 
 
 # La red se deriva de las mismas celdas que usa el pavimento dibujado.
-# Solo hay acera junto a una celda vacía, incluso si se solapan dos módulos.
+# La acera sigue el perímetro y también cubre las celdas de las calles peatonales.
 func _rebuild_sidewalk_graph() -> void:
 	_sidewalk_graph.clear()
+	_pedestrian_centers.clear()
 	_next_sidewalk_point = 2
 	_sidewalk_crossings.clear()
 	_sidewalk_nodes_by_cell.clear()
@@ -1569,6 +1577,9 @@ func _refresh_sidewalk_graph() -> void:
 				_sidewalk_crossings.erase(middle)
 				_sidewalk_crossings.erase(other)
 	for cell in local:
+		if _pedestrian_centers.has(cell):
+			_remove_sidewalk_point(_pedestrian_centers[cell])
+			_pedestrian_centers.erase(cell)
 		for side in SIDEWALK_DIRECTIONS.size():
 			_remove_sidewalk_edge(cell, side)
 	_update_sidewalk_graph(local, crossing_sources)
@@ -1579,9 +1590,13 @@ func _update_sidewalk_graph(cells: Dictionary[Vector2i, bool], crossing_sources:
 	for cell in cells:
 		if not _paving_cells.has(cell):
 			continue
+		var pedestrian := _pedestrian_cells.has(cell)
+		if pedestrian:
+			var center := (Vector2(cell) + Vector2(0.5, 0.5)) * CobblestoneStreet.LATTICE
+			_pedestrian_centers[cell] = _add_sidewalk_point(center)
 		for side in SIDEWALK_DIRECTIONS.size():
 			var outward: Vector2i = SIDEWALK_DIRECTIONS[side]
-			if _paving_cells.has(cell + outward):
+			if not pedestrian and _paving_cells.has(cell + outward):
 				continue
 			var edge := Vector3i(cell.x, cell.y, side)
 			var tangent := Vector2i(-outward.y, outward.x)
@@ -1596,6 +1611,10 @@ func _update_sidewalk_graph(cells: Dictionary[Vector2i, bool], crossing_sources:
 			_sidewalk_edges[edge] = PackedInt64Array([start, middle, end])
 			_connect_sidewalk_points(start, middle)
 			_connect_sidewalk_points(middle, end)
+			if pedestrian:
+				_connect_sidewalk_points(_pedestrian_centers[cell], middle)
+				if _pedestrian_centers.has(cell + outward):
+					_connect_sidewalk_points(_pedestrian_centers[cell], _pedestrian_centers[cell + outward])
 			for vertex in [first, last]:
 				if not _sidewalk_vertices.has(vertex):
 					_sidewalk_vertices[vertex] = {}
@@ -1639,12 +1658,16 @@ func _remove_sidewalk_edge(cell: Vector2i, side: int) -> void:
 	_remove_sidewalk_vertex_contact(first, points[0])
 	_remove_sidewalk_vertex_contact(first + tangent, points[2])
 	for id in points:
-		var bucket := _paving_cell(_sidewalk_graph.get_point_position(id))
-		_sidewalk_nodes_by_cell[bucket].erase(id)
-		if _sidewalk_nodes_by_cell[bucket].is_empty():
-			_sidewalk_nodes_by_cell.erase(bucket)
-		_sidewalk_graph.remove_point(id)
+		_remove_sidewalk_point(id)
 	_sidewalk_edges.erase(edge)
+
+
+func _remove_sidewalk_point(id: int) -> void:
+	var bucket := _paving_cell(_sidewalk_graph.get_point_position(id))
+	_sidewalk_nodes_by_cell[bucket].erase(id)
+	if _sidewalk_nodes_by_cell[bucket].is_empty():
+		_sidewalk_nodes_by_cell.erase(bucket)
+	_sidewalk_graph.remove_point(id)
 
 
 func _remove_sidewalk_vertex_contact(vertex: Vector2i, id: int) -> void:
@@ -1739,6 +1762,14 @@ func intersection_crossing_segments() -> PackedVector2Array:
 		var tangent := Vector2i(-outward.y, outward.x)
 		var start_cell := _paving_cell(start)
 		var end_cell := _paving_cell(end)
+		var crosses_pedestrian := false
+		var span := absi(start_cell.x - end_cell.x) + absi(start_cell.y - end_cell.y)
+		for step in range(span + 1):
+			if _pedestrian_cells.has(start_cell - outward * step):
+				crosses_pedestrian = true
+				break
+		if crosses_pedestrian:
+			continue
 		for side: int in [-1, 1]:
 			var along := tangent * side
 			var start_branch := _has_crossing_branch(start_cell, outward, along)
@@ -2382,7 +2413,9 @@ func _remember_walking_path(key: Vector4, entry: WalkingPath) -> void:
 func _find_path(start: Vector2, end: Vector2, request: RouteRequest, skip_origin := true) -> RoutePoints:
 	var skip := int(skip_origin)
 	if not _fixed_points.has(start) or not _fixed_points.has(end):
-		var points := _find_sidewalk_path(start, end)
+		var points := _reuse_nearby_approach(start, end)
+		if points.is_empty():
+			points = _find_sidewalk_path(start, end)
 		if points.is_empty():
 			points = await _find_uncached_path(start, end, true, request)
 		return RoutePoints.new(points, false, skip)
@@ -2400,9 +2433,12 @@ func _find_path(start: Vector2, end: Vector2, request: RouteRequest, skip_origin
 			cached = null
 	if cached == null:
 		var entry := WalkingPath.new()
-		entry.points = _find_sidewalk_path(first, last)
-		entry.uses_sidewalk = not entry.points.is_empty()
-		if not entry.uses_sidewalk:
+		entry.points = _reuse_nearby_approach(first, last)
+		var reused := not entry.points.is_empty()
+		if not reused:
+			entry.points = _find_sidewalk_path(first, last)
+			entry.uses_sidewalk = not entry.points.is_empty()
+		if entry.points.is_empty():
 			entry.points = _try_walked_trail(first, last)
 			entry.uses_shared_trail = not entry.points.is_empty()
 		if entry.points.is_empty():
@@ -2415,6 +2451,8 @@ func _find_path(start: Vector2, end: Vector2, request: RouteRequest, skip_origin
 		if cached == null:
 			cached = entry
 			cached.trail_day = _trail_day
+			if not reused:
+				_remember_approach_pair(entry.points)
 		else:
 			_erase_walking_path(key)
 	cached.geometry_revision = _geometry_revision
@@ -2493,7 +2531,7 @@ func _find_uncached_path(start: Vector2, end: Vector2, try_trails: bool, request
 
 
 func _remember_destination_approach(destination: Vector2, path: PackedVector2Array) -> void:
-	if path.size() < 3 or path.size() > 64:
+	if path.size() < 2 or path.size() > 64:
 		return
 	var approaches: Array = _destination_approaches.get(destination, [])
 	for existing: PackedVector2Array in approaches:
@@ -2505,6 +2543,53 @@ func _remember_destination_approach(destination: Vector2, path: PackedVector2Arr
 		_destination_approaches.erase(_destination_approaches.keys()[0])
 	approaches.append(path)
 	_destination_approaches[destination] = approaches
+
+
+func remember_visit_approaches(visit: Visit) -> void:
+	_remember_approach_pair(visit.points.with_first(visit.origin).to_packed())
+	if visit.tram != null:
+		var stop := visit.tram.stop_position(visit.alighting_stop)
+		_remember_approach_pair(visit.after_tram.with_first(stop).to_packed())
+
+
+func _remember_approach_pair(path: PackedVector2Array) -> void:
+	if path.size() < 2 or path.size() > 64:
+		return
+	_remember_destination_approach(path[-1], path)
+	var reverse := path.duplicate()
+	reverse.reverse()
+	_remember_destination_approach(reverse[-1], reverse)
+
+
+func _reuse_nearby_approach(start: Vector2, end: Vector2) -> PackedVector2Array:
+	var best := PackedVector2Array()
+	if _destination_approaches.is_empty() or start == end or not is_walkable(start) or not is_walkable(end):
+		return best
+	var radius_squared := DOOR_SLOT_DISTANCE * DOOR_SLOT_DISTANCE
+	var best_connection := INF
+	for destination: Vector2 in _destination_approaches:
+		var end_offset := end.distance_squared_to(destination)
+		if end_offset > radius_squared or end_offset >= best_connection:
+			continue
+		for path: PackedVector2Array in _destination_approaches[destination]:
+			var start_offset := start.distance_squared_to(path[0])
+			if start_offset > radius_squared or start_offset + end_offset >= best_connection:
+				continue
+			if (start != path[0] and not _segment_is_clear(start, path[0])) \
+					or (end != destination and not _segment_is_clear(destination, end)):
+				continue
+			best = path
+			best_connection = start_offset + end_offset
+	if best.is_empty():
+		return best
+	var connected := best.duplicate()
+	if start != connected[0]:
+		connected.insert(0, start)
+	if end != connected[-1]:
+		connected.append(end)
+	if route_measurement:
+		route_measurements.reused_approaches += 1
+	return connected
 
 
 func _reuse_destination_approach(start: Vector2, end: Vector2) -> PackedVector2Array:

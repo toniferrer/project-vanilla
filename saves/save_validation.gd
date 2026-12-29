@@ -92,6 +92,10 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 		return false
 	if city.get("connected_sidewalk_routes", false) is not bool:
 		return false
+	if city.get("has_shown_central_bank_intro", false) is not bool:
+		return false
+	if city.get("has_shown_government_house_intro", false) is not bool:
+		return false
 	if city.has("governor_identity"):
 		var identity: Variant = city.governor_identity
 		if not identity is Dictionary or not valid_name(identity.get("full_name")) \
@@ -232,6 +236,11 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 			return false
 		var position := read_vector(building.position)
 		var kind := int(building.kind) as Building.Kind
+		if building.has("patrol_points"):
+			var patrol: Variant = building.patrol_points
+			if kind != Building.Kind.POLICE_STATION or building.entrance != index or not _points(patrol) \
+					or patrol.size() > PoliceStation.MAX_PATROL_POINTS or read_vector(patrol[0]).is_equal_approx(read_vector(patrol[-1])):
+				return false
 		if positions.has(position) or (not Building.is_residential(kind) \
 				and kind != Building.Kind.GOVERNMENT_HOUSE and not building.residents.is_empty()):
 			return false
@@ -653,6 +662,16 @@ static func _valid_monetary_state(state: Variant) -> bool:
 			return false
 	if not integer(state.get("demolished_output_today", 0)):
 		return false
+	if state.has("confidence") and not _valid_confidence(state.confidence):
+		return false
+	var replenishing: Variant = state.get("replenishing_euros", false)
+	if not replenishing is bool:
+		return false
+	if state.has("auto_euro"):
+		if not _valid_auto_euro(state.auto_euro) or (replenishing and not state.auto_euro.enabled):
+			return false
+	elif replenishing:
+		return false
 	var history: Variant = state.get("gdp_history")
 	if not history is Array or history.size() > CityEconomy.GDP_WINDOW:
 		return false
@@ -660,6 +679,35 @@ static func _valid_monetary_state(state: Variant) -> bool:
 		if not integer(output):
 			return false
 	return true
+
+
+static func _valid_auto_euro(settings: Variant) -> bool:
+	if not settings is Dictionary or not settings.get("enabled") is bool:
+		return false
+	for key in ["minimum", "target", "daily_limit", "cash_floor"]:
+		if not integer(settings.get(key), 0):
+			return false
+	return CityEconomy.valid_auto_euro_limits(int(settings.minimum), int(settings.target),
+		int(settings.daily_limit), int(settings.cash_floor))
+
+
+static func _valid_confidence(state: Variant) -> bool:
+	if not state is Dictionary:
+		return false
+	var limits := {
+		"score": 100, "grace": CityEconomy.CONFIDENCE_GRACE,
+		"scarce_days": 3, "adequate_days": 3, "stable_days": 3, "issue_streak": 3,
+		"opening_euros": CityEconomy.MAX_AMOUNT, "commitment_euros": CityEconomy.MAX_AMOUNT,
+		"commitment_days": CityEconomy.COMMITMENT_DAYS, "cooldown": CityEconomy.COMMITMENT_COOLDOWN,
+	}
+	for key in limits:
+		if not integer(state.get(key), 0, limits[key]):
+			return false
+	var reason: Variant = state.get("last_reason")
+	return integer(state.get("net_euros_sold"), -CityEconomy.MAX_AMOUNT, int(state.opening_euros)) \
+		and integer(state.get("last_delta"), -10, 3) and reason is String and reason.length() <= 300 \
+		and (state.commitment_days == 0 or state.commitment_euros > 0) \
+		and (state.commitment_euros == 0 or state.cooldown == 0)
 
 
 static func _valid_business(business: Variant, kind: int) -> bool:
@@ -738,7 +786,7 @@ static func _valid_cobblestone_streets(streets: Variant, occupied: Array) -> boo
 	var centers: Array[Vector2] = []
 	for entry in streets:
 		if not entry is Dictionary or not _vector(entry.get("position")) \
-				or not integer(entry.get("turns", 0), 0, 3):
+				or not integer(entry.get("turns", 0), 0, 3) or not entry.get("pedestrian", false) is bool:
 			return false
 		var center := read_vector(entry.position)
 		var footprint := CobblestoneStreet.footprint(center)

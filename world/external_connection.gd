@@ -62,6 +62,10 @@ func contains_point(point: Vector2) -> bool:
 	return Rect2(-SPRITE_ANCHOR, SPRITE.get_size()).has_point(sprite_position)
 
 
+func set_highlighted(highlighted: bool) -> void:
+	self_modulate = Color(0.75, 0.93, 1.25) if highlighted else Color.WHITE
+
+
 func arrival_position() -> Vector2:
 	return to_global(ARRIVAL_OFFSET)
 

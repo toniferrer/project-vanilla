@@ -9,6 +9,19 @@ func kind() -> Kind:
 const COVERAGE_RADIUS := 20
 const OFFICERS_PER_SHIFT := 4
 const JOB_CAPACITY := OFFICERS_PER_SHIFT * Inhabitant.POLICE_SHIFT_COUNT
+const MAX_PATROL_POINTS := 32
+
+var patrol_points := PackedVector2Array()
+
+
+func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dictionary, route_ids: Dictionary) -> Dictionary:
+	var state := super.save_state(indices, resident_keys, family_ids, route_ids)
+	if _entrance == self and not patrol_points.is_empty():
+		var points: Array = []
+		for point in patrol_points:
+			points.append([point.x, point.y])
+		state["patrol_points"] = points
+	return state
 
 
 func module_capacity() -> int:

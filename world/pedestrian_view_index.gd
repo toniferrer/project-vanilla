@@ -2,6 +2,7 @@ extends RefCounted
 
 const CELL_SIZE := 512.0
 
+var revision := 0
 var _cells: Dictionary[Vector2i, Dictionary] = {}
 var _coverage: Dictionary[Node2D, Rect2i] = {}
 var _query_coverage := Rect2i()
@@ -14,6 +15,7 @@ func update(person: Node2D, previous: Vector2, current: Vector2) -> Rect2:
 	if _coverage.get(person, Rect2i()) != coverage:
 		remove(person)
 		_coverage[person] = coverage
+		revision += 1
 		if _query_coverage.intersects(coverage):
 			_query_coverage = Rect2i()
 		for y in range(coverage.position.y, coverage.end.y):
@@ -32,6 +34,7 @@ func remove(person: Node2D) -> void:
 		return
 	var coverage := _coverage[person]
 	_coverage.erase(person)
+	revision += 1
 	if _query_coverage.intersects(coverage):
 		_query_coverage = Rect2i()
 	for y in range(coverage.position.y, coverage.end.y):

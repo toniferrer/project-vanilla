@@ -1,5 +1,5 @@
 shader_type canvas_item;
-render_mode blend_premul_alpha;
+render_mode blend_premul_alpha, skip_vertex_transform;
 
 uniform sampler2D walk_atlas : filter_linear, repeat_disable;
 uniform sampler2D woman_atlas : filter_linear, repeat_disable;
@@ -7,6 +7,9 @@ uniform float adult_age;
 uniform float quad_size;
 uniform float walk_frame;
 uniform vec4 billboard_basis;
+uniform bool interpolate_position;
+uniform float step_fraction;
+uniform vec2 world_billboard_x;
 
 varying flat vec2 cell;
 varying flat float uniform_variant;
@@ -37,6 +40,13 @@ void vertex() {
 	}
 	cell = vec2(frame, mod(facing, 4.0));
 	uniform_variant = INSTANCE_CUSTOM.w;
+	if (interpolate_position) {
+		// El lote general guarda el desplazamiento del paso en la primera columna.
+		VERTEX = MODEL_MATRIX[3].xy + MODEL_MATRIX[0].xy * step_fraction
+				+ world_billboard_x * VERTEX.x + MODEL_MATRIX[1].xy * VERTEX.y;
+	} else {
+		VERTEX = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
+	}
 }
 
 void fragment() {

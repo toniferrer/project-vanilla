@@ -8,10 +8,17 @@ const COVERAGE_RADIUS := PoliceStation.COVERAGE_RADIUS * 48.0
 const WITNESS_RADIUS := 3.0 * 48.0
 const PATROL_OFFSETS := [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]
 
+class PatrolCircuit:
+	var revision := -1
+	var segments: Array[PackedVector2Array] = []
+
+
 var _staffed_stations: Dictionary[Building, Array] = {}
 var _station_modules: Dictionary[Building, bool] = {}
 var _on_duty: Dictionary[Resident, bool] = {}
 var _patrol_points: Dictionary[Resident, int] = {}
+var _custom_patrols: Dictionary[Resident, bool] = {}
+var _circuits: Dictionary[PoliceStation, PatrolCircuit] = {}
 var routes := Routes.new(Resident.RADIUS, 0.1, 192.0)
 
 
@@ -25,6 +32,8 @@ func add_module(building: Building, footprint: Rect2) -> void:
 func remove_module(building: Building) -> void:
 	_station_modules.erase(building)
 	_staffed_stations.erase(building)
+	if building is PoliceStation:
+		_circuits.erase(building)
 	if building.kind() != Building.Kind.SECURITY_FENCE:
 		routes.remove_building(building)
 
@@ -50,6 +59,7 @@ func update_staffing(entrances: Dictionary, patrols_per_module: int) -> bool:
 	for officer: Resident in _patrol_points.keys():
 		if not on_patrol(officer):
 			_patrol_points.erase(officer)
+			_custom_patrols.erase(officer)
 			if is_instance_valid(officer):
 				officer.end_security_trip()
 	return coverage_changed
@@ -92,6 +102,7 @@ func dispatch(officer: Resident, destination: Vector2) -> bool:
 	if not travel(officer, destination):
 		return false
 	_patrol_points.erase(officer)
+	_custom_patrols.erase(officer)
 	return true
 
 
@@ -115,12 +126,58 @@ func responders(position: Vector2, excluded: Dictionary, alarm: bool, global_ala
 	return witnesses
 
 
+func patrol_segment(origin: Vector2, destination: Vector2) -> PackedVector2Array:
+	if not routes.bounds.has_point(origin) or not routes.bounds.has_point(destination) \
+			or not routes.is_walkable(origin) or not routes.is_walkable(destination):
+		return PackedVector2Array()
+	return routes.find_path(origin, destination)
+
+
+func patrol_circuit(station: PoliceStation) -> Array[PackedVector2Array]:
+	if station.patrol_points.is_empty():
+		return []
+	var circuit: PatrolCircuit = _circuits.get(station)
+	if circuit == null or circuit.revision != routes.revision:
+		circuit = PatrolCircuit.new()
+		circuit.revision = routes.revision
+		for index in station.patrol_points.size():
+			var next := (index + 1) % station.patrol_points.size()
+			circuit.segments.append(patrol_segment(station.patrol_points[index], station.patrol_points[next]))
+		_circuits[station] = circuit
+	return circuit.segments
+
+
+func set_patrol_circuit(station: PoliceStation, points: PackedVector2Array) -> void:
+	station.patrol_points = points.duplicate()
+	_circuits.erase(station)
+	for officer: Resident in _staffed_stations.get(station, []):
+		if _patrol_points.erase(officer):
+			officer.end_security_trip()
+		_custom_patrols.erase(officer)
+
+
 func continue_patrols(busy: Dictionary) -> void:
-	for station: Building in _staffed_stations:
-		for officer: Resident in _staffed_stations[station]:
+	for station: PoliceStation in _staffed_stations:
+		var segments := patrol_circuit(station)
+		var custom := not segments.is_empty()
+		for segment in segments:
+			if segment.is_empty():
+				custom = false
+				break
+		var officers: Array = _staffed_stations[station]
+		for slot in officers.size():
+			var officer: Resident = officers[slot]
 			if busy.has(officer) or not officer.is_available_for_security_trip():
 				continue
-			if officer.security_destination().is_finite() and not officer.security_trip_arrived() and not officer.security_trip_blocked():
+			if _patrol_points.has(officer) and _custom_patrols.has(officer) != custom:
+				officer.end_security_trip()
+				_patrol_points.erase(officer)
+				_custom_patrols.erase(officer)
+			if officer.security_destination().is_finite() and not officer.security_trip_arrived() \
+					and not officer.security_trip_blocked():
+				continue
+			if custom:
+				_continue_circuit(station, officer, slot, officers.size())
 				continue
 			var index := int(_patrol_points.get(officer, officer.get_instance_id() % PATROL_OFFSETS.size()))
 			for attempt in PATROL_OFFSETS.size():
@@ -129,6 +186,28 @@ func continue_patrols(busy: Dictionary) -> void:
 				if travel(officer, destination):
 					break
 			_patrol_points[officer] = index
+
+
+func _continue_circuit(station: PoliceStation, officer: Resident, slot: int, count: int) -> void:
+	var points := station.patrol_points
+	if _custom_patrols.has(officer) and officer.security_trip_arrived():
+		var next := (int(_patrol_points[officer]) + 1) % points.size()
+		if travel(officer, points[next]):
+			_patrol_points[officer] = next
+			return
+	var origin := officer.security_trip_origin()
+	var candidates := range(points.size())
+	if officer.visible:
+		candidates.sort_custom(func(a: int, b: int) -> bool:
+			return origin.distance_squared_to(points[a]) < origin.distance_squared_to(points[b]))
+	else:
+		var first := floori(float(slot) * points.size() / count)
+		candidates = range(first, points.size()) + range(first)
+	for index: int in candidates:
+		if travel(officer, points[index]):
+			_patrol_points[officer] = index
+			_custom_patrols[officer] = true
+			return
 
 
 func travel(officer: Resident, destination: Vector2) -> bool:

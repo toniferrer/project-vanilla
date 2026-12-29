@@ -20,8 +20,9 @@ const OVERVIEW_COLOR := Color("#6b5d4f")
 
 # Firma de vecindad: las 4 × 4 celdas de media baldosa que rodean el centro
 # (de -48 a 48 px en cada eje). Solo las baldosas a ≤ 48 px por eje pueden
-# cubrir esas celdas, así que la firma lo determina todo lo visible.
+# cubrir esas celdas. La segunda máscara registra la cobertura de losas peatonales.
 const WINDOW := 4
+const PEDESTRIAN_SHIFT := WINDOW * WINDOW
 const CELL := 0.5 # Tamaño de celda en unidades de baldosa (24 px / 48 px).
 const MAX_CACHED_TEXTURES := 256
 # Cada acera, incluido el bordillo, ocupa el 20 % del ancho visible.
@@ -53,6 +54,7 @@ var _preview_tiles: Dictionary[Vector2, RID] = {}
 var _preview_signatures: Dictionary[Vector2, int] = {}
 var _preview_locations: Array[Vector2] = []
 var _preview_allowed := false
+var _preview_pedestrian := false
 var _demolition: Dictionary[Vector2, bool] = {}
 var _overview := false
 var _wear := ShaderMaterial.new()
@@ -107,6 +109,7 @@ func refresh() -> void:
 		return
 	var locations := _preview_locations
 	var allowed := _preview_allowed
+	var pedestrian := _preview_pedestrian
 	show_preview([], false)
 	for center in _dirty:
 		if not _modules.has(center):
@@ -118,7 +121,7 @@ func refresh() -> void:
 			_tiles[center] = _new_item()
 		_draw_tile(_tiles[center], center, _cell_signature(center, {}))
 	_dirty.clear()
-	show_preview(locations, allowed)
+	show_preview(locations, allowed, pedestrian)
 
 
 func _mark_neighbors(center: Vector2) -> void:
@@ -230,11 +233,12 @@ func set_overview(enabled: bool) -> void:
 		_draw_tile(_tiles[center], center, _cell_signature(center, {}))
 
 
-func show_preview(locations: Array[Vector2], allowed: bool) -> void:
-	if allowed == _preview_allowed and (is_same(locations, _preview_locations) or locations == _preview_locations):
+func show_preview(locations: Array[Vector2], allowed: bool, pedestrian := false) -> void:
+	if allowed == _preview_allowed and pedestrian == _preview_pedestrian and locations == _preview_locations:
 		return
 	_preview_locations = locations
 	_preview_allowed = allowed
+	_preview_pedestrian = pedestrian
 	var pending: Dictionary[Vector2, bool] = {}
 	var pending_buckets: Dictionary[Vector2i, Array] = {}
 	var neighbors: Dictionary[Vector2, bool] = {}
@@ -255,11 +259,12 @@ func show_preview(locations: Array[Vector2], allowed: bool) -> void:
 			if _tiles.has(center):
 				RenderingServer.canvas_item_set_visible(_tiles[center], true)
 	for center in pending:
-		_draw_preview(center, _cell_signature(center, pending_buckets), PREVIEW_COLOR if allowed else BLOCKED_COLOR)
+		_draw_preview(center, _cell_signature(center, pending_buckets, pedestrian),
+			PREVIEW_COLOR if allowed else BLOCKED_COLOR)
 	for center in neighbors:
 		if _tiles.has(center):
 			RenderingServer.canvas_item_set_visible(_tiles[center], false)
-		_draw_preview(center, _cell_signature(center, pending_buckets), Color.WHITE)
+		_draw_preview(center, _cell_signature(center, pending_buckets, pedestrian), Color.WHITE)
 
 
 func _draw_preview(center: Vector2, signature: int, tint: Color) -> void:
@@ -276,12 +281,21 @@ func _draw_preview(center: Vector2, signature: int, tint: Color) -> void:
 
 # Firmas de vecindad y distancia al vacío.
 
-func _cell_signature(center: Vector2, extra_buckets: Dictionary) -> int:
+func _cell_signature(center: Vector2, extra_buckets: Dictionary, pedestrian := false) -> int:
 	var cells := _covered_cells(center, center)
+	var module: Street = _modules.get(center)
+	if (module != null and module.pedestrian) or (pedestrian and _neighbor(center, extra_buckets) != null):
+		cells |= cells << PEDESTRIAN_SHIFT
 	for other in _nearby_centers(center, _buckets):
-		cells |= _covered_cells(center, other)
+		var coverage := _covered_cells(center, other)
+		cells |= coverage
+		if _modules[other].pedestrian:
+			cells |= coverage << PEDESTRIAN_SHIFT
 	for other in _nearby_centers(center, extra_buckets):
-		cells |= _covered_cells(center, other)
+		var coverage := _covered_cells(center, other)
+		cells |= coverage
+		if pedestrian:
+			cells |= coverage << PEDESTRIAN_SHIFT
 	return cells
 
 
@@ -371,6 +385,13 @@ func _draw_tile(item: RID, center: Vector2, cells: int) -> void:
 		RenderingServer.canvas_item_add_texture_rect(item, rect, _texture_for(cells).get_rid())
 
 
+static func street_thumbnail(pedestrian: bool) -> ImageTexture:
+	var cells := _covered_cells(Vector2.ZERO, Vector2.ZERO)
+	if pedestrian:
+		cells |= cells << PEDESTRIAN_SHIFT
+	return _texture_for(cells)
+
+
 static func _texture_for(cells: int) -> ImageTexture:
 	if _texture_cache.has(cells):
 		return _texture_cache[cells]
@@ -406,11 +427,13 @@ static func _make_tile_texture(cells: int) -> ImageTexture:
 
 static func _pixel_color(point: Vector2, cells: int) -> Color:
 	var distance := _cell_distance(point, cells)
-	if distance > PAVING_DEPTH:
+	var cell := Vector2i((point / CELL).floor()) + Vector2i(2, 2)
+	var pedestrian := (cells & (1 << (PEDESTRIAN_SHIFT + cell.y * WINDOW + cell.x))) != 0
+	if not pedestrian and distance > PAVING_DEPTH:
 		var color := _stone_color(point, Vector2i(12, 16), PAVING_STONE, PAVING_MORTAR, 1.0)
 		# Sombra de contacto en el encuentro entre el adoquín y el bordillo.
 		return color.darkened(0.18 * (1.0 - smoothstep(PAVING_DEPTH, PAVING_DEPTH + 0.035, distance)))
-	if distance > CURB_DEPTH:
+	if not pedestrian and distance > CURB_DEPTH:
 		# El mismo contorno produce el canto en sombra en los lados que
 		# miran hacia abajo y una arista iluminada en los opuestos.
 		var below := _cell_distance(point + Vector2(0.018, 0.018), cells)

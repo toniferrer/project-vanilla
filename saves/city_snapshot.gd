@@ -50,6 +50,7 @@ static func capture_entities(
 			streets.append({
 				"position": SaveGames.vector_data(module.position),
 				"turns": module.turns,
+				"pedestrian": module.pedestrian,
 			})
 	var parks: Array = []
 	var park_indices := {}

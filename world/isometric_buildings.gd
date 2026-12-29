@@ -88,6 +88,7 @@ var _models: Dictionary[Building.Kind, Array] = {}
 var _tree_views: ModelViews
 var _tree_views_b: ModelViews
 var _modules: Dictionary[Building, Sprite2D] = {}
+var pedestrian_occlusion_revision := 0
 var _pedestrian_occluders: Dictionary[Building, PedestrianOccluder] = {}
 var _pedestrian_occlusion_cells: Dictionary[Vector2i, Array] = {}
 var _pedestrian_texture_bounds: Dictionary[Texture2D, Rect2] = {}
@@ -406,6 +407,32 @@ func remove_module(module: Building) -> void:
 		sprite.queue_free()
 
 
+func pedestrian_step_may_be_in_foreground(start: Vector2, end: Vector2) -> bool:
+	var projected_start := Camera.PROJECTION * start
+	var projected_end := Camera.PROJECTION * end
+	var sweep := Rect2(projected_start, projected_end - projected_start).abs()
+	var frontmost := start.max(end)
+	var first := _pedestrian_occlusion_cell(sweep.position)
+	var last := _pedestrian_occlusion_cell(sweep.end)
+	if first == last:
+		return _pedestrian_cell_may_occlude(first, sweep, frontmost)
+	for y in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			if _pedestrian_cell_may_occlude(Vector2i(x, y), sweep, frontmost):
+				return true
+	return false
+
+
+func _pedestrian_cell_may_occlude(cell: Vector2i, sweep: Rect2, frontmost: Vector2) -> bool:
+	var candidates: Variant = _pedestrian_occlusion_cells.get(cell)
+	if candidates != null:
+		for occluder: PedestrianOccluder in candidates:
+			var front := occluder.footprint.end
+			if (frontmost.x >= front.x or frontmost.y >= front.y) and occluder.feet_area.intersects(sweep, true):
+				return true
+	return false
+
+
 func pedestrian_foreground_depth(feet: Vector2, projected_feet: Vector2) -> float:
 	var candidates: Variant = _pedestrian_occlusion_cells.get(_pedestrian_occlusion_cell(projected_feet))
 	var depth := -INF
@@ -442,6 +469,7 @@ func _update_pedestrian_occluder(module: Building, sprite: Sprite2D) -> void:
 	occluder.footprint = footprint
 	occluder.depth = sprite.position.y
 	_pedestrian_occluders[module] = occluder
+	pedestrian_occlusion_revision += 1
 	var first := _pedestrian_occlusion_cell(area.position)
 	var last := _pedestrian_occlusion_cell(area.end)
 	for y in range(first.y, last.y + 1):
@@ -466,6 +494,7 @@ func _remove_pedestrian_occluder(module: Building) -> void:
 			if cell.is_empty():
 				_pedestrian_occlusion_cells.erase(key)
 	_pedestrian_occluders.erase(module)
+	pedestrian_occlusion_revision += 1
 
 
 static func _pedestrian_occlusion_cell(point: Vector2) -> Vector2i:

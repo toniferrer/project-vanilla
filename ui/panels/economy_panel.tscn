@@ -21,11 +21,17 @@ theme_type_variation = &"CompactPanelTitle"
 size_flags_horizontal = 3
 text = "Economía"
 
+[node name="Bank" type="Label" parent="Content/Header"]
+layout_mode = 2
+theme_type_variation = &"StatLabel"
+theme_override_font_sizes/font_size = 19
+text = "Banco Central"
+
 [node name="CloseEconomy" type="Button" parent="Content/Header"]
 unique_name_in_owner = true
 layout_mode = 2
-custom_minimum_size = Vector2(44, 38)
 theme_type_variation = &"CompactPanelClose"
+custom_minimum_size = Vector2(44, 38)
 tooltip_text = "Cerrar Economía"
 text = "×"
 
@@ -38,430 +44,577 @@ mouse_force_pass_scroll_events = false
 
 [node name="Sections" type="VBoxContainer" parent="Content/Scroll"]
 layout_mode = 2
-size_flags_horizontal = 3
 theme_override_constants/separation = 8
+size_flags_horizontal = 3
 
 [node name="Metrics" type="HBoxContainer" parent="Content/Scroll/Sections"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="Gdp" type="PanelContainer" parent="Content/Scroll/Sections/Metrics"]
+[node name="Confidence" type="PanelContainer" parent="Content/Scroll/Sections/Metrics"]
 layout_mode = 2
-size_flags_horizontal = 3
-custom_minimum_size = Vector2(0, 72)
 theme_type_variation = &"CompactPanelInset"
-
-[node name="Row" type="HBoxContainer" parent="Content/Scroll/Sections/Metrics/Gdp"]
-layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="Icon" type="Label" parent="Content/Scroll/Sections/Metrics/Gdp/Row"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 24
-theme_type_variation = &"EconomyAccent"
-text = "◉"
-
-[node name="Text" type="VBoxContainer" parent="Content/Scroll/Sections/Metrics/Gdp/Row"]
-layout_mode = 2
 size_flags_horizontal = 3
-size_flags_vertical = 4
-theme_override_constants/separation = 4
 
-[node name="Caption" type="Label" parent="Content/Scroll/Sections/Metrics/Gdp/Row/Text"]
+[node name="Fields" type="VBoxContainer" parent="Content/Scroll/Sections/Metrics/Confidence"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 19
-theme_type_variation = &"StatLabel"
-text = "PIB anual estimado"
+theme_override_constants/separation = 3
 
-[node name="GdpValue" type="RichTextLabel" parent="Content/Scroll/Sections/Metrics/Gdp/Row/Text"]
+[node name="Caption" type="Label" parent="Content/Scroll/Sections/Metrics/Confidence/Fields"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Confianza en el ç"
+
+[node name="ConfidenceValue" type="Label" parent="Content/Scroll/Sections/Metrics/Confidence/Fields"]
+layout_mode = 2
 unique_name_in_owner = true
-layout_mode = 2
-mouse_filter = 2
-theme_type_variation = &"BalanceText"
-theme_override_font_sizes/normal_font_size = 24
-bbcode_enabled = true
-fit_content = true
-scroll_active = false
-horizontal_alignment = 0
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 32
+mouse_filter = 1
 
-[node name="PerCapitaCaption" type="Label" parent="Content/Scroll/Sections/Metrics/Gdp/Row/Text"]
+[node name="ConfidenceStatus" type="Label" parent="Content/Scroll/Sections/Metrics/Confidence/Fields"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 19
-theme_type_variation = &"StatLabel"
-text = "PIB anual per cápita"
-
-[node name="GdpPerCapitaValue" type="RichTextLabel" parent="Content/Scroll/Sections/Metrics/Gdp/Row/Text"]
 unique_name_in_owner = true
-layout_mode = 2
-mouse_filter = 2
-theme_type_variation = &"BalanceText"
-theme_override_font_sizes/normal_font_size = 22
-bbcode_enabled = true
-fit_content = true
-scroll_active = false
-
-[node name="Inflation" type="PanelContainer" parent="Content/Scroll/Sections/Metrics"]
-layout_mode = 2
-size_flags_horizontal = 3
-custom_minimum_size = Vector2(0, 72)
-theme_type_variation = &"CompactPanelInset"
-
-[node name="Row" type="HBoxContainer" parent="Content/Scroll/Sections/Metrics/Inflation"]
-layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="Icon" type="Label" parent="Content/Scroll/Sections/Metrics/Inflation/Row"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 24
-theme_type_variation = &"EconomyAccent"
-text = "↗"
-
-[node name="Text" type="VBoxContainer" parent="Content/Scroll/Sections/Metrics/Inflation/Row"]
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 4
-theme_override_constants/separation = 4
-
-[node name="Caption" type="Label" parent="Content/Scroll/Sections/Metrics/Inflation/Row/Text"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 19
-theme_type_variation = &"StatLabel"
-text = "Inflación anual"
-
-[node name="InflationValue" type="RichTextLabel" parent="Content/Scroll/Sections/Metrics/Inflation/Row/Text"]
-unique_name_in_owner = true
-layout_mode = 2
-mouse_filter = 2
-theme_type_variation = &"BalanceText"
-theme_override_font_sizes/normal_font_size = 24
-bbcode_enabled = true
-fit_content = true
-scroll_active = false
-horizontal_alignment = 0
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 17
 
 [node name="Exchange" type="PanelContainer" parent="Content/Scroll/Sections/Metrics"]
 layout_mode = 2
-size_flags_horizontal = 3
-custom_minimum_size = Vector2(0, 72)
 theme_type_variation = &"CompactPanelInset"
-
-[node name="Row" type="HBoxContainer" parent="Content/Scroll/Sections/Metrics/Exchange"]
-layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="Icon" type="Label" parent="Content/Scroll/Sections/Metrics/Exchange/Row"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 24
-theme_type_variation = &"EconomyAccent"
-text = "⇄"
-
-[node name="Text" type="VBoxContainer" parent="Content/Scroll/Sections/Metrics/Exchange/Row"]
-layout_mode = 2
 size_flags_horizontal = 3
-size_flags_vertical = 4
-theme_override_constants/separation = 4
 
-[node name="Caption" type="Label" parent="Content/Scroll/Sections/Metrics/Exchange/Row/Text"]
+[node name="Fields" type="VBoxContainer" parent="Content/Scroll/Sections/Metrics/Exchange"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 19
-theme_type_variation = &"StatLabel"
+theme_override_constants/separation = 3
+
+[node name="Caption" type="Label" parent="Content/Scroll/Sections/Metrics/Exchange/Fields"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
 text = "Tipo de cambio"
 
-[node name="ExchangeValue" type="RichTextLabel" parent="Content/Scroll/Sections/Metrics/Exchange/Row/Text"]
+[node name="ExchangeValue" type="Label" parent="Content/Scroll/Sections/Metrics/Exchange/Fields"]
+layout_mode = 2
+unique_name_in_owner = true
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 32
+mouse_filter = 1
+
+[node name="ExchangeBase" type="Label" parent="Content/Scroll/Sections/Metrics/Exchange/Fields"]
+layout_mode = 2
+unique_name_in_owner = true
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 17
+
+[node name="Inflation" type="PanelContainer" parent="Content/Scroll/Sections/Metrics"]
+layout_mode = 2
+theme_type_variation = &"CompactPanelInset"
+size_flags_horizontal = 3
+
+[node name="Fields" type="VBoxContainer" parent="Content/Scroll/Sections/Metrics/Inflation"]
+layout_mode = 2
+theme_override_constants/separation = 3
+
+[node name="Caption" type="Label" parent="Content/Scroll/Sections/Metrics/Inflation/Fields"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Inflación anual"
+
+[node name="InflationValue" type="Label" parent="Content/Scroll/Sections/Metrics/Inflation/Fields"]
+layout_mode = 2
+unique_name_in_owner = true
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 32
+mouse_filter = 1
+
+[node name="GdpValue" type="RichTextLabel" parent="Content/Scroll/Sections/Metrics/Inflation/Fields"]
 unique_name_in_owner = true
 layout_mode = 2
-mouse_filter = 2
 theme_type_variation = &"BalanceText"
-theme_override_font_sizes/normal_font_size = 24
+theme_override_font_sizes/normal_font_size = 17
 bbcode_enabled = true
 fit_content = true
 scroll_active = false
-horizontal_alignment = 0
+autowrap_mode = 3
+mouse_filter = 2
 
-[node name="Operations" type="BoxContainer" parent="Content/Scroll/Sections"]
+[node name="GdpPerCapitaValue" type="RichTextLabel" parent="Content/Scroll/Sections/Metrics/Inflation/Fields"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 17
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+autowrap_mode = 3
+mouse_filter = 2
+
+[node name="Outlook" type="PanelContainer" parent="Content/Scroll/Sections"]
+layout_mode = 2
+theme_type_variation = &"CompactPanelInset"
+
+[node name="ConfidenceForecast" type="Label" parent="Content/Scroll/Sections/Outlook"]
 layout_mode = 2
 unique_name_in_owner = true
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 17
+mouse_filter = 1
+
+[node name="Summary" type="HBoxContainer" parent="Content/Scroll/Sections"]
+layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="Reserves" type="PanelContainer" parent="Content/Scroll/Sections/Operations"]
+[node name="Reserves" type="PanelContainer" parent="Content/Scroll/Sections/Summary"]
 layout_mode = 2
-size_flags_horizontal = 3
 theme_type_variation = &"CompactPanelGroup"
+size_flags_horizontal = 3
 
-[node name="Fields" type="VBoxContainer" parent="Content/Scroll/Sections/Operations/Reserves"]
+[node name="Fields" type="VBoxContainer" parent="Content/Scroll/Sections/Summary/Reserves"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="Title" type="Label" parent="Content/Scroll/Sections/Operations/Reserves/Fields"]
+[node name="Title" type="Label" parent="Content/Scroll/Sections/Summary/Reserves/Fields"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 24
 text = "Reservas"
 
-[node name="Euro" type="PanelContainer" parent="Content/Scroll/Sections/Operations/Reserves/Fields"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_type_variation = &"CompactPanelInset"
-
-[node name="Row" type="HBoxContainer" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Euro"]
-layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="Icon" type="Label" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Euro/Row"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 22
-theme_type_variation = &"EconomyAccent"
-text = "€"
-
-[node name="Caption" type="Label" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Euro/Row"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 20
-size_flags_horizontal = 3
-text = "Euros"
-
-[node name="Amount" type="VBoxContainer" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Euro/Row"]
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 4
-
-[node name="EuroBalance" type="RichTextLabel" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Euro/Row/Amount"]
+[node name="EuroBalance" type="RichTextLabel" parent="Content/Scroll/Sections/Summary/Reserves/Fields"]
 unique_name_in_owner = true
 layout_mode = 2
-mouse_filter = 2
 theme_type_variation = &"BalanceText"
-theme_override_font_sizes/normal_font_size = 21
+theme_override_font_sizes/normal_font_size = 28
 bbcode_enabled = true
 fit_content = true
 scroll_active = false
-horizontal_alignment = 2
+autowrap_mode = 3
+mouse_filter = 2
 
-[node name="Gold" type="PanelContainer" parent="Content/Scroll/Sections/Operations/Reserves/Fields"]
+[node name="ReserveCoverage" type="Label" parent="Content/Scroll/Sections/Summary/Reserves/Fields"]
 layout_mode = 2
-size_flags_horizontal = 3
-theme_type_variation = &"CompactPanelInset"
+unique_name_in_owner = true
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 17
 
-[node name="Row" type="HBoxContainer" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Gold"]
+[node name="CoverageMeter" type="ProgressBar" parent="Content/Scroll/Sections/Summary/Reserves/Fields"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 10)
+show_percentage = false
+mouse_filter = 2
+
+[node name="ScarcityMark" type="ColorRect" parent="Content/Scroll/Sections/Summary/Reserves/Fields/CoverageMeter"]
+unique_name_in_owner = true
+layout_mode = 0
+anchor_bottom = 1
+offset_left = -1.5
+offset_right = 1.5
+mouse_filter = 2
+color = Color(0.898, 0.663, 0.235, 1)
+
+[node name="Limits" type="HBoxContainer" parent="Content/Scroll/Sections/Summary/Reserves/Fields"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="Icon" type="Label" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Gold/Row"]
+[node name="ScarcityLimit" type="Label" parent="Content/Scroll/Sections/Summary/Reserves/Fields/Limits"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 22
+unique_name_in_owner = true
+autowrap_mode = 3
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 16
+
+[node name="CommitmentLimit" type="Label" parent="Content/Scroll/Sections/Summary/Reserves/Fields/Limits"]
+layout_mode = 2
+unique_name_in_owner = true
+theme_override_font_sizes/font_size = 16
+horizontal_alignment = 2
+
+[node name="ReserveStatus" type="Label" parent="Content/Scroll/Sections/Summary/Reserves/Fields"]
+layout_mode = 2
+unique_name_in_owner = true
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 17
 theme_type_variation = &"EconomyImpact"
-text = "◇"
 
-[node name="Caption" type="Label" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Gold/Row"]
+[node name="Divider" type="HSeparator" parent="Content/Scroll/Sections/Summary/Reserves/Fields"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 20
-size_flags_horizontal = 3
-text = "Oro"
 
-[node name="Amount" type="VBoxContainer" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Gold/Row"]
+[node name="Gold" type="HBoxContainer" parent="Content/Scroll/Sections/Summary/Reserves/Fields"]
 layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 4
+theme_override_constants/separation = 8
 
-[node name="GoldBalance" type="RichTextLabel" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Gold/Row/Amount"]
+[node name="Amount" type="VBoxContainer" parent="Content/Scroll/Sections/Summary/Reserves/Fields/Gold"]
+layout_mode = 2
+theme_override_constants/separation = 8
+size_flags_horizontal = 3
+
+[node name="GoldBalance" type="RichTextLabel" parent="Content/Scroll/Sections/Summary/Reserves/Fields/Gold/Amount"]
 unique_name_in_owner = true
 layout_mode = 2
-mouse_filter = 2
 theme_type_variation = &"BalanceText"
-theme_override_font_sizes/normal_font_size = 21
+theme_override_font_sizes/normal_font_size = 19
 bbcode_enabled = true
 fit_content = true
 scroll_active = false
+autowrap_mode = 3
+mouse_filter = 2
+
+[node name="GoldPrice" type="Label" parent="Content/Scroll/Sections/Summary/Reserves/Fields/Gold"]
+layout_mode = 2
+unique_name_in_owner = true
+theme_override_font_sizes/font_size = 17
 horizontal_alignment = 2
 
-[node name="GoldPrice" type="Label" parent="Content/Scroll/Sections/Operations/Reserves/Fields"]
+[node name="Commitment" type="PanelContainer" parent="Content/Scroll/Sections/Summary"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 19
-unique_name_in_owner = true
-theme_type_variation = &"StatLabel"
+theme_type_variation = &"CompactPanelGroup"
+size_flags_horizontal = 3
 
-[node name="Trade" type="HBoxContainer" parent="Content/Scroll/Sections/Operations/Reserves/Fields"]
+[node name="Fields" type="VBoxContainer" parent="Content/Scroll/Sections/Summary/Commitment"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="ReserveAsset" type="OptionButton" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Trade"]
-unique_name_in_owner = true
+[node name="CommitmentTitle" type="Label" parent="Content/Scroll/Sections/Summary/Commitment/Fields"]
 layout_mode = 2
-size_flags_horizontal = 3
-theme_type_variation = &"GlassOptionButton"
+unique_name_in_owner = true
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 24
+
+[node name="CommitmentState" type="Label" parent="Content/Scroll/Sections/Summary/Commitment/Fields"]
+layout_mode = 2
+unique_name_in_owner = true
+autowrap_mode = 3
 theme_override_font_sizes/font_size = 19
-selected = 0
-item_count = 2
-popup/item_0/text = "Euros"
-popup/item_0/id = 0
-popup/item_1/text = "Oro"
-popup/item_1/id = 1
 
-[node name="ReserveInput" type="LineEdit" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Trade"]
+[node name="CommitmentMinimum" type="Label" parent="Content/Scroll/Sections/Summary/Commitment/Fields"]
+layout_mode = 2
+unique_name_in_owner = true
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 28
+
+[node name="CommitmentStatus" type="Label" parent="Content/Scroll/Sections/Summary/Commitment/Fields"]
+layout_mode = 2
+unique_name_in_owner = true
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 17
+
+[node name="CommitmentImpact" type="Label" parent="Content/Scroll/Sections/Summary/Commitment/Fields"]
+layout_mode = 2
+unique_name_in_owner = true
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 17
+
+[node name="CommitmentAction" type="Button" parent="Content/Scroll/Sections/Summary/Commitment/Fields"]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_horizontal = 3
-custom_minimum_size = Vector2(0, 36)
-theme_override_font_sizes/font_size = 19
-placeholder_text = "Cantidad en €"
-max_length = 20
+custom_minimum_size = Vector2(0, 38)
+text = "Anunciar compromiso"
 
-[node name="Actions" type="HBoxContainer" parent="Content/Scroll/Sections/Operations/Reserves/Fields"]
+[node name="AutomaticPurchase" type="PanelContainer" parent="Content/Scroll/Sections"]
 layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="Buy" type="VBoxContainer" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Actions"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 4
-
-[node name="BuyReserve" type="Button" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Actions/Buy"]
-unique_name_in_owner = true
-layout_mode = 2
-custom_minimum_size = Vector2(0, 36)
-theme_override_font_sizes/font_size = 19
-disabled = true
-text = "Comprar"
-
-[node name="BuyQuote" type="RichTextLabel" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Actions/Buy"]
-unique_name_in_owner = true
-layout_mode = 2
-mouse_filter = 2
-theme_type_variation = &"BalanceText"
-theme_override_font_sizes/normal_font_size = 19
-bbcode_enabled = true
-fit_content = true
-scroll_active = false
-horizontal_alignment = 1
-
-[node name="Sell" type="VBoxContainer" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Actions"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 4
-
-[node name="SellReserve" type="Button" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Actions/Sell"]
-unique_name_in_owner = true
-layout_mode = 2
-custom_minimum_size = Vector2(0, 36)
-theme_override_font_sizes/font_size = 19
-disabled = true
-text = "Vender"
-
-[node name="SellQuote" type="RichTextLabel" parent="Content/Scroll/Sections/Operations/Reserves/Fields/Actions/Sell"]
-unique_name_in_owner = true
-layout_mode = 2
-mouse_filter = 2
-theme_type_variation = &"BalanceText"
-theme_override_font_sizes/normal_font_size = 19
-bbcode_enabled = true
-fit_content = true
-scroll_active = false
-horizontal_alignment = 1
-
-[node name="Issue" type="PanelContainer" parent="Content/Scroll/Sections/Operations"]
-layout_mode = 2
-size_flags_horizontal = 3
 theme_type_variation = &"CompactPanelGroup"
 
-[node name="Fields" type="VBoxContainer" parent="Content/Scroll/Sections/Operations/Issue"]
+[node name="Fields" type="VBoxContainer" parent="Content/Scroll/Sections/AutomaticPurchase"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="Title" type="Label" parent="Content/Scroll/Sections/Operations/Issue/Fields"]
+[node name="Header" type="HBoxContainer" parent="Content/Scroll/Sections/AutomaticPurchase/Fields"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Summary" type="VBoxContainer" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/Header"]
+layout_mode = 2
+theme_override_constants/separation = 8
+size_flags_horizontal = 3
+
+[node name="Title" type="Label" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/Header/Summary"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "Compra automática de euros"
+
+[node name="AutoPurchaseStatus" type="RichTextLabel" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/Header/Summary"]
+layout_mode = 2
+unique_name_in_owner = true
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 17
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+mouse_filter = 2
+autowrap_mode = 3
+
+[node name="AutoPurchaseToggle" type="Button" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/Header"]
+layout_mode = 2
+unique_name_in_owner = true
+toggle_mode = true
+size_flags_vertical = 4
+custom_minimum_size = Vector2(0, 38)
+text = "Configurar"
+
+[node name="AutoPurchaseForm" type="VBoxContainer" parent="Content/Scroll/Sections/AutomaticPurchase/Fields"]
+layout_mode = 2
+theme_override_constants/separation = 8
+unique_name_in_owner = true
+visible = false
+
+[node name="AutoPurchaseEnabled" type="CheckButton" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm"]
+layout_mode = 2
+unique_name_in_owner = true
+text = "Activar compra automática"
+
+[node name="Limits" type="HBoxContainer" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="AutoReserveMinimumField" type="VBoxContainer" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm/Limits"]
+layout_mode = 2
+theme_override_constants/separation = 8
+size_flags_horizontal = 3
+
+[node name="Caption" type="Label" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm/Limits/AutoReserveMinimumField"]
+layout_mode = 2
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 17
+text = "Mínimo (% del PIB)"
+
+[node name="AutoReserveMinimum" type="LineEdit" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm/Limits/AutoReserveMinimumField"]
+layout_mode = 2
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 38)
+tooltip_text = "Si los euros bajan de este porcentaje, empiezan las compras."
+placeholder_text = "0,00"
+
+[node name="AutoReserveTargetField" type="VBoxContainer" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm/Limits"]
+layout_mode = 2
+theme_override_constants/separation = 8
+size_flags_horizontal = 3
+
+[node name="Caption" type="Label" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm/Limits/AutoReserveTargetField"]
+layout_mode = 2
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 17
+text = "Objetivo (% del PIB)"
+
+[node name="AutoReserveTarget" type="LineEdit" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm/Limits/AutoReserveTargetField"]
+layout_mode = 2
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 38)
+tooltip_text = "Las compras continúan en cada cierre hasta alcanzar este porcentaje."
+placeholder_text = "0,00"
+
+[node name="AutoDailyLimitField" type="VBoxContainer" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm/Limits"]
+layout_mode = 2
+theme_override_constants/separation = 8
+size_flags_horizontal = 3
+
+[node name="Caption" type="Label" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm/Limits/AutoDailyLimitField"]
+layout_mode = 2
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 17
+text = "Gasto máximo al día (ç)"
+
+[node name="AutoDailyLimit" type="LineEdit" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm/Limits/AutoDailyLimitField"]
+layout_mode = 2
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 38)
+tooltip_text = "Máximo que puede gastar la compra automática en un cierre."
+placeholder_text = "0,00"
+
+[node name="AutoCashFloorField" type="VBoxContainer" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm/Limits"]
+layout_mode = 2
+theme_override_constants/separation = 8
+size_flags_horizontal = 3
+
+[node name="Caption" type="Label" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm/Limits/AutoCashFloorField"]
+layout_mode = 2
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 17
+text = "Tesorería mínima (ç)"
+
+[node name="AutoCashFloor" type="LineEdit" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm/Limits/AutoCashFloorField"]
+layout_mode = 2
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 38)
+tooltip_text = "Saldo que la compra automática debe dejar disponible."
+placeholder_text = "0,00"
+
+[node name="AutoPurchasePreview" type="RichTextLabel" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm"]
+layout_mode = 2
+unique_name_in_owner = true
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 17
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+mouse_filter = 2
+autowrap_mode = 3
+
+[node name="ApplyAutoPurchase" type="Button" parent="Content/Scroll/Sections/AutomaticPurchase/Fields/AutoPurchaseForm"]
+layout_mode = 2
+unique_name_in_owner = true
+size_flags_horizontal = 8
+theme_type_variation = &"EconomyPrimaryButton"
+custom_minimum_size = Vector2(0, 38)
+text = "Guardar ajustes"
+
+[node name="Operations" type="PanelContainer" parent="Content/Scroll/Sections"]
+layout_mode = 2
+theme_type_variation = &"CompactPanelGroup"
+
+[node name="Fields" type="VBoxContainer" parent="Content/Scroll/Sections/Operations"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="Content/Scroll/Sections/Operations/Fields"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 24
-text = "Emitir dinero"
+text = "Operaciones"
 
-[node name="IssueInput" type="LineEdit" parent="Content/Scroll/Sections/Operations/Issue/Fields"]
+[node name="OperationRow" type="HBoxContainer" parent="Content/Scroll/Sections/Operations/Fields"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Inputs" type="VBoxContainer" parent="Content/Scroll/Sections/Operations/Fields/OperationRow"]
+layout_mode = 2
+theme_override_constants/separation = 8
+size_flags_horizontal = 3
+
+[node name="ModeCaption" type="Label" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Inputs"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "Operación"
+
+[node name="OperationMode" type="OptionButton" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Inputs"]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_horizontal = 3
-custom_minimum_size = Vector2(0, 36)
+theme_type_variation = &"GlassOptionButton"
 theme_override_font_sizes/font_size = 19
-placeholder_text = "Importe en ç"
-max_length = 19
+custom_minimum_size = Vector2(0, 38)
 
-[node name="IssueUnavailable" type="Label" parent="Content/Scroll/Sections/Operations/Issue/Fields"]
+[node name="TradeFields" type="HBoxContainer" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Inputs"]
 layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="AssetField" type="VBoxContainer" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Inputs/TradeFields"]
+layout_mode = 2
+theme_override_constants/separation = 8
+unique_name_in_owner = true
+size_flags_horizontal = 3
+
+[node name="AssetCaption" type="Label" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Inputs/TradeFields/AssetField"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "Activo"
+
+[node name="ReserveAsset" type="OptionButton" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Inputs/TradeFields/AssetField"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"GlassOptionButton"
 theme_override_font_sizes/font_size = 19
+custom_minimum_size = Vector2(0, 38)
+
+[node name="Amount" type="VBoxContainer" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Inputs/TradeFields"]
+layout_mode = 2
+theme_override_constants/separation = 8
+size_flags_horizontal = 3
+
+[node name="AmountCaption" type="Label" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Inputs/TradeFields/Amount"]
+layout_mode = 2
 unique_name_in_owner = true
 autowrap_mode = 3
-theme_type_variation = &"StatLabel"
-text = "La emisión estará disponible cuando la estimación del PIB sea positiva."
+theme_override_font_sizes/font_size = 17
 
-[node name="ForecastCard" type="PanelContainer" parent="Content/Scroll/Sections/Operations/Issue/Fields"]
-layout_mode = 2
-size_flags_horizontal = 3
+[node name="OperationAmount" type="LineEdit" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Inputs/TradeFields/Amount"]
 unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 19
+custom_minimum_size = Vector2(0, 38)
+placeholder_text = "0,00"
+
+[node name="ConfirmOperation" type="Button" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Inputs"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"EconomyPrimaryButton"
+theme_override_font_sizes/font_size = 19
+custom_minimum_size = Vector2(0, 38)
+disabled = true
+text = "Confirmar compra"
+
+[node name="Preview" type="PanelContainer" parent="Content/Scroll/Sections/Operations/Fields/OperationRow"]
+layout_mode = 2
 theme_type_variation = &"CompactPanelInset"
+size_flags_horizontal = 3
 
-[node name="Comparison" type="VBoxContainer" parent="Content/Scroll/Sections/Operations/Issue/Fields/ForecastCard"]
+[node name="Fields" type="VBoxContainer" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Preview"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="Title" type="Label" parent="Content/Scroll/Sections/Operations/Issue/Fields/ForecastCard/Comparison"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 21
-text = "Inflación prevista mañana"
-
-[node name="Estimates" type="HBoxContainer" parent="Content/Scroll/Sections/Operations/Issue/Fields/ForecastCard/Comparison"]
+[node name="PreviewHeader" type="HBoxContainer" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Preview/Fields"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="ForecastBaseline" type="VBoxContainer" parent="Content/Scroll/Sections/Operations/Issue/Fields/ForecastCard/Comparison/Estimates"]
+[node name="Caption" type="Label" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Preview/Fields/PreviewHeader"]
 layout_mode = 2
+theme_override_font_sizes/font_size = 20
 size_flags_horizontal = 3
-theme_override_constants/separation = 5
+text = "Vista previa"
 
-[node name="Caption" type="Label" parent="Content/Scroll/Sections/Operations/Issue/Fields/ForecastCard/Comparison/Estimates/ForecastBaseline"]
+[node name="TreasuryCaption" type="Label" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Preview/Fields/PreviewHeader"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 19
-horizontal_alignment = 1
-theme_type_variation = &"StatLabel"
-text = "Sin esta emisión"
+theme_override_font_sizes/font_size = 17
+text = "Efecto en tesorería"
 
-[node name="ForecastBaseline" type="Label" parent="Content/Scroll/Sections/Operations/Issue/Fields/ForecastCard/Comparison/Estimates/ForecastBaseline"]
+[node name="OperationCash" type="RichTextLabel" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Preview/Fields"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_font_sizes/font_size = 24
-horizontal_alignment = 1
-text = "—"
-
-[node name="ForecastWithIssue" type="VBoxContainer" parent="Content/Scroll/Sections/Operations/Issue/Fields/ForecastCard/Comparison/Estimates"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 5
-
-[node name="Caption" type="Label" parent="Content/Scroll/Sections/Operations/Issue/Fields/ForecastCard/Comparison/Estimates/ForecastWithIssue"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 19
-horizontal_alignment = 1
-theme_type_variation = &"StatLabel"
-text = "Con esta emisión"
-
-[node name="ForecastWithIssue" type="Label" parent="Content/Scroll/Sections/Operations/Issue/Fields/ForecastCard/Comparison/Estimates/ForecastWithIssue"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_font_sizes/font_size = 24
-horizontal_alignment = 1
-text = "—"
-
-[node name="ForecastImpact" type="Label" parent="Content/Scroll/Sections/Operations/Issue/Fields/ForecastCard/Comparison"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 19
-unique_name_in_owner = true
-horizontal_alignment = 1
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 24
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
 autowrap_mode = 3
-theme_type_variation = &"EconomyImpact"
-
-[node name="Spacer" type="Control" parent="Content/Scroll/Sections/Operations/Issue/Fields"]
-layout_mode = 2
-size_flags_vertical = 3
 mouse_filter = 2
 
-[node name="ConfirmIssue" type="Button" parent="Content/Scroll/Sections/Operations/Issue/Fields"]
+[node name="OperationResult" type="RichTextLabel" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Preview/Fields"]
+layout_mode = 2
+unique_name_in_owner = true
+theme_type_variation = &"BalanceText"
+theme_override_font_sizes/normal_font_size = 17
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+mouse_filter = 2
+autowrap_mode = 3
+
+[node name="Divider" type="HSeparator" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Preview/Fields"]
+layout_mode = 2
+
+[node name="ForecastCaption" type="Label" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Preview/Fields"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "Estimación al próximo cierre"
+
+[node name="OperationForecast" type="Label" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Preview/Fields"]
+layout_mode = 2
+unique_name_in_owner = true
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 18
+
+[node name="OperationWarning" type="Label" parent="Content/Scroll/Sections/Operations/Fields/OperationRow/Preview/Fields"]
+layout_mode = 2
+unique_name_in_owner = true
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 17
+theme_type_variation = &"EconomyImpact"
+
+[node name="RulesToggle" type="Button" parent="Content/Scroll/Sections"]
 unique_name_in_owner = true
 layout_mode = 2
-custom_minimum_size = Vector2(0, 36)
-theme_override_font_sizes/font_size = 19
-disabled = true
-theme_type_variation = &"EconomyPrimaryButton"
-text = "Confirmar emisión"
+alignment = 0
+toggle_mode = true
+text = "Ver reglas de confianza"
 
+[node name="ConfidenceRules" type="Label" parent="Content/Scroll/Sections"]
+layout_mode = 2
+unique_name_in_owner = true
+autowrap_mode = 3
+visible = false
+theme_override_font_sizes/font_size = 17

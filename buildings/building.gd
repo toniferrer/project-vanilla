@@ -131,6 +131,10 @@ func work_shift_start(shift: int) -> int:
 	return employment_schedule(kind())[shift]
 
 
+func shift_exit_delay_minutes() -> float:
+	return 0.0
+
+
 func jobs_per_shift(_shift: int) -> int:
 	return group_job_capacity() / employment_shift_count()
 

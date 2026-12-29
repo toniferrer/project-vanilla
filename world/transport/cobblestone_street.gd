@@ -19,6 +19,7 @@ const OUTLINE := [
 
 # Campo histórico de guardado. El pavimento deriva sus conexiones de la posición.
 var turns := 0
+var pedestrian := false
 
 
 func _init() -> void:

@@ -17,13 +17,14 @@ const POLLUTION_PREVIEW_BORDER := Color(0.651, 0.173, 0.133, 0.4)
 var active := false
 var placing_park := false
 var placing_street := false
+var pedestrian_street := false
 var kind := Building.Kind.RESIDENTIAL
 var turns := 0
 var variant := 0
 var prefer_module_entrance := false
 var dragging := false
 var drag_origin := Vector2.ZERO
-var _drag_end := Vector2i.ZERO
+var _drag_end := Vector2.ZERO
 var _drag_locations: Array[Vector2] = []
 var _drag_plan_ready := false
 var _building_outline: PackedVector2Array
@@ -34,6 +35,7 @@ var _covers_pointer: Callable
 var _can_place: Callable
 var _can_place_park: Callable
 var _can_place_street: Callable
+var _border_street_center: Vector2
 var _parks: Node2D
 var _isometric: IsometricBuildings
 var _pollution_preview: Node2D
@@ -42,7 +44,7 @@ var _pollution_preview: Node2D
 func configure(
 	template: Building, covers_pointer: Callable, can_place: Callable,
 	can_place_park: Callable, parks: Node2D, can_place_street: Callable,
-	isometric: IsometricBuildings
+	isometric: IsometricBuildings, border_street_center: Vector2
 ) -> void:
 	_building_outline = template.polygon
 	polygon = _building_outline
@@ -57,6 +59,7 @@ func configure(
 	_can_place = can_place
 	_can_place_park = can_place_park
 	_can_place_street = can_place_street
+	_border_street_center = border_street_center
 	_parks = parks
 	_isometric = isometric
 	_pollution_preview = Node2D.new()
@@ -97,7 +100,8 @@ func start_park() -> void:
 	_update_pollution_preview()
 
 
-func start_street() -> void:
+func start_street(pedestrian := false) -> void:
+	pedestrian_street = pedestrian
 	dragging = false
 	placing_park = false
 	polygon = PackedVector2Array(CobblestoneStreet.OUTLINE)
@@ -141,7 +145,10 @@ func drag_locations(pointer: Vector2, plan: Callable, refresh := false) -> Array
 	var map_pointer := buildings.get_global_transform_with_canvas().affine_inverse() * pointer
 	var outline := _current_outline()
 	var module_size := outline[2] - outline[0]
-	var end := Vector2i(((map_pointer - drag_origin) / module_size).round())
+	var end := ((map_pointer - drag_origin) / module_size).round() * module_size
+	if placing_street and _points_at_border_door(map_pointer) \
+			and is_equal_approx(drag_origin.x, _border_street_center.x):
+		end = _border_street_center - drag_origin
 	if refresh or not _drag_plan_ready or end != _drag_end:
 		_drag_end = end
 		_drag_locations = plan.call(drag_origin, module_size, end)
@@ -149,7 +156,7 @@ func drag_locations(pointer: Vector2, plan: Callable, refresh := false) -> Array
 		queue_redraw()
 	if visible:
 		if placing_street:
-			_isometric.streets.show_preview(_drag_locations, true)
+			_isometric.streets.show_preview(_drag_locations, true, pedestrian_street)
 		elif _uses_isometric_art():
 			_isometric.show_preview(kind, _drag_locations, turns, true, variant)
 	return _drag_locations
@@ -221,7 +228,7 @@ func update_preview(pointer: Vector2) -> void:
 		if _isometric.streets.has_module_center(global_position):
 			_isometric.streets.show_preview([], false)
 		else:
-			_isometric.streets.show_preview([position], can_place)
+			_isometric.streets.show_preview([position], can_place, pedestrian_street)
 	elif isometric:
 		_isometric.show_preview(kind, [position], turns, can_place, variant)
 	else:
@@ -287,6 +294,8 @@ func placement_position(pointer: Vector2) -> Vector2:
 
 
 func _street_placement(map_pointer: Vector2) -> Vector2:
+	if _points_at_border_door(map_pointer):
+		return _border_street_center
 	var buildings := get_parent() as Node2D
 	var world_pointer := buildings.to_global(map_pointer)
 	var existing := _isometric.streets.module_at(world_pointer)
@@ -320,6 +329,12 @@ func _street_placement(map_pointer: Vector2) -> Vector2:
 				nearest = candidate
 				best_distance = distance
 	return nearest
+
+
+func _points_at_border_door(map_pointer: Vector2) -> bool:
+	var door := _border_street_center - Vector2(0, CobblestoneStreet.HALF_SIZE.y)
+	var distance := (map_pointer - door).abs()
+	return distance.x <= MODULE_SNAP_DISTANCE and distance.y <= CobblestoneStreet.HALF_SIZE.y
 
 
 static func _on_street_lattice(position: Vector2) -> bool:

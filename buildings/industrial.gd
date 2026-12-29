@@ -7,6 +7,8 @@ const OTHER_SHIFT_JOBS := 3
 const JOB_CAPACITY := MORNING_JOBS + 2 * OTHER_SHIFT_JOBS
 const PRODUCTS_PER_SHIFT := 20
 const PRODUCT_PRICE := 60
+const EXIT_PHASE_COUNT := 5
+const EXIT_PHASE_MINUTES := 0.2
 const ACTIVITY := {"produced": 0, "wages": 0}
 const CLOSING := {"local": 0, "exported": 0, "revenue": 0, "wages": 0, "rent": 0, "environmental_tax": 0}
 
@@ -18,6 +20,11 @@ var yesterday: Dictionary = {}
 
 func kind() -> Kind:
 	return Kind.INDUSTRIAL
+
+
+func shift_exit_delay_minutes() -> float:
+	# Cada acceso conserva su fase al guardar y volver a cargar la ciudad.
+	return posmod(hash(Vector2i(position)), EXIT_PHASE_COUNT) * EXIT_PHASE_MINUTES
 
 
 func module_capacity() -> int:

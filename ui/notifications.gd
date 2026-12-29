@@ -131,7 +131,7 @@ func _make_card(id: Variant, newest: bool) -> PanelContainer:
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.add_theme_font_size_override("font_size", 18)
+	label.add_theme_font_size_override("font_size", 13)
 	label.text = _messages[id]
 	if id is int:
 		label.add_theme_color_override("font_color", Color("#E5A93C"))

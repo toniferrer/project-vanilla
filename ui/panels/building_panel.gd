@@ -36,6 +36,9 @@ var _security_level: Label
 var _upgrade_rows: Dictionary[String, Button] = {}
 var _prison_panel: VBoxContainer
 var _work_shifts: VBoxContainer
+var _patrol_controls: VBoxContainer
+var _patrol_status: Label
+var _patrol_buttons: Dictionary[String, Button] = {}
 var _funeral_details: Label
 var _governor_details: Label
 var _governor_button: Button
@@ -100,6 +103,19 @@ func _ready() -> void:
 		_business_details.append(details)
 		toggle.toggled.connect(_toggle_business_section.bind(section))
 	var body: VBoxContainer = %Body
+	_patrol_controls = VBoxContainer.new()
+	body.add_child(_patrol_controls)
+	_patrol_controls.hide()
+	_patrol_status = Label.new()
+	_patrol_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_patrol_controls.add_child(_patrol_status)
+	for caption: String in ["Trazar ruta", "Editar ruta", "Deshacer punto", "Cerrar circuito",
+			"Guardar ruta", "Cancelar", "Eliminar ruta"]:
+		var button := Button.new()
+		button.text = caption
+		button.pressed.connect(_patrol_action.bind(caption))
+		_patrol_controls.add_child(button)
+		_patrol_buttons[caption] = button
 	_work_shifts = VBoxContainer.new()
 	body.add_child(_work_shifts)
 	_work_shifts.hide()
@@ -246,6 +262,13 @@ func update_age(days: int) -> void:
 
 
 func update_details(building: Building, rent_rate: int, wage: int, housing_upgrade_cost: int) -> void:
+	_patrol_controls.visible = building is PoliceStation and _city != null
+	if _patrol_controls.visible:
+		var route: Dictionary = _city.patrol_route_controls(building)
+		_patrol_status.text = route.status
+		for caption: String in _patrol_buttons:
+			_patrol_buttons[caption].visible = caption in route.buttons
+			_patrol_buttons[caption].disabled = caption in route.disabled
 	var kind := building.kind()
 	%UpgradeHousing.visible = housing_upgrade_cost >= 0
 	if %UpgradeHousing.visible:
@@ -314,6 +337,10 @@ func update_details(building: Building, rent_rate: int, wage: int, housing_upgra
 		_prison_panel.refresh(building, _city, wage)
 	_update_security(building)
 	_fit_building_panel.call_deferred()
+
+
+func _patrol_action(caption: String) -> void:
+	_city.edit_patrol_route(caption)
 
 
 func _update_work_shifts(building: Building, employment: Building.ServiceQueue) -> void:
