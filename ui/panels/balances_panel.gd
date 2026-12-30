@@ -2,6 +2,11 @@ extends PanelContainer
 
 const BalanceText := preload("res://ui/balance_text.gd")
 const CityLaws := preload("res://laws/city_laws.gd")
+const WAGE_BALANCE_IDS := [
+	CityLaws.POLICE_WAGE,
+	CityLaws.PRISON_WAGES_BALANCE,
+	CityLaws.FUNERAL_WAGE,
+]
 const INFORMATIONAL_BALANCE_IDS := [
 	CityLaws.MINOR_RENT_EXEMPTION,
 	CityLaws.SOCIAL_RENT_EXEMPTION,
@@ -49,17 +54,22 @@ func update_daily_balances(transport: int, rent: int, transport_yesterday: int, 
 	%TotalYesterday.text = "[b]%s[/b]" % BalanceText.format_balance(self, total_yesterday, true, true)
 	%TransportToday.text = BalanceText.format_balance(self, transport, true, true)
 	%TransportYesterday.text = BalanceText.format_balance(self, transport_yesterday, true, true)
+	var has_transport_balance := transport != 0 or transport_yesterday != 0
+	for cell: Control in [%Transport, %TransportToday, %TransportYesterday]:
+		cell.visible = has_transport_balance
 	for id in _law_balance_rows:
 		var cells: Array = _law_balance_rows[id]
-		var active: bool = id in [CityLaws.POLICE_WAGE, CityLaws.GOVERNOR_HOUSE_BALANCE,
-			CityLaws.PRISON_WAGES_BALANCE, CityLaws.FUNERAL_WAGE] \
-			or _balance_laws.active_value(id) != null
+		var today := int(laws_today.get(id, 0))
+		var yesterday := int(laws_yesterday.get(id, 0))
+		var active: bool
+		if id in WAGE_BALANCE_IDS:
+			active = today != 0 or yesterday != 0
+		else:
+			active = id == CityLaws.GOVERNOR_HOUSE_BALANCE or _balance_laws.active_value(id) != null
 		for cell: Control in cells:
 			cell.visible = active
 		if not active:
 			continue
-		var today := int(laws_today.get(id, 0))
-		var yesterday := int(laws_yesterday.get(id, 0))
 		cells[1].text = BalanceText.format_balance(self, today, true, true)
 		cells[2].text = BalanceText.format_balance(self, yesterday, true, true)
 		if id in CityLaws.RENT_LAWS:

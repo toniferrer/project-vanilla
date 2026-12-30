@@ -60,6 +60,7 @@ var price_index := 1.0
 var gdp_history: Array[int] = []
 var annual_gdp := 0.0
 var rent_income_today := 0
+var private_rent_today := 0
 var ticket_income_today := 0
 var rent_income_yesterday := 0
 var law_balance_today := {}
@@ -452,6 +453,7 @@ func close_day(tram_maintenance: int) -> void:
 	if tram_maintenance > 0:
 		change_money(-tram_maintenance)
 	rent_income_today = 0
+	private_rent_today = 0
 	ticket_income_today = 0
 	daily_income_changed.emit()
 
@@ -494,17 +496,22 @@ func remove_resident(resident: Building.Inhabitant) -> void:
 func _collect_rent(resident: Building.Inhabitant) -> void:
 	if resident.is_in_prison():
 		return
-	if _is_rent_free_home(resident.home_building):
+	var home := resident.home_building as Building
+	if not is_instance_valid(home) or _is_rent_free_home(home) or _owns_home(resident, home):
 		resident.record_rent_payment(true)
 		return
 	var exemption := _housing_rent_exemption_for(resident)
 	var rent := housing_rent()
 	if not exemption.is_empty():
-		_record_law_balance(exemption, -rent)
+		if not home.private_property:
+			_record_law_balance(exemption, -rent)
 		rent = 0
 	resident.record_rent_payment(resident.money >= rent or rent == 0)
 	resident.money -= rent
-	collect_rent(rent, CityLaws.HOUSING_RENT)
+	if home.private_property:
+		collect_private_rent(home, rent)
+	else:
+		collect_rent(rent, CityLaws.HOUSING_RENT)
 
 
 func collect_rent(amount: int, law_id := "") -> void:
@@ -513,6 +520,11 @@ func collect_rent(amount: int, law_id := "") -> void:
 		_record_law_balance(law_id, amount)
 	change_money(amount)
 	daily_income_changed.emit()
+
+
+func collect_private_rent(building: Building, amount: int) -> void:
+	building.credit_property_owner(amount)
+	private_rent_today += amount
 
 
 func apply_law_balance(id: String, amount: int) -> void:
@@ -552,7 +564,12 @@ func housing_rent() -> int:
 
 func housing_rent_for(resident: Building.Inhabitant, home: Building = null) -> int:
 	var residence := home if home != null else resident.home_building as Building
-	return 0 if _is_rent_free_home(residence) else formal_housing_rent_for(resident)
+	return 0 if _is_rent_free_home(residence) or _owns_home(resident, residence) else formal_housing_rent_for(resident)
+
+
+func _owns_home(resident: Building.Inhabitant, home: Building) -> bool:
+	return is_instance_valid(home) and is_instance_valid(home.property_owner) \
+		and home.property_owner.family == resident.family
 
 
 func formal_housing_rent_for(resident: Building.Inhabitant) -> int:

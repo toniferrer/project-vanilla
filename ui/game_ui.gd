@@ -1,6 +1,12 @@
 extends CanvasLayer
 
+const PoliticalStability := preload("res://world/political_stability.gd")
+
 signal build_requested(kind: Building.Kind)
+signal zoning_requested(kind: Building.Kind)
+signal zoning_removal_requested
+signal zoning_closed
+signal property_repurchase_requested
 signal park_requested
 signal tram_toggled(enabled: bool)
 signal cobblestone_street_requested(pedestrian: bool)
@@ -22,6 +28,7 @@ signal informal_family_selected(family: Building.Inhabitant.Family)
 signal social_family_selected(family: Building.Inhabitant.Family)
 signal building_warning_activated(building: Building)
 signal building_intro_visibility_changed(open: bool)
+signal coup_detainees_action_requested(execute: bool)
 
 const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const BalancesPanel := preload("res://ui/panels/balances_panel.gd")
@@ -43,6 +50,7 @@ const LawsPanel := preload("res://laws/laws_panel.gd")
 const HelpPanel := preload("res://ui/panels/help_panel.gd")
 const CityEconomy := preload("res://world/economy/city_economy.gd")
 const EconomyPanel := preload("res://ui/panels/economy_panel.gd")
+const SocietyPanel := preload("res://ui/panels/society_panel.tscn")
 const BuildingPanel := preload("res://ui/panels/building_panel.gd")
 const BuildingIntroModal := preload("res://ui/panels/building_intro_modal.tscn")
 const BuildingIntroModalScript := preload("res://ui/panels/building_intro_modal.gd")
@@ -60,6 +68,20 @@ const SecurityOverlay := preload("res://ui/security_overlay.gd")
 const PollutionOverlay := preload("res://pollution/pollution_overlay.gd")
 enum CatalogTool { PEDESTRIAN_STREET = -4, STREET = -3, TRAM = -2, PARK = -1 }
 enum ViewMode { NONE, SECURITY, POLLUTION }
+
+const ZONING_LABELS := {
+	Building.Kind.LOW_DENSITY_RESIDENTIAL: "Residencial",
+	Building.Kind.COMMERCIAL: "Comercial",
+	Building.Kind.INDUSTRIAL: "Industrial",
+}
+const ZONING_DENSITY_LABELS := {
+	Building.Kind.LOW_DENSITY_RESIDENTIAL: "Baja densidad",
+	Building.Kind.RESIDENTIAL: "Densidad media",
+	Building.Kind.HIGH_DENSITY_RESIDENTIAL: "Alta densidad",
+}
+
+var _zoning_cards: Dictionary[Building.Kind, Button] = {}
+var _zoning_density_buttons: Dictionary[Building.Kind, Button] = {}
 
 const BUILD_CATALOG := {
 	"Vivienda": {
@@ -115,6 +137,9 @@ var _pollution_panel: PanelContainer
 var _pollution_legend: PanelContainer
 var _admin_buttons: Dictionary[Button, String] = {}
 var _views_button: Button
+var _society_button: Button
+var _society_panel := SocietyPanel.instantiate()
+var _read_society: Callable
 var _views_menu: PopupMenu
 var _overlay_status: Label
 var _security_city: Node2D
@@ -147,14 +172,34 @@ var _building_intro_modal: BuildingIntroModalScript
 @onready var _building_panel: BuildingPanel = $BuildingPanel
 @onready var _citizen_panel: CitizenPanel = $CitizenPanel
 
+var _indicator_readings: Dictionary[Control, int] = {}
+var _wellbeing_ring: Control
+var _pressure_ring: Control
+var _support_ring: Control
+
 
 func _ready() -> void:
 	_setup_administration()
+	%IndicatorsToggle.toggled.connect(_toggle_city_indicators)
+	_wellbeing_ring = _add_indicator("Bienestar", Color("#C85A17"))
+	_pressure_ring = _add_indicator("Presión social", Color("#E5A93C"))
+	_support_ring = _add_indicator("Respaldo\ninstitucional", Color("#6F8F4E"))
+	%IndicatorsList.move_child(%CrisisStatus, -1)
+	%IndicatorsList.move_child(%CoupDetaineeActions, -1)
+	%ExpelCoupDetainees.pressed.connect(func() -> void: coup_detainees_action_requested.emit(false))
+	%ExecuteCoupDetainees.pressed.connect(func() -> void: coup_detainees_action_requested.emit(true))
+	_toggle_city_indicators(%IndicatorsToggle.button_pressed)
+	_society_panel.material = $PolicyButtons/LawsButtonPanel.material
+	add_child(_society_panel)
+	move_child(_society_panel, %SessionOverlay.get_index())
+	_society_panel.close_requested.connect(_close_society)
 	_building_intro_modal = BuildingIntroModal.instantiate()
 	add_child(_building_intro_modal)
 	_building_intro_modal.closed.connect(func() -> void: building_intro_visibility_changed.emit(false))
 	_building_intro_modal.action_requested.connect(_on_building_intro_action)
-	%CloseExterior.pressed.connect(_exterior_panel.hide)
+	%CloseExterior.pressed.connect(close_exterior_panel)
+	%ExteriorPolicyToggle.toggled.connect(_toggle_exterior_policies)
+	get_viewport().size_changed.connect(_fit_exterior_panel)
 	_exterior_panel.visibility_changed.connect(func() -> void:
 		exterior_panel_visibility_changed.emit(is_exterior_panel_open())
 	)
@@ -176,6 +221,9 @@ func _ready() -> void:
 	_economy_panel.close_requested.connect(close_economy)
 	_building_panel.closed.connect(building_panel_closed.emit)
 	_building_panel.housing_upgrade_requested.connect(housing_upgrade_requested.emit)
+	_building_panel.property_repurchase_requested.connect(property_repurchase_requested.emit)
+	_create_zoning_menu()
+	_building_panel.economy_requested.connect(open_economy)
 	_building_panel.residents_requested.connect(building_residents_requested.emit)
 	_building_panel.resident_selected.connect(open_citizen_panel)
 	_citizen_panel.citizen_changed.connect(citizen_changed.emit)
@@ -217,6 +265,8 @@ func _setup_administration() -> void:
 	menu.toggled.connect(_expand_administration)
 	_admin_button("Gobierno", "M2 9L12 3L22 9ZM5 12V18M12 12V18M19 12V18M2 21H22", %LawsButton)
 	_admin_button("Economía", HelpPanel.EURO, %EconomyButton)
+	_society_button = _admin_button("Sociedad", "M12 2V12H22M21 15A10 10 0 1 1 9 2")
+	_society_button.pressed.connect(_toggle_society)
 	_views_button = _admin_button("Vistas", "M2 12Q12 -2 22 12Q12 26 2 12ZM9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12")
 	_views_button.disabled = true
 	_views_button.toggle_mode = false
@@ -516,6 +566,7 @@ func update_body_notifications(pending: int, cemeteries: int, inaccessible: int)
 
 func update_population(total: int) -> void:
 	_population = total
+	_update_zoning_densities()
 	%PopulationValue.text = Currency.format_whole(total)
 	%PopulationTotal.text = Currency.format_whole(total) + " habitantes"
 	if _economy != null:
@@ -552,9 +603,101 @@ func update_average_wealth(average_wealth: float) -> void:
 	_wealth_stat.text = BalanceText.color_balance(_hud, amount + " ç", average_wealth)
 
 
-func update_wellbeing(percent: int) -> void:
+func update_wellbeing(percent: int, execution_penalty: int) -> void:
 	%Wellbeing.text = "%d %%" % percent
 	%WellbeingMeter.value = percent
+	var details := "Alimentación 45 % · Vivienda 35 % · Riqueza 20 %"
+	if execution_penalty > 0:
+		details += "\nReducción por ejecuciones: %d %%" % execution_penalty
+	%Wellbeing.tooltip_text = details
+	_update_indicator(_wellbeing_ring, percent, "Bienestar\n" + details)
+
+
+func update_political_indicators(pressure: int, support: int, deadline: int, day: int, coup_active: bool) -> void:
+	_update_indicator(_pressure_ring, pressure,
+		"Presión social\nBienestar municipal bajo y proporción de habitantes con menos del 40 % de bienestar.")
+	var support_details := "Respaldo institucional\nBienestar medio de los hogares de la plantilla policial."
+	if support < 0:
+		support_details += "\nSin datos de hogares policiales."
+	_update_indicator(_support_ring, support, support_details)
+	%CrisisStatus.visible = deadline > 0 or coup_active
+	var remaining := deadline - day
+	if coup_active:
+		%CrisisStatus.text = "Intento de golpe\nAgentes en camino"
+	elif remaining > 0:
+		var days := "Queda 1 día" if remaining == 1 else "Quedan %d días" % remaining
+		var goals := "Presión < %d %%\nRespaldo > %d %%" % [
+			PoliticalStability.RECOVERY_PRESSURE_THRESHOLD,
+			PoliticalStability.RECOVERY_SUPPORT_THRESHOLD,
+		]
+		%CrisisStatus.text = "Crisis de gobierno\n" + days + "\n" + goals
+	elif deadline > 0:
+		%CrisisStatus.text = "Plazo agotado\nIntento de golpe\npendiente"
+
+
+func show_failed_coup(now: int) -> void:
+	$Notifications.show_crime_alert("Golpe de Estado frustrado", "Casa de Gobierno", now + 60)
+
+
+func update_coup_detainees(count: int) -> void:
+	var show_actions := count > 0
+	if show_actions and not %CoupDetaineeActions.visible and not %IndicatorsToggle.button_pressed:
+		%IndicatorsToggle.button_pressed = true
+	%CoupDetaineeActions.visible = show_actions
+	%CoupDetaineeCount.text = "1 detenido sin plaza" if count == 1 else "%d detenidos sin plaza" % count
+
+
+func _toggle_city_indicators(expanded: bool) -> void:
+	%IndicatorsBody.visible = expanded
+	%IndicatorsToggle.text = "− Indicadores" if expanded else "+ Indicadores"
+	%IndicatorsToggle.tooltip_text = "Ocultar indicadores" if expanded else "Mostrar indicadores"
+
+
+func _add_indicator(caption: String, accent: Color) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override(&"separation", 8)
+	%IndicatorsList.add_child(row)
+	var ring := Control.new()
+	ring.custom_minimum_size = Vector2(52, 52)
+	ring.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(ring)
+	var value := Label.new()
+	value.name = "Value"
+	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	value.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	value.add_theme_font_size_override(&"font_size", 16)
+	ring.add_child(value)
+	value.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var title := Label.new()
+	title.text = caption
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override(&"font_size", 15)
+	row.add_child(title)
+	_indicator_readings[ring] = -1
+	ring.draw.connect(_draw_indicator_ring.bind(ring, accent))
+	ring.resized.connect(ring.queue_redraw)
+	return ring
+
+
+func _update_indicator(ring: Control, percent: int, details: String) -> void:
+	_indicator_readings[ring] = percent
+	var value: Label = ring.get_node("Value")
+	value.text = "%d %%" % percent if percent >= 0 else "—"
+	ring.tooltip_text = details
+	ring.queue_redraw()
+
+
+func _draw_indicator_ring(ring: Control, accent: Color) -> void:
+	var center := ring.size / 2.0
+	var radius := minf(center.x, center.y) - 5.0
+	var percent: int = _indicator_readings[ring]
+	ring.draw_circle(center, radius, Color("#2B3322"), true, -1.0, true)
+	ring.draw_arc(center, radius, 0.0, TAU, 96, Color("#1C1F1A"), 5.0, true)
+	if percent > 0.0:
+		var start := -PI / 2.0
+		ring.draw_arc(center, radius, start, start + TAU * percent / 100.0,
+			96, accent, 4.0, true)
 
 
 func update_unemployment(total: int) -> void:
@@ -926,6 +1069,7 @@ func _toggle_hud_popover(expanded: bool, index: int) -> void:
 			_laws_panel.request_close(_close_laws_and_open.bind(_toggle_hud_popover.bind(true, index)))
 			return
 		close_economy()
+		_close_society()
 		_close_help()
 		_hud_buttons[index].grab_focus()
 	_set_hud_popover(index, expanded)
@@ -992,6 +1136,7 @@ func _open_help() -> void:
 		_laws_panel.request_close(_close_laws_and_open.bind(_open_help))
 		return
 	close_economy()
+	_close_society()
 	_close_hud_popovers()
 	_help_panel.open()
 	%HelpButton.set_pressed_no_signal(true)
@@ -1017,6 +1162,7 @@ func open_laws() -> void:
 	if not _has_government_house:
 		return
 	close_economy()
+	_close_society()
 	_close_help()
 	_close_hud_popovers()
 	var governor: Building.Inhabitant = _read_governor.call()
@@ -1055,6 +1201,7 @@ func _close_laws_and_open(next: Callable = Callable()) -> void:
 func bind_economy(economy: CityEconomy) -> void:
 	_economy = economy
 	_tram_panel.economy = economy
+	_tram_panel.build_controls = $BuildControls
 	_building_panel.configure(economy, $BuildControls)
 	_economy_panel.bind_economy(economy)
 	economy.monetary_state_changed.connect(refresh_economy)
@@ -1064,6 +1211,41 @@ func refresh_economy() -> void:
 	update_money(_economy.money)
 	_economy_panel.refresh()
 	_tram_panel.refresh()
+
+
+func bind_society(read_stats: Callable) -> void:
+	_read_society = read_stats
+
+
+func refresh_society() -> void:
+	if _society_panel.visible:
+		_society_panel.refresh(_read_society.call())
+
+
+func _toggle_society() -> void:
+	if not _close_society():
+		_open_society()
+
+
+func _open_society() -> void:
+	if _laws_panel.visible:
+		_society_button.set_pressed_no_signal(false)
+		_laws_panel.request_close(_close_laws_and_open.bind(_open_society))
+		return
+	close_economy()
+	_close_help()
+	_close_hud_popovers()
+	_society_panel.open(_read_society.call())
+	_society_button.set_pressed_no_signal(true)
+
+
+func _close_society() -> bool:
+	if not _society_panel.visible:
+		return false
+	_society_panel.hide()
+	_society_button.set_pressed_no_signal(false)
+	_society_button.grab_focus()
+	return true
 
 
 func _toggle_economy() -> void:
@@ -1078,6 +1260,7 @@ func open_economy() -> void:
 		%EconomyButton.set_pressed_no_signal(false)
 		_laws_panel.request_close(_close_laws_and_open.bind(open_economy))
 		return
+	_close_society()
 	_close_hud_popovers()
 	_close_help()
 	_economy_panel.open()
@@ -1219,8 +1402,9 @@ func refresh_citizen_panel() -> void:
 	_citizen_panel.refresh()
 
 
-func configure_citizen_panel(read_household: Callable, execution_status: Callable, request_execution: Callable) -> void:
-	_citizen_panel.configure(read_household, $BuildControls, execution_status, request_execution)
+func configure_citizen_panel(read_household: Callable, read_businesses: Callable, read_properties: Callable,
+		execution_status: Callable, request_execution: Callable) -> void:
+	_citizen_panel.configure(read_household, read_businesses, read_properties, $BuildControls, execution_status, request_execution)
 
 
 func refresh_building_residents() -> void:
@@ -1231,12 +1415,13 @@ func update_building_residents(residents: Array[Building.Inhabitant]) -> void:
 	_building_panel.update_residents(residents)
 
 
-func update_building_age(days: int) -> void:
-	_building_panel.update_age(days)
+func update_building_condition(days: int, health: int) -> void:
+	_building_panel.update_condition(days, health)
 
 
-func update_building_details(building: Building, rent_rate: int, wage: int, housing_upgrade_cost: int) -> void:
-	_building_panel.update_details(building, rent_rate, wage, housing_upgrade_cost)
+func update_building_details(building: Building, rent_rate: int, wage: int, housing_upgrade_cost: int,
+		texture: Texture2D, reservations: int) -> void:
+	_building_panel.update_details(building, rent_rate, wage, housing_upgrade_cost, texture, reservations)
 
 
 func open_exterior_panel() -> void:
@@ -1245,6 +1430,8 @@ func open_exterior_panel() -> void:
 	close_citizen_panel()
 	_exterior_panel.show()
 	%CloseExterior.grab_focus()
+	%ExteriorScroll.scroll_vertical = 0
+	_fit_exterior_panel.call_deferred()
 
 
 func is_exterior_panel_open() -> bool:
@@ -1257,15 +1444,35 @@ func close_exterior_panel() -> bool:
 	return was_open
 
 
+func _toggle_exterior_policies(expanded: bool) -> void:
+	%ExteriorPolicies.visible = expanded
+	%ExteriorPolicyToggle.text = "▾ Políticas de entrada" if expanded else "▸ Políticas de entrada"
+	_fit_exterior_panel.call_deferred()
+
+
+func _fit_exterior_panel() -> void:
+	if not _exterior_panel.visible:
+		return
+	var scroll: ScrollContainer = %ExteriorScroll
+	var available := get_viewport().get_visible_rect().end.y - _exterior_panel.offset_top - 16.0
+	available -= _exterior_panel.get_theme_stylebox("panel").get_minimum_size().y
+	available -= $ExteriorPanel/Content/Header.size.y + $ExteriorPanel/Content.get_theme_constant("separation")
+	var height := minf(%ExteriorBody.get_combined_minimum_size().y, maxf(0.0, available))
+	if scroll.custom_minimum_size.y != height:
+		scroll.custom_minimum_size.y = height
+		_exterior_panel.reset_size.call_deferred()
+
+
 func update_exterior_details(profile: Dictionary, laws: CityLaws, admitted: int, families: int) -> void:
-	%ExteriorProfile.text = "%s\nRégimen político · %s" % [profile.name, profile.regime]
+	%ExteriorName.text = profile.name
+	%ExteriorRegime.text = profile.regime
 	%ExteriorStability.text = "Estabilidad · %d %%" % profile.stability
 	%ExteriorStabilityMeter.value = profile.stability
 	var change := int(profile.get("stability_change", 0))
 	%ExteriorStabilityChange.visible = change != 0
 	if change != 0:
 		var points := "%+d puntos" % change if absi(change) != 1 else "%+d punto" % change
-		%ExteriorStabilityChange.text = "Último cambio · %s · %s" % [
+		%ExteriorStabilityChange.text = "%s · %s" % [
 			points, ExternalConnection.STABILITY_REASONS[profile.stability_reason],
 		]
 	var suspension: Variant = laws.active_value(CityLaws.SUSPEND_ARRIVALS)
@@ -1273,25 +1480,37 @@ func update_exterior_details(profile: Dictionary, laws: CityLaws, admitted: int,
 	var quota: Variant = laws.active_value(CityLaws.DAILY_ARRIVAL_QUOTA)
 	var bonus: Variant = laws.active_value(CityLaws.WELCOME_BONUS)
 	var confiscation: Variant = laws.active_value(CityLaws.ARRIVAL_CONFISCATION)
-	var access := "Permitidas por ley"
+	var access := "Entradas permitidas"
+	var status := &"open"
 	if suspension != null:
-		access = "Suspendidas"
+		access = "Entradas suspendidas"
+		status = &"closed"
 	elif quota != null and admitted >= int(quota):
 		access = "Cupo agotado"
+		status = &"restricted"
 	elif restriction != null:
 		access = "Solo hombres" if restriction == CityLaws.SEX_MAN else "Solo mujeres"
-	var quota_text := "%d admitidas hoy (sin límite)" % admitted
+		status = &"restricted"
+	%ExteriorAccess.text = access
+	%ExteriorAccess.add_theme_color_override("font_color", _exterior_panel.get_theme_color(status, &"DetailPanel"))
+	%ExteriorQuota.text = "%d personas admitidas" % admitted if quota == null else "%d / %d personas" % [admitted, int(quota)]
+	%ExteriorQuotaMeter.visible = quota != null
 	if quota != null:
-		quota_text = "%d de %d admitidas · %d plazas libres" % [admitted, int(quota), maxi(0, int(quota) - admitted)]
+		%ExteriorQuotaMeter.set_counts(admitted, int(quota))
+	var free := maxi(0, int(quota) - admitted) if quota != null else 0
+	%ExteriorFree.text = "Sin límite" if quota == null else ("%d plaza libre" if free == 1 else "%d plazas libres") % free
+	%ExteriorTransit.text = "Familias en camino · %d" % families
 	var bonus_text := "Derogado" if bonus == null else "%s por familia" % Currency.format_amount(int(bonus))
 	var confiscation_text := "Derogada" if confiscation == null else "En vigor"
-	%ExteriorAdmissions.text = "\n".join([
-		"Nuevas entradas · " + access,
-		"Cupo diario · " + quota_text,
-		"Familias en camino · %d" % families,
-		"Bono de acogida · " + bonus_text,
-		"Expropiación en frontera · " + confiscation_text,
-	])
+	var policies := PackedStringArray()
+	if suspension != null:
+		policies.append("Suspensión de entradas · En vigor")
+	if restriction != null:
+		policies.append("Restricción de entradas · " + ("Solo hombres" if restriction == CityLaws.SEX_MAN else "Solo mujeres"))
+	policies.append("Bono de acogida · " + bonus_text)
+	policies.append("Expropiación en frontera · " + confiscation_text)
+	%ExteriorPolicies.text = "\n".join(policies)
+	_fit_exterior_panel.call_deferred()
 
 
 func covers_pointer(viewport_position: Vector2) -> bool:
@@ -1312,11 +1531,14 @@ func covers_pointer(viewport_position: Vector2) -> bool:
 		or _game_speed.get_popup().visible
 		or $Utilities.get_global_rect().has_point(viewport_position)
 		or $PolicyButtons.get_global_rect().has_point(viewport_position)
+		or $CityIndicators/Header.get_global_rect().has_point(viewport_position)
+		or (%IndicatorsBody.visible and %IndicatorsBody.get_global_rect().has_point(viewport_position))
 		or (_views_menu != null and _views_menu.visible)
 		or (_pollution_panel != null and _pollution_panel.visible and _pollution_panel.get_global_rect().has_point(viewport_position))
 		or (_pollution_legend != null and _pollution_legend.visible and _pollution_legend.get_global_rect().has_point(viewport_position))
 		or (_building_intro_modal != null and _building_intro_modal.covers_pointer(viewport_position))
 		or (_economy_panel.visible and _economy_panel.get_global_rect().has_point(viewport_position))
+		or (_society_panel.visible and _society_panel.get_global_rect().has_point(viewport_position))
 		or (_laws_panel.visible and _laws_panel.get_global_rect().has_point(viewport_position))
 		or (_help_panel.visible and _help_panel.get_global_rect().has_point(viewport_position))
 		or (_tram_panel.visible and _tram_panel.get_global_rect().has_point(viewport_position))
@@ -1399,12 +1621,131 @@ func set_construction_mode_active(active: bool) -> void:
 
 
 func _open_build_menu() -> void:
+	_close_zoning_menu()
 	var had_focus: bool = $BuildControls/Stack/Actions/ConstructionButton.has_focus()
 	_set_build_menu_expanded(true)
 	if not _construction_mode_active:
 		$BuildMenuIdleTimer.start()
 	if had_focus:
 		_build_categories[_build_category].grab_focus()
+
+
+func _create_zoning_menu() -> void:
+	for kind: Building.Kind in ZONING_LABELS:
+		var category := "Vivienda" if kind == Building.Kind.LOW_DENSITY_RESIDENTIAL else "Producción y comercio"
+		var card := Button.new()
+		card.theme_type_variation = &"BuildSelectionButton"
+		card.toggle_mode = true
+		card.text = ZONING_LABELS[kind]
+		card.icon = BUILD_CATALOG[category][kind][1]
+		card.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		card.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		card.expand_icon = true
+		card.add_theme_constant_override("icon_max_width", 150)
+		card.add_theme_font_size_override("font_size", 20)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.custom_minimum_size.y = 156
+		card.pressed.connect(_select_zoning.bind(kind))
+		var swatch := ColorRect.new()
+		swatch.color = Building.ZONING_COLORS[kind]
+		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		swatch.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+		swatch.offset_left = 5
+		swatch.offset_right = -5
+		swatch.offset_top = 5
+		swatch.offset_bottom = 13
+		card.add_child(swatch)
+		%ZoningCards.add_child(card)
+		var selected_style := card.get_theme_stylebox("pressed").duplicate() as StyleBoxFlat
+		selected_style.bg_color = Color("#1C1F1A").lerp(swatch.color, 0.45)
+		card.add_theme_stylebox_override("pressed", selected_style)
+		card.add_theme_stylebox_override("hover_pressed", selected_style)
+		_zoning_cards[kind] = card
+	for kind: Building.Kind in ZONING_DENSITY_LABELS:
+		var button := Button.new()
+		button.theme_type_variation = &"BuildSelectionButton"
+		button.toggle_mode = true
+		button.text = ZONING_DENSITY_LABELS[kind]
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.pressed.connect(_select_zoning.bind(kind))
+		var swatch := ColorRect.new()
+		swatch.color = Building.ZONING_COLORS[kind]
+		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		button.add_child(swatch)
+		swatch.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+		swatch.offset_left = 4
+		swatch.offset_right = -4
+		swatch.offset_top = -6
+		swatch.offset_bottom = -3
+		%ZoningDensities.add_child(button)
+		_zoning_density_buttons[kind] = button
+	_update_zoning_densities()
+	%ZoningTool.toggled.connect(_toggle_zoning_menu)
+	%CloseZoning.pressed.connect(_close_zoning_menu)
+	%RemoveZoning.pressed.connect(func() -> void:
+		_update_zoning_selection(-1, true)
+		zoning_removal_requested.emit())
+
+
+func unlock_zoning() -> void:
+	%ZoningTool.disabled = false
+	%ZoningTool.tooltip_text = "Elige un uso y marca solares en el mapa. Esc para salir."
+
+
+func _select_zoning(kind: Building.Kind) -> void:
+	_update_zoning_selection(kind, false)
+	zoning_requested.emit(kind)
+
+
+func _update_zoning_densities() -> void:
+	for kind: Building.Kind in _zoning_density_buttons:
+		var button := _zoning_density_buttons[kind]
+		var minimum := int(Building.HOUSING_MIN_POPULATION.get(kind, 0))
+		button.disabled = _population < minimum
+		button.tooltip_text = "Disponible a partir de %d habitantes." % minimum if button.disabled else ""
+
+
+func _update_zoning_selection(selected: int, removing: bool) -> void:
+	var residential := ZONING_DENSITY_LABELS.has(selected)
+	var selected_card := Building.Kind.LOW_DENSITY_RESIDENTIAL if residential else selected
+	for kind: Building.Kind in _zoning_cards:
+		var card := _zoning_cards[kind]
+		card.set_pressed_no_signal(kind == selected_card)
+		card.text = ("✓ " if kind == selected_card else "") + ZONING_LABELS[kind]
+	%ZoningDensities.visible = residential
+	for kind: Building.Kind in _zoning_density_buttons:
+		_zoning_density_buttons[kind].set_pressed_no_signal(kind == selected)
+	%RemoveZoning.set_pressed_no_signal(removing)
+	_resize_build_menu()
+
+
+func _toggle_zoning_menu(open: bool) -> void:
+	if not open:
+		_close_zoning_menu()
+		return
+	_collapse_build_menu()
+	%ZoningMenu.show()
+	_resize_build_menu()
+
+
+func _close_zoning_menu() -> void:
+	if %ZoningMenu.visible:
+		set_zoning_inactive()
+		zoning_closed.emit()
+
+
+func set_zoning_inactive() -> void:
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused != null and %ZoningMenu.is_ancestor_of(focused):
+		%ZoningTool.grab_focus()
+	%ZoningMenu.hide()
+	%ZoningTool.set_pressed_no_signal(false)
+	_update_zoning_selection(-1, false)
+	_resize_build_menu()
+
+
+func update_property_details(building: Building, price: int, rent_rate: int) -> void:
+	_building_panel.update_property(building, price, rent_rate)
 
 
 func _collapse_build_menu() -> void:
@@ -1425,16 +1766,25 @@ func _set_build_menu_expanded(expanded: bool) -> void:
 func _resize_build_menu() -> void:
 	var panel: PanelContainer = $BuildControls
 	panel.custom_minimum_size.x = minf(760.0, get_viewport().get_visible_rect().size.x - 32.0) if $BuildControls/Stack/Content.visible else 0.0
+	if %ZoningMenu.visible:
+		panel.custom_minimum_size.x = minf(740.0, get_viewport().get_visible_rect().size.x - 32.0)
 	panel.reset_size()
 
 
-func set_build_cost_preview(pointer: Vector2, cost: int) -> void:
+func show_zoned_lot_preview(pointer: Vector2, kind: Building.Kind, price: int) -> void:
+	var zone: String = ZONING_LABELS.get(kind, "Residencial")
+	if ZONING_DENSITY_LABELS.has(kind):
+		zone += " · " + ZONING_DENSITY_LABELS[kind]
+	set_build_cost_preview(pointer, price, zone + "\nPrecio de venta")
+
+
+func set_build_cost_preview(pointer: Vector2, cost: int, caption := "Coste total") -> void:
 	var panel: PanelContainer = $BuildCostPreview
 	panel.visible = cost >= 0
 	if not panel.visible:
 		return
 	var label: Label = $BuildCostPreview/Total
-	var message := "Coste total · %s" % Currency.format_amount(cost)
+	var message := "%s · %s" % [caption, Currency.format_amount(cost)]
 	if label.text != message:
 		label.text = message
 		panel.reset_size()
@@ -1507,6 +1857,8 @@ func set_bulldozer_active(active: bool) -> void:
 
 
 func _on_bulldozer_toggled(enabled: bool) -> void:
+	if enabled:
+		_close_zoning_menu()
 	bulldozer_toggled.emit(enabled)
 
 func show_save_result(error: Error) -> void:
@@ -1586,11 +1938,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if not event.is_action_pressed("ui_cancel"):
 		return
+	if %ZoningMenu.visible and not %SessionOverlay.visible:
+		_close_zoning_menu()
+		get_viewport().set_input_as_handled()
+		return
 	if not %SessionOverlay.visible:
 		if _building_intro_modal != null and _building_intro_modal.dismiss():
 			get_viewport().set_input_as_handled()
 			return
-		if _close_help():
+		if _close_society() or _close_help():
 			get_viewport().set_input_as_handled()
 			return
 		if close_exterior_panel():

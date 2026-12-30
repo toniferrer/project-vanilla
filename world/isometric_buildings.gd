@@ -43,7 +43,7 @@ const MODEL_VARIANTS := {
 	],
 }
 const SECURITY_VIEWS := [&"View01", &"View02", &"View03", &"View04"]
-const BUILD_MODE_ALPHA := 0.5
+const BUILD_MODE_ALPHA := 0.65
 const PEDESTRIAN_OCCLUSION_CELL := 32.0
 const PEDESTRIAN_HALF_WIDTH := 5.0
 const PEDESTRIAN_TOP := 13.0
@@ -299,6 +299,11 @@ static func supports(kind: Building.Kind) -> bool:
 
 static func variant_count(kind: Building.Kind) -> int:
 	return 1 + MODEL_VARIANTS.get(kind, []).size()
+
+
+func module_texture(module: Building) -> Texture2D:
+	var sprite: Sprite2D = _modules.get(module)
+	return sprite.texture if sprite != null else null
 
 
 func has_night_views(module: Building) -> bool:

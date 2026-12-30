@@ -43,6 +43,9 @@ instance_shader_parameters/courtyard = true
 
 [node name="Parks" type="Node2D" parent="Courtyards" unique_id=919001909]
 
+[node name="ZonedLots" type="Node2D" parent="."]
+z_index = -2
+
 [node name="BuildGrid" type="Node2D" parent="." unique_id=1545850391]
 visible = false
 z_index = -2

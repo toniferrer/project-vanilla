@@ -19,6 +19,14 @@
 [ext_resource type="Texture2D" path="res://ui/hammer.svg" id="14_hammer"]
 [ext_resource type="Texture2D" path="res://ui/bulldozer.svg" id="15_bulldozer"]
 
+[ext_resource type="Texture2D" path="res://world/external_connection.png" id="16_frontier"]
+[ext_resource type="Script" path="res://ui/panels/detail_meter.gd" id="17_detail_meter"]
+
+[ext_resource type="Shader" path="res://ui/panels/detail_grid.gdshader" id="detail_grid"]
+
+[sub_resource type="ShaderMaterial" id="DetailGridMaterial"]
+shader = ExtResource("detail_grid")
+
 [sub_resource type="ShaderMaterial" id="GlassMaterial"]
 shader = ExtResource("3_glass")
 
@@ -344,6 +352,7 @@ text = "Bienestar"
 [node name="Wellbeing" type="Label" parent="PopulationDetails/PopulationScroll/PopulationContent/WellbeingCard/Values/Headline" unique_id=673801592]
 unique_name_in_owner = true
 layout_mode = 2
+mouse_filter = 1
 theme_override_font_sizes/font_size = 18
 text = "—"
 horizontal_alignment = 2
@@ -704,67 +713,261 @@ popup/item_2/id = 3
 popup/item_3/text = "×4"
 popup/item_3/id = 4
 
+[node name="CityIndicators" type="VBoxContainer" parent="."]
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -176.0
+offset_top = 82.0
+offset_right = -16.0
+grow_horizontal = 0
+mouse_filter = 2
+theme = ExtResource("2_theme")
+theme_override_constants/separation = 2
+
+[node name="Header" type="PanelContainer" parent="CityIndicators"]
+material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
+layout_mode = 2
+
+[node name="IndicatorsToggle" type="Button" parent="CityIndicators/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 31)
+layout_mode = 2
+theme_type_variation = &"HUDButton"
+toggle_mode = true
+button_pressed = true
+text = "Indicadores"
+
+[node name="IndicatorsBody" type="PanelContainer" parent="CityIndicators"]
+unique_name_in_owner = true
+material = SubResource("GlassMaterial")
+theme_type_variation = &"PixelSurface"
+layout_mode = 2
+
+[node name="IndicatorsList" type="VBoxContainer" parent="CityIndicators/IndicatorsBody"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="CrisisStatus" type="Label" parent="CityIndicators/IndicatorsBody/IndicatorsList"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.89804, 0.66275, 0.23529, 1)
+horizontal_alignment = 1
+
+[node name="CoupDetaineeActions" type="VBoxContainer" parent="CityIndicators/IndicatorsBody/IndicatorsList"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="CoupDetaineeCount" type="Label" parent="CityIndicators/IndicatorsBody/IndicatorsList/CoupDetaineeActions"]
+unique_name_in_owner = true
+layout_mode = 2
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="ExpelCoupDetainees" type="Button" parent="CityIndicators/IndicatorsBody/IndicatorsList/CoupDetaineeActions"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"HUDButton"
+text = "Expulsar"
+
+[node name="ExecuteCoupDetainees" type="Button" parent="CityIndicators/IndicatorsBody/IndicatorsList/CoupDetaineeActions"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"HUDButton"
+text = "Ejecutar"
+
 [node name="ExteriorPanel" type="PanelContainer" parent="."]
 visible = false
+custom_minimum_size = Vector2(504, 0)
 material = SubResource("GlassMaterial")
 theme = ExtResource("2_theme")
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -480.0
+offset_left = -520.0
 offset_top = 78.0
 offset_right = -16.0
 grow_horizontal = 0
+theme_type_variation = &"PixelSurface"
+mouse_force_pass_scroll_events = false
 
 [node name="Content" type="VBoxContainer" parent="ExteriorPanel"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="Title" type="Label" parent="ExteriorPanel/Content"]
+[node name="Header" type="HBoxContainer" parent="ExteriorPanel/Content"]
 layout_mode = 2
+
+[node name="Title" type="Label" parent="ExteriorPanel/Content/Header"]
+layout_mode = 2
+unique_name_in_owner = true
+theme_override_font_sizes/font_size = 23
+text = "Puesto fronterizo"
+size_flags_horizontal = 3
 theme_override_colors/font_color = Color(0.94902, 0.54902, 0.2, 1)
-theme_override_font_sizes/font_size = 24
-text = "Conexión exterior"
 
-[node name="ExteriorProfile" type="Label" parent="ExteriorPanel/Content"]
-unique_name_in_owner = true
+[node name="CloseExterior" type="Button" parent="ExteriorPanel/Content/Header"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 21
-autowrap_mode = 3
-
-[node name="ExteriorStability" type="Label" parent="ExteriorPanel/Content"]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(36, 36)
+text = "×"
+tooltip_text = "Cerrar"
+accessibility_name = "Cerrar puesto fronterizo"
+
+[node name="ExteriorScroll" type="ScrollContainer" parent="ExteriorPanel/Content"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 21
-
-[node name="ExteriorStabilityMeter" type="ProgressBar" parent="ExteriorPanel/Content"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 16)
+mouse_force_pass_scroll_events = false
+horizontal_scroll_mode = 0
+
+[node name="ExteriorBody" type="VBoxContainer" parent="ExteriorPanel/Content/ExteriorScroll"]
+layout_mode = 2
+unique_name_in_owner = true
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="Profile" type="HBoxContainer" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Preview" type="PanelContainer" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Profile"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"DetailCard"
+
+[node name="Grid" type="ColorRect" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Profile/Preview"]
+material = SubResource("DetailGridMaterial")
 layout_mode = 2
 mouse_filter = 2
-value = 100.0
+
+[node name="Sprite" type="TextureRect" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Profile/Preview"]
+layout_mode = 2
+texture = ExtResource("16_frontier")
+custom_minimum_size = Vector2(0, 136)
+size_flags_horizontal = 3
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Info" type="PanelContainer" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Profile"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"DetailCard"
+
+[node name="Facts" type="VBoxContainer" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Profile/Info"]
+layout_mode = 2
+theme_override_constants/separation = 7
+
+[node name="ExteriorName" type="Label" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Profile/Info/Facts"]
+layout_mode = 2
+unique_name_in_owner = true
+theme_override_font_sizes/font_size = 23
+autowrap_mode = 3
+
+[node name="ExteriorRegime" type="Label" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Profile/Info/Facts"]
+layout_mode = 2
+unique_name_in_owner = true
+theme_override_font_sizes/font_size = 16
+autowrap_mode = 3
+
+[node name="ExteriorAccess" type="Label" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Profile/Info/Facts"]
+layout_mode = 2
+unique_name_in_owner = true
+theme_override_font_sizes/font_size = 17
+autowrap_mode = 3
+
+[node name="Admissions" type="PanelContainer" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody"]
+layout_mode = 2
+theme_type_variation = &"DetailCard"
+
+[node name="Facts" type="VBoxContainer" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Admissions"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="QuotaCaption" type="Label" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Admissions/Facts"]
+layout_mode = 2
+unique_name_in_owner = true
+theme_override_font_sizes/font_size = 14
+text = "CUPO DE HOY"
+
+[node name="ExteriorQuota" type="Label" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Admissions/Facts"]
+layout_mode = 2
+unique_name_in_owner = true
+theme_override_font_sizes/font_size = 23
+
+[node name="ExteriorQuotaMeter" type="Control" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Admissions/Facts"]
+layout_mode = 2
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 12)
+mouse_filter = 2
+script = ExtResource("17_detail_meter")
+fill_color = &"quota"
+
+[node name="ExteriorFree" type="Label" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Admissions/Facts"]
+layout_mode = 2
+unique_name_in_owner = true
+theme_override_font_sizes/font_size = 16
+
+[node name="ExteriorTransit" type="Label" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Admissions/Facts"]
+layout_mode = 2
+unique_name_in_owner = true
+theme_override_font_sizes/font_size = 17
+
+[node name="Stability" type="PanelContainer" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody"]
+layout_mode = 2
+theme_type_variation = &"DetailCard"
+
+[node name="Facts" type="VBoxContainer" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Stability"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="ExteriorStability" type="Label" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Stability/Facts"]
+layout_mode = 2
+unique_name_in_owner = true
+theme_override_font_sizes/font_size = 22
+
+[node name="ExteriorStabilityMeter" type="ProgressBar" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Stability/Facts"]
+layout_mode = 2
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 12)
+mouse_filter = 2
 show_percentage = false
+theme_type_variation = &"DetailMeter"
 
-[node name="ExteriorStabilityChange" type="Label" parent="ExteriorPanel/Content"]
+[node name="ExteriorStabilityChange" type="Label" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Stability/Facts"]
+layout_mode = 2
 unique_name_in_owner = true
+theme_override_font_sizes/font_size = 16
 visible = false
-layout_mode = 2
-theme_override_font_sizes/font_size = 21
 autowrap_mode = 3
 
-[node name="Separator" type="HSeparator" parent="ExteriorPanel/Content"]
+[node name="Policies" type="PanelContainer" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody"]
 layout_mode = 2
+theme_type_variation = &"DetailCard"
 
-[node name="ExteriorAdmissions" type="Label" parent="ExteriorPanel/Content"]
-unique_name_in_owner = true
+[node name="Facts" type="VBoxContainer" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Policies"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 21
+theme_override_constants/separation = 5
+
+[node name="ExteriorPolicyToggle" type="Button" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Policies/Facts"]
+layout_mode = 2
+unique_name_in_owner = true
+toggle_mode = true
+button_pressed = true
+alignment = 0
+text = "▾ Políticas de entrada"
+
+[node name="ExteriorPolicies" type="Label" parent="ExteriorPanel/Content/ExteriorScroll/ExteriorBody/Policies/Facts"]
+layout_mode = 2
+unique_name_in_owner = true
+theme_override_font_sizes/font_size = 16
 autowrap_mode = 3
 
-[node name="CloseExterior" type="Button" parent="ExteriorPanel/Content"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_font_sizes/font_size = 21
-text = "Cerrar"
 
 [node name="TramPanel" parent="." unique_id=1732774921 instance=ExtResource("12_tram")]
 material = SubResource("GlassMaterial")
@@ -780,7 +983,7 @@ theme_type_variation = &"PixelSurface"
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -360.0
+offset_left = -516.0
 offset_top = 78.0
 offset_right = -16.0
 grow_horizontal = 0
@@ -901,13 +1104,67 @@ visible = false
 horizontal_alignment = 1
 clip_text = true
 
+[node name="ZoningMenu" type="VBoxContainer" parent="BuildControls/Stack"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="BuildControls/Stack/ZoningMenu"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 23
+text = "Zonificar"
+horizontal_alignment = 1
+
+[node name="ZoningCards" type="HBoxContainer" parent="BuildControls/Stack/ZoningMenu"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ZoningDensities" type="HBoxContainer" parent="BuildControls/Stack/ZoningMenu"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Footer" type="HBoxContainer" parent="BuildControls/Stack/ZoningMenu"]
+layout_mode = 2
+
+[node name="RemoveZoning" type="Button" parent="BuildControls/Stack/ZoningMenu/Footer"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"DemolishButton"
+toggle_mode = true
+text = "Quitar zonificación"
+tooltip_text = "Haz clic en un solar en venta para retirarlo."
+
+[node name="Spacer" type="Control" parent="BuildControls/Stack/ZoningMenu/Footer"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="CloseZoning" type="Button" parent="BuildControls/Stack/ZoningMenu/Footer"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Esc · Salir"
+
 [node name="Actions" type="HBoxContainer" parent="BuildControls/Stack"]
 layout_mode = 2
 alignment = 1
 [node name="ConstructionButton" type="Button" parent="BuildControls/Stack/Actions"]
 layout_mode = 2
-text = "Construcción"
+text = "Construir"
 icon = ExtResource("14_hammer")
+
+[node name="ZoningTool" type="Button" parent="BuildControls/Stack/Actions"]
+layout_mode = 2
+unique_name_in_owner = true
+custom_minimum_size = Vector2(130, 34)
+theme_type_variation = &"BuildSelectionButton"
+disabled = true
+toggle_mode = true
+text = "Zonificar"
+tooltip_text = "Disponible a partir de 200 habitantes."
 
 [node name="BulldozerTool" type="Button" parent="BuildControls/Stack/Actions"]
 layout_mode = 2

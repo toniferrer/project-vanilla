@@ -219,6 +219,22 @@ static func platforms_fit(points: PackedVector2Array, stops: PackedInt32Array, b
 	return true
 
 
+static func platform_transforms(points: PackedVector2Array, stops: PackedInt32Array) -> Array[Transform2D]:
+	var transforms: Array[Transform2D] = []
+	for stop in stops.size():
+		if stop > 0:
+			transforms.append(_platform_transform(points, stops, stop, -1))
+		if stop < stops.size() - 1:
+			transforms.append(_platform_transform(points, stops, stop, 1))
+	return transforms
+
+
+static func platform_intersects(transform: Transform2D, world_rect: Rect2) -> bool:
+	# Comprueba los ejes de ambos rectángulos para los andenes en diagonal.
+	return world_rect.intersects(transform * PLATFORM_BOUNDS) \
+		and PLATFORM_BOUNDS.intersects(transform.affine_inverse() * world_rect)
+
+
 func _add_platform(stop: int, direction: int) -> void:
 	var placement := _platform_transform(_points, _stop_indices, stop, direction)
 	var platform := Platform.new()
@@ -362,13 +378,7 @@ func wagon_distance_squared(point: Vector2) -> float:
 
 func overlaps_platforms(world_rect: Rect2) -> bool:
 	for platform: Platform in _platforms.values():
-		var platform_transform := platform.global_transform
-		# Comprueba los ejes de ambos rectángulos para los andenes en diagonal.
-		var world_bounds := platform_transform * PLATFORM_BOUNDS
-		if not world_rect.intersects(world_bounds):
-			continue
-		var local_bounds := platform_transform.affine_inverse() * world_rect
-		if PLATFORM_BOUNDS.intersects(local_bounds):
+		if platform_intersects(platform.global_transform, world_rect):
 			return true
 	return false
 

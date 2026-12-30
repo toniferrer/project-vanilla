@@ -12,7 +12,12 @@ signal citizen_changed(citizen: Inhabitant)
 signal building_requested(building: Building, family: Inhabitant.Family)
 
 var _citizen: Inhabitant
+var _portraits: Array[AtlasTexture] = []
 var _read_household: Callable
+var _read_businesses: Callable
+var _read_properties: Callable
+var _business_ids: Array[int] = []
+var _property_ids: Array[int] = []
 var _execution_status: Callable
 var _request_execution: Callable
 var _build_controls: Control
@@ -22,17 +27,26 @@ var _household_members := ""
 var _household_checked_at := -1000
 
 
-func configure(read_household: Callable, build_controls: Control,
+func configure(read_household: Callable, read_businesses: Callable, read_properties: Callable, build_controls: Control,
 		execution_status: Callable, request_execution: Callable) -> void:
 	_read_household = read_household
+	_read_businesses = read_businesses
+	_read_properties = read_properties
 	_build_controls = build_controls
 	_execution_status = execution_status
 	_request_execution = request_execution
 
 
 func _ready() -> void:
-	_sections.assign([%WellbeingToggle, %WorkToggle, %HouseholdToggle, %RecordToggle])
-	_contents.assign([%WellbeingContent, %WorkContent, %HouseholdContent, %RecordContent])
+	for atlas: Texture2D in [preload("res://inhabitants/pedestrian_walk_atlas.png"),
+			preload("res://inhabitants/pedestrian_woman_atlas.png")]:
+		var portrait := AtlasTexture.new()
+		portrait.atlas = atlas
+		portrait.region = Rect2(256, 0, 64, 64)
+		portrait.filter_clip = true
+		_portraits.append(portrait)
+	_sections.assign([%WellbeingToggle, %WorkToggle, %BusinessesToggle, %PropertiesToggle, %HouseholdToggle, %RecordToggle])
+	_contents.assign([%WellbeingContent, %WorkContent, %BusinessesContent, %PropertiesContent, %HouseholdContent, %RecordContent])
 	for index in _sections.size():
 		_sections[index].toggled.connect(_toggle_section.bind(index))
 	%CitizenClose.pressed.connect(close)
@@ -45,6 +59,7 @@ func _ready() -> void:
 
 func open(citizen: Inhabitant) -> void:
 	_citizen = citizen
+	%CitizenSprite.texture = _portraits[1 if citizen.sex == Inhabitant.Sex.WOMAN else 0]
 	for index in _sections.size():
 		_sections[index].set_pressed_no_signal(false)
 		_contents[index].hide()
@@ -86,6 +101,8 @@ func refresh() -> void:
 		BalanceText.format_balance(self, _citizen.money, true, true)])
 	_refresh_wellbeing()
 	_refresh_work()
+	_refresh_businesses()
+	_refresh_properties()
 	_refresh_household()
 	_refresh_record()
 	_fit_panel.call_deferred()
@@ -190,6 +207,58 @@ func _refresh_work() -> void:
 		%WorkLink.visible = has_workplace
 
 
+func _refresh_businesses() -> void:
+	var businesses: Array[Building] = _read_businesses.call(_citizen)
+	var count := businesses.size()
+	_update_toggle(%BusinessesToggle, "Empresas · %d" % count)
+	if not %BusinessesToggle.button_pressed:
+		return
+	%NoBusinesses.visible = businesses.is_empty()
+	_business_ids = _refresh_building_links(businesses, %BusinessLinks, _business_ids, _request_owned_business)
+
+
+func _refresh_properties() -> void:
+	var properties: Array[Building] = _read_properties.call(_citizen)
+	%Properties.visible = not properties.is_empty()
+	_update_toggle(%PropertiesToggle, "Propiedades privadas · %d" % properties.size())
+	if %PropertiesToggle.button_pressed:
+		_property_ids = _refresh_building_links(properties, %PropertyLinks, _property_ids, _request_owned_property)
+
+
+func _refresh_building_links(buildings: Array[Building], links: VBoxContainer, previous_ids: Array[int],
+		request: Callable) -> Array[int]:
+	var ids: Array[int] = []
+	for building in buildings:
+		ids.append(building.get_instance_id())
+	if ids == previous_ids:
+		return previous_ids
+	for child in links.get_children():
+		links.remove_child(child)
+		child.queue_free()
+	for building in buildings:
+		var cell := Vector2i((building.position / Building.MODULE_SIZE).floor())
+		var link := Button.new()
+		link.text = "%s · Casilla (%d, %d)" % [_building_title(building), cell.x, cell.y]
+		link.tooltip_text = link.text
+		link.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		link.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		link.pressed.connect(request.bind(building.get_instance_id()))
+		links.add_child(link)
+	return ids
+
+
+func _request_owned_business(instance_id: int) -> void:
+	var business := instance_from_id(instance_id) as Building
+	if _valid_citizen() and _available_building(business) and business.business_owner == _citizen:
+		building_requested.emit(business, null)
+
+
+func _request_owned_property(instance_id: int) -> void:
+	var property := instance_from_id(instance_id) as Building
+	if _valid_citizen() and _available_building(property) and property.private_property and property.property_owner == _citizen:
+		building_requested.emit(property, null)
+
+
 func _refresh_household() -> void:
 	var family := _citizen.family
 	var home := _citizen.home_building as Building
@@ -228,6 +297,8 @@ func _refresh_record() -> void:
 
 func _activity_text() -> String:
 	if _citizen.is_in_prison():
+		if _citizen.criminal_profile != null and _citizen.criminal_profile.state == Inhabitant.CriminalProfile.State.ARRESTED:
+			return "Detenido · Sin plaza en prisión"
 		return "En prisión"
 	if _citizen.is_leaving_city():
 		return "Saliendo de la ciudad"

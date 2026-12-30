@@ -589,6 +589,31 @@ border_width_bottom = 3
 border_color = Color(0.11, 0.122, 0.102, 1)
 anti_aliasing = false
 
+[sub_resource type="StyleBoxFlat" id="detail_card"]
+content_margin_left = 10.0
+content_margin_top = 8.0
+content_margin_right = 10.0
+content_margin_bottom = 8.0
+bg_color = Color(0.168627, 0.2, 0.133333, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.109804, 0.121569, 0.101961, 1)
+
+[sub_resource type="StyleBoxFlat" id="detail_balance"]
+content_margin_left = 7.0
+content_margin_top = 3.0
+content_margin_right = 7.0
+content_margin_bottom = 3.0
+bg_color = Color(0.902, 0.871, 0.784, 1)
+
+[sub_resource type="StyleBoxFlat" id="detail_meter_track"]
+bg_color = Color(0.109804, 0.121569, 0.101961, 1)
+
+[sub_resource type="StyleBoxFlat" id="detail_meter_fill"]
+bg_color = Color(0.435294, 0.560784, 0.305882, 1)
+
 [resource]
 default_font_size = 15
 BalanceButton/base_type = &"HUDButton"
@@ -630,6 +655,19 @@ CheckBox/icons/unchecked_disabled = SubResource("unchecked_disabled")
 CheckBox/styles/focus = SubResource("focus")
 CompactPanelClose/base_type = &"Button"
 CompactPanelClose/font_sizes/font_size = 26
+DetailBalance/base_type = &"PanelContainer"
+DetailBalance/styles/panel = SubResource("detail_balance")
+DetailCard/base_type = &"PanelContainer"
+DetailCard/styles/panel = SubResource("detail_card")
+DetailMeter/base_type = &"ProgressBar"
+DetailMeter/styles/background = SubResource("detail_meter_track")
+DetailMeter/styles/fill = SubResource("detail_meter_fill")
+DetailPanel/colors/open = Color(0.435294, 0.560784, 0.305882, 1)
+DetailPanel/colors/restricted = Color(0.898039, 0.662745, 0.235294, 1)
+DetailPanel/colors/closed = Color(0.94902, 0.54902, 0.2, 1)
+DetailPanel/colors/ink = Color(0.109804, 0.121569, 0.101961, 1)
+DetailPanel/colors/empty = Color(0.247059, 0.278431, 0.2, 1)
+DetailPanel/colors/quota = Color(0.784314, 0.352941, 0.090196, 1)
 CompactPanelGroup/base_type = &"PanelContainer"
 CompactPanelGroup/styles/panel = SubResource("compact_panel_group")
 CompactPanelInset/base_type = &"PanelContainer"

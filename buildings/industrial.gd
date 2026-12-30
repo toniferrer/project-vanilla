@@ -12,7 +12,6 @@ const EXIT_PHASE_MINUTES := 0.2
 const ACTIVITY := {"produced": 0, "wages": 0}
 const CLOSING := {"local": 0, "exported": 0, "revenue": 0, "wages": 0, "rent": 0, "environmental_tax": 0}
 
-var balance := 0
 var inventory := 0
 var today := ACTIVITY.duplicate()
 var yesterday: Dictionary = {}
@@ -79,7 +78,7 @@ func settle_day(rent: int, local_units: int, price := PRODUCT_PRICE, environment
 
 
 func absorb_business(other: Node) -> void:
-	balance += other.balance
+	_absorb_business_account(other)
 	inventory += other.inventory
 	_merge_business_stats(today, other.today)
 	if not other.yesterday.is_empty():
@@ -88,19 +87,21 @@ func absorb_business(other: Node) -> void:
 		_merge_business_stats(yesterday, other.yesterday)
 	other.today = ACTIVITY.duplicate()
 	other.yesterday = {}
-	other.balance = 0
 	other.inventory = 0
 
 
 func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dictionary, route_ids: Dictionary) -> Dictionary:
 	var state := super.save_state(indices, resident_keys, family_ids, route_ids)
 	if _entrance == self:
-		state["business"] = {"balance": balance, "inventory": inventory, "today": today.duplicate(), "yesterday": yesterday.duplicate()}
+		state["business"] = {
+			"owner": _saved_business_owner(), "balance": _unowned_balance, "inventory": inventory,
+			"today": today.duplicate(), "yesterday": yesterday.duplicate(),
+		}
 	return state
 
 
 func restore_business(state: Dictionary) -> void:
-	balance = int(state.get("balance", 0))
+	_unowned_balance = int(state.balance)
 	inventory = int(state.get("inventory", 0))
 	today = _read_business_stats(ACTIVITY, state.get("today", {}))
 	var closing: Dictionary = state.get("yesterday", {})

@@ -1,8 +1,10 @@
 extends RefCounted
 
 const DAY_DURATION := 240.0
+const EXECUTION_PENALTY_DURATION := 7 * DAY_DURATION
 const Tram := preload("res://world/transport/tram_line.gd")
 const Resident := preload("res://inhabitants/inhabitant.gd")
+const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const Building := preload("res://buildings/building.gd")
 const PoliceStation := preload("res://buildings/police_station.gd")
 const Cemetery := preload("res://buildings/cemetery.gd")
@@ -16,6 +18,7 @@ const Commerce := preload("res://buildings/commercial.gd")
 const WalkingTrails := preload("res://world/transport/walking_trails.gd")
 const CityLaws := preload("res://laws/city_laws.gd")
 const CityEconomy := preload("res://world/economy/city_economy.gd")
+const PoliticalStability := preload("res://world/political_stability.gd")
 const ExternalConnection := preload("res://world/external_connection.gd")
 
 
@@ -25,6 +28,22 @@ static func valid_name(value: Variant) -> bool:
 
 static func _number(value: Variant) -> bool:
 	return (value is int or value is float) and is_finite(float(value))
+
+
+static func _valid_political_stability(state: Variant, day: int) -> bool:
+	if state is not Dictionary:
+		return false
+	var pressure: Variant = state.get("pressure_history")
+	var support: Variant = state.get("support_history")
+	if pressure is not Array or support is not Array or pressure.size() != support.size() \
+			or pressure.size() > mini(PoliticalStability.HISTORY_DAYS, day - 1):
+		return false
+	for index in pressure.size():
+		if not integer(pressure[index], 0, 100) \
+				or not integer(support[index], PoliticalStability.NO_POLICE_SUPPORT, 100):
+			return false
+	return integer(state.get("critical_days"), 0, mini(pressure.size(), PoliticalStability.TRIGGER_DAYS - 1)) \
+		and integer(state.get("crisis_deadline"), 0, day + PoliticalStability.CRISIS_DAYS)
 
 
 static func timestamp(value: Variant) -> bool:
@@ -90,6 +109,8 @@ static func valid_city(city: Variant, allow_excess_jobs := false) -> bool:
 		return false
 	if not city.get("has_shown_government_house_intro") is bool:
 		return false
+	if not city.get("zoning_unlocked") is bool:
+		return false
 	if city.has("governor_identity"):
 		var identity: Variant = city.governor_identity
 		if not identity is Dictionary or not valid_name(identity.get("full_name")) \
@@ -121,7 +142,19 @@ static func valid_city(city: Variant, allow_excess_jobs := false) -> bool:
 		return false
 	if not integer(city.get("wellbeing"), 0, 100):
 		return false
-	for key in ["rent_income_today", "ticket_income_today", "rent_income_yesterday"]:
+	if not _valid_political_stability(city.get("political_stability"), int(city.day)):
+		return false
+	var execution_deadlines: Variant = city.get("execution_penalty_deadlines")
+	if execution_deadlines is not Array:
+		return false
+	var now := (int(city.day) - 1) * DAY_DURATION + float(city.elapsed)
+	var previous_deadline := now
+	for deadline in execution_deadlines:
+		if not _number(deadline) or deadline <= now or deadline < previous_deadline \
+				or deadline > now + EXECUTION_PENALTY_DURATION:
+			return false
+		previous_deadline = float(deadline)
+	for key in ["rent_income_today", "ticket_income_today", "rent_income_yesterday", "private_rent_today"]:
 		if not integer(city.get(key), 0):
 			return false
 	for field in ["law_balance_today", "law_balance_yesterday"]:
@@ -214,11 +247,20 @@ static func valid_city(city: Variant, allow_excess_jobs := false) -> bool:
 				or not integer(building.get("entrance_turns"), 0, 3) \
 				or not integer(building.get("variant"), 0, 2) \
 				or not integer(building.get("construction_day"), 1, int(city.day)) \
+				or not integer(building.get("health"), 0, 100) \
+				or not building.get("private_property") is bool \
+				or not building.get("property_owner") is String \
+				or not integer(building.get("estate_balance"), 0) \
 				or not integer(building.get("entrance"), 0, city.buildings.size() - 1) \
 				or not building.get("residents") is Array:
 			return false
 		var position := read_vector(building.position)
 		var kind := int(building.kind) as Building.Kind
+		if building.private_property:
+			if not _zoning_kind(kind) or building.entrance != index:
+				return false
+		elif building.property_owner != "" or building.estate_balance != 0:
+			return false
 		if building.has("patrol_points"):
 			var patrol: Variant = building.patrol_points
 			if kind != Building.Kind.POLICE_STATION or building.entrance != index or not _points(patrol) \
@@ -255,10 +297,11 @@ static func valid_city(city: Variant, allow_excess_jobs := false) -> bool:
 				return false
 		elif building.has("prison_staff") or building.has("prison_wage"):
 			return false
-		if building.has("business"):
-			if not Building.is_business(kind) or building.entrance != index \
-					or not _valid_business(building.business, kind):
+		if Building.is_business(kind) and building.entrance == index:
+			if not _valid_business(building.get("business"), kind):
 				return false
+		elif building.has("business"):
+			return false
 		var compact := Building.is_security_module(kind)
 		if compact:
 			var step := Vector2.ONE * Building.SECURITY_MODULE_SIZE
@@ -387,17 +430,35 @@ static func valid_city(city: Variant, allow_excess_jobs := false) -> bool:
 	for free: int in housing_capacity.values():
 		if free < 0:
 			return false
+	for index in city.buildings.size():
+		var building: Dictionary = city.buildings[index]
+		if building.property_owner != "":
+			var property_owner: Dictionary = resident_states.get(building.property_owner, {})
+			if property_owner.is_empty() or property_owner.family_id == "" or building.estate_balance != 0:
+				return false
+		if building.entrance != index and city.buildings[int(building.entrance)].private_property:
+			return false
+		if building.has("business") and building.business.owner != "":
+			var owner: Dictionary = resident_states.get(building.business.owner, {})
+			if owner.is_empty() or owner.family_id == "":
+				return false
 	if not _valid_demography(city, resident_states, resident_keys):
 		return false
 	var occupied: Array = positions.values()
 	if not _valid_nonstandard_footprints(positions) \
 			or not _valid_parks(city.get("parks"), occupied):
 		return false
+	var lot_footprints: Array[Rect2] = []
+	if not _valid_zoned_lots(city.get("zoned_lots"), occupied, lot_footprints):
+		return false
+	occupied.append_array(lot_footprints)
 	if not _valid_cobblestone_streets(city.streets, occupied):
 		return false
 	var numbers := {}
 	for tram in city.trams:
 		if not _valid_tram(tram, int(city.next_line), resident_keys) or numbers.has(int(tram.number)):
+			return false
+		if not lot_footprints.is_empty() and _tram_overlaps_lots(tram, lot_footprints):
 			return false
 		numbers[int(tram.number)] = tram
 	var motions := []
@@ -517,12 +578,23 @@ static func _valid_crime_state(city: Dictionary) -> bool:
 		used[key] = true
 	for entry in state.sentences:
 		if not entry is Dictionary or not integer(entry.get("prison"), 0, city.buildings.size() - 1) \
-				or not integer(entry.get("until"), 0, (day + 100) * 1440) \
-				or not integer(entry.get("last_meal"), 0, mini(int(entry.until), day * 1440)):
+				or not integer(entry.get("until"), CriminalProfile.LIFE_SENTENCE, (day + 100) * 1440):
+			return false
+		var last_meal_limit := day * 1440
+		if int(entry.until) != CriminalProfile.LIFE_SENTENCE:
+			last_meal_limit = mini(int(entry.until), last_meal_limit)
+		if not integer(entry.get("last_meal"), 0, last_meal_limit):
 			return false
 		var key: Variant = entry.get("resident")
 		var prison := int(entry.prison)
 		if profiles.get(key) != CriminalProfile.State.IN_PRISON or used.has(key) or not prisons.has(prison):
+			return false
+		used[key] = true
+	var coup_detainees: Variant = state.get("coup_detainees")
+	if not _valid_crime_resident_keys(coup_detainees, profiles):
+		return false
+	for key: String in coup_detainees:
+		if profiles[key] != CriminalProfile.State.ARRESTED or used.has(key):
 			return false
 		used[key] = true
 	for key in state.rehabilitation:
@@ -546,6 +618,16 @@ static func _valid_crime_state(city: Dictionary) -> bool:
 		if execution_targets.has(key):
 			return false
 		execution_targets[key] = true
+	var coup_officers: Variant = state.get("coup_officers")
+	if not _valid_crime_resident_keys(coup_officers, profiles) \
+			or not integer(state.get("coup_arrival_deadline"), 0, (day + 1) * 1440) \
+			or (state.coup_arrival_deadline == 0 and not coup_officers.is_empty()):
+		return false
+	var coup_participants := {}
+	for officer: String in coup_officers:
+		if coup_participants.has(officer):
+			return false
+		coup_participants[officer] = true
 	for entry in state.attempts:
 		if not entry is Dictionary or not integer(entry.get("building"), 0, city.buildings.size() - 1) \
 				or not integer(entry.get("day"), maxi(1, day - 30), day):
@@ -674,25 +756,28 @@ static func _valid_confidence(state: Variant) -> bool:
 
 static func _valid_business(business: Variant, kind: int) -> bool:
 	if not business is Dictionary or not integer(business.get("balance")) \
-			or not integer(business.get("inventory"), 0):
+			or not integer(business.get("inventory"), 0) or not business.get("owner") is String \
+			or (business.owner != "" and business.balance != 0):
 		return false
 	if kind == Building.Kind.COMMERCIAL:
-		if not business.get("ran_out_today", false) is bool:
+		if not business.get("ran_out_today") is bool:
 			return false
-		var value: Variant = business.get("stock_value", 0)
+		var value: Variant = business.get("stock_value")
 		if not integer(value, 0) or (business.inventory == 0 and value != 0):
 			return false
 	var activity := Industry.ACTIVITY if kind == Building.Kind.INDUSTRIAL else Commerce.ACTIVITY
 	var closing := Industry.CLOSING if kind == Building.Kind.INDUSTRIAL else Commerce.CLOSING
-	return _valid_business_stats(business.get("today", {}), activity) \
-		and _valid_business_stats(business.get("yesterday", {}), closing)
+	return _valid_business_stats(business.get("today"), activity) \
+		and _valid_business_stats(business.get("yesterday"), closing, true)
 
 
-static func _valid_business_stats(stats: Variant, defaults: Dictionary) -> bool:
+static func _valid_business_stats(stats: Variant, defaults: Dictionary, allow_empty := false) -> bool:
 	if not stats is Dictionary:
 		return false
+	if allow_empty and stats.is_empty():
+		return true
 	for key in defaults:
-		if not integer(stats.get(key, 0), 0):
+		if not integer(stats.get(key), 0):
 			return false
 	return true
 
@@ -721,6 +806,47 @@ static func _valid_nonstandard_footprints(positions: Dictionary) -> bool:
 					if other != footprint and footprint.intersects(other):
 						return false
 	return true
+
+
+static func _zoning_kind(kind: Variant) -> bool:
+	return integer(kind) and Building.ZONING_COLORS.has(int(kind))
+
+
+static func _valid_zoned_lots(lots: Variant, occupied: Array, footprints: Array[Rect2]) -> bool:
+	if not lots is Array:
+		return false
+	var bounds := Rect2(-6096, -6096, 12192, 12192)
+	var centers := {}
+	for lot: Variant in lots:
+		if not lot is Dictionary or not _vector(lot.get("position")) \
+				or not _zoning_kind(lot.get("kind")) or not integer(lot.get("price"), 0):
+			return false
+		var center := read_vector(lot.position)
+		var footprint := Building.module_footprint(center, int(lot.kind) as Building.Kind)
+		if centers.has(center) or center != center.snapped(Vector2.ONE * Building.MODULE_SIZE) \
+				or not bounds.encloses(footprint):
+			return false
+		for other: Rect2 in occupied:
+			if footprint.intersects(other):
+				return false
+		centers[center] = true
+		footprints.append(footprint)
+	return true
+
+
+static func _tram_overlaps_lots(tram: Dictionary, lots: Array[Rect2]) -> bool:
+	var points := PackedVector2Array()
+	for point in tram.points:
+		points.append(read_vector(point))
+	var platforms := Tram.platform_transforms(points, PackedInt32Array(tram.stops))
+	for lot in lots:
+		for platform in platforms:
+			if Tram.platform_intersects(platform, lot):
+				return true
+		for index in range(1, points.size()):
+			if Routes.segment_intersects_area(points[index - 1], points[index], lot.grow(Tram.CLEARANCE)):
+				return true
+	return false
 
 
 static func _valid_parks(parks: Variant, building_footprints: Array) -> bool:

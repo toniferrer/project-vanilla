@@ -3,13 +3,19 @@
 [ext_resource type="Script" path="res://ui/panels/citizen_panel.gd" id="1_panel"]
 [ext_resource type="Texture2D" path="res://ui/panels/building_inspector_icons.svg" id="2_inspector"]
 
+[ext_resource type="Shader" path="res://ui/panels/detail_grid.gdshader" id="detail_grid"]
+
+[sub_resource type="ShaderMaterial" id="DetailGridMaterial"]
+shader = ExtResource("detail_grid")
+
+
 [sub_resource type="AtlasTexture" id="InspectorClose"]
 atlas = ExtResource("2_inspector")
 region = Rect2(144, 0, 24, 24)
 
 [node name="CitizenPanel" type="PanelContainer"]
 visible = false
-custom_minimum_size = Vector2(344, 0)
+custom_minimum_size = Vector2(500, 0)
 mouse_force_pass_scroll_events = false
 script = ExtResource("1_panel")
 
@@ -27,6 +33,8 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 22
 autowrap_mode = 3
+theme_override_colors/font_color = Color(0.94902, 0.54902, 0.2, 1)
+
 
 [node name="CitizenClose" type="Button" parent="Details/Header"]
 unique_name_in_owner = true
@@ -40,30 +48,6 @@ theme_type_variation = &"HUDButton"
 icon = SubResource("InspectorClose")
 icon_alignment = 1
 
-[node name="CitizenSex" type="Label" parent="Details"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_type_variation = &"StatLabel"
-
-[node name="CitizenOrigin" type="Label" parent="Details"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_type_variation = &"StatLabel"
-
-[node name="CitizenActivity" type="Label" parent="Details"]
-unique_name_in_owner = true
-layout_mode = 2
-autowrap_mode = 3
-
-[node name="CitizenBalance" type="RichTextLabel" parent="Details"]
-unique_name_in_owner = true
-layout_mode = 2
-mouse_filter = 2
-theme_type_variation = &"BalanceText"
-bbcode_enabled = true
-fit_content = true
-scroll_active = false
-
 [node name="Scroll" type="ScrollContainer" parent="Details"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -75,22 +59,62 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="ExecuteResident" type="Button" parent="Details/Scroll/Body"]
-unique_name_in_owner = true
+[node name="Overview" type="HBoxContainer" parent="Details/Scroll/Body"]
 layout_mode = 2
-theme_type_variation = &"DemolishButton"
-text = "Ejecutar habitante"
 
-[node name="ExecutionStatus" type="Label" parent="Details/Scroll/Body"]
-unique_name_in_owner = true
-visible = false
+
+[node name="Preview" type="PanelContainer" parent="Details/Scroll/Body/Overview"]
 layout_mode = 2
-autowrap_mode = 2
+theme_type_variation = &"DetailCard"
+size_flags_horizontal = 3
+
+[node name="Grid" type="ColorRect" parent="Details/Scroll/Body/Overview/Preview"]
+layout_mode = 2
+material = SubResource("DetailGridMaterial")
+mouse_filter = 2
+
+[node name="CitizenSprite" type="TextureRect" parent="Details/Scroll/Body/Overview/Preview"]
+layout_mode = 2
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 136)
+expand_mode = 1
+stretch_mode = 5
+mouse_filter = 2
+
+[node name="Facts" type="PanelContainer" parent="Details/Scroll/Body/Overview"]
+layout_mode = 2
+theme_type_variation = &"DetailCard"
+size_flags_horizontal = 3
+
+[node name="Rows" type="VBoxContainer" parent="Details/Scroll/Body/Overview/Facts"]
+layout_mode = 2
+
+
+[node name="ActivityCaption" type="Label" parent="Details/Scroll/Body/Overview/Facts/Rows"]
+layout_mode = 2
+text = "ACTIVIDAD"
+
+
+[node name="CitizenActivity" type="Label" parent="Details/Scroll/Body/Overview/Facts/Rows"]
+theme_override_font_sizes/font_size = 24
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+
+[node name="CitizenOrigin" type="Label" parent="Details/Scroll/Body/Overview/Facts/Rows"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StatLabel"
+
+[node name="CitizenSex" type="Label" parent="Details/Scroll/Body/Overview/Facts/Rows"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StatLabel"
 
 [node name="Wellbeing" type="PanelContainer" parent="Details/Scroll/Body"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_type_variation = &"CompactPanelGroup"
+theme_type_variation = &"DetailCard"
 
 [node name="Rows" type="VBoxContainer" parent="Details/Scroll/Body/Wellbeing"]
 layout_mode = 2
@@ -214,7 +238,7 @@ accessibility_name = "Energía"
 [node name="Work" type="PanelContainer" parent="Details/Scroll/Body"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_type_variation = &"CompactPanelGroup"
+theme_type_variation = &"DetailCard"
 
 [node name="Rows" type="VBoxContainer" parent="Details/Scroll/Body/Work"]
 layout_mode = 2
@@ -242,10 +266,65 @@ unique_name_in_owner = true
 layout_mode = 2
 text = "Ver lugar de trabajo"
 
+[node name="Businesses" type="PanelContainer" parent="Details/Scroll/Body"]
+layout_mode = 2
+theme_type_variation = &"DetailCard"
+
+[node name="Rows" type="VBoxContainer" parent="Details/Scroll/Body/Businesses"]
+layout_mode = 2
+
+[node name="BusinessesToggle" type="Button" parent="Details/Scroll/Body/Businesses/Rows"]
+unique_name_in_owner = true
+layout_mode = 2
+toggle_mode = true
+text_overrun_behavior = 3
+text = "▸ Empresas"
+alignment = 0
+
+[node name="BusinessesContent" type="VBoxContainer" parent="Details/Scroll/Body/Businesses/Rows"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="NoBusinesses" type="Label" parent="Details/Scroll/Body/Businesses/Rows/BusinessesContent"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Sin empresas"
+
+[node name="BusinessLinks" type="VBoxContainer" parent="Details/Scroll/Body/Businesses/Rows/BusinessesContent"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Properties" type="PanelContainer" parent="Details/Scroll/Body"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_type_variation = &"DetailCard"
+
+[node name="Rows" type="VBoxContainer" parent="Details/Scroll/Body/Properties"]
+layout_mode = 2
+
+[node name="PropertiesToggle" type="Button" parent="Details/Scroll/Body/Properties/Rows"]
+unique_name_in_owner = true
+layout_mode = 2
+toggle_mode = true
+text_overrun_behavior = 3
+text = "▸ Propiedades privadas"
+alignment = 0
+
+[node name="PropertiesContent" type="VBoxContainer" parent="Details/Scroll/Body/Properties/Rows"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="PropertyLinks" type="VBoxContainer" parent="Details/Scroll/Body/Properties/Rows/PropertiesContent"]
+unique_name_in_owner = true
+layout_mode = 2
+
 [node name="Household" type="PanelContainer" parent="Details/Scroll/Body"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_type_variation = &"CompactPanelGroup"
+theme_type_variation = &"DetailCard"
 
 [node name="Rows" type="VBoxContainer" parent="Details/Scroll/Body/Household"]
 layout_mode = 2
@@ -276,7 +355,7 @@ text = "Ver vivienda"
 [node name="Record" type="PanelContainer" parent="Details/Scroll/Body"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_type_variation = &"CompactPanelGroup"
+theme_type_variation = &"DetailCard"
 
 [node name="Rows" type="VBoxContainer" parent="Details/Scroll/Body/Record"]
 layout_mode = 2
@@ -307,3 +386,29 @@ mouse_filter = 2
 theme_type_variation = &"HudWellbeingMeter"
 show_percentage = false
 accessibility_name = "Índice criminal"
+
+[node name="Balance" type="PanelContainer" parent="Details/Scroll/Body"]
+layout_mode = 2
+theme_type_variation = &"DetailCard"
+
+
+[node name="CitizenBalance" type="RichTextLabel" parent="Details/Scroll/Body/Balance"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BalanceText"
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+
+[node name="ExecuteResident" type="Button" parent="Details/Scroll/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"DemolishButton"
+text = "Ejecutar habitante"
+
+[node name="ExecutionStatus" type="Label" parent="Details/Scroll/Body"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+autowrap_mode = 2

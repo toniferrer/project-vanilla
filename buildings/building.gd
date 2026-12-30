@@ -10,6 +10,7 @@ const CONSTRUCTION_COST := 50 * Currency.UNIT
 const HIGH_DENSITY_CONSTRUCTION_COST := 250 * Currency.UNIT
 const MEDIUM_DENSITY_MIN_POPULATION := 200
 const HIGH_DENSITY_MIN_POPULATION := 500
+const ZONING_MIN_POPULATION := 200
 const MODULE_SIZE := 48.0
 const PRISON_MODULE_SIZE := 3.0 * MODULE_SIZE
 const SECURITY_MODULE_SIZE := 12.0
@@ -23,12 +24,26 @@ enum Kind { RESIDENTIAL = 0, INDUSTRIAL = 1, COMMERCIAL = 2, CENTRAL_BANK = 3,
 const COLORS := [Color.RED, Routes.WORK_COLOR, Routes.FOOD_COLOR, Color("#b99b62"),
 	Color("#6495bf"), Color("#7d768b"), Color("#8ab2ab"), Color("#9ca5af"), Color("#b3a873"), Color("#739c88"),
 	Color("#c86f64"), Color("#C85A17"), Color("#7A2E0E"), Color("#8C7354"), Color("#6F8F4E")]
+const ZONING_COLORS := {
+	Kind.LOW_DENSITY_RESIDENTIAL: Color("#6F8F4E"),
+	Kind.RESIDENTIAL: Color("#A3BD65"),
+	Kind.HIGH_DENSITY_RESIDENTIAL: Color("#3C805C"),
+	Kind.COMMERCIAL: Color("#6495BF"),
+	Kind.INDUSTRIAL: Color("#E5A93C"),
+}
+const HOUSING_MIN_POPULATION := {
+	Kind.RESIDENTIAL: MEDIUM_DENSITY_MIN_POPULATION,
+	Kind.HIGH_DENSITY_RESIDENTIAL: HIGH_DENSITY_MIN_POPULATION,
+}
 const SECURITY_CONSTRUCTION_COSTS := [150, 200, 30, 10, 15]
 const SecurityUpgrades := preload("res://crime/security_upgrades.gd")
 
 var entrance_turns := 0
 var variant := 0
 var construction_day := 1
+var health := 100:
+	set(value):
+		health = clampi(value, 0, 100)
 var routes: Routes
 var service: ServiceQueue
 var security_upgrades := SecurityUpgrades.new()
@@ -36,6 +51,44 @@ var _entrance: Polygon2D
 var _group_capacity := 0
 var _group_job_capacity := 0
 var _group_occupancy := 0
+var business_owner: Inhabitant
+var private_property := false
+var property_owner: Inhabitant
+var estate_balance := 0
+var _unowned_balance := 0
+var balance: int:
+	get:
+		return business_owner.family.balance if is_instance_valid(business_owner) else _unowned_balance
+	set(amount):
+		if is_instance_valid(business_owner):
+			business_owner.family.balance = amount
+		else:
+			_unowned_balance = amount
+
+
+func credit_property_owner(amount: int) -> void:
+	if is_instance_valid(property_owner):
+		property_owner.money += amount
+	else:
+		estate_balance += amount
+
+
+func assign_business_owner(resident: Inhabitant) -> void:
+	business_owner = resident
+	if resident != null:
+		resident.family.balance += _unowned_balance
+	_unowned_balance = 0
+
+
+func _absorb_business_account(other: Node) -> void:
+	if business_owner == null and other.business_owner != null:
+		assign_business_owner(other.business_owner)
+	balance += other._unowned_balance
+	other.assign_business_owner(null)
+
+
+func _saved_business_owner() -> String:
+	return business_owner.save_id if is_instance_valid(business_owner) else ""
 
 func kind() -> Kind:
 	return Kind.RESIDENTIAL
@@ -229,6 +282,10 @@ func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dict
 		"entrance": indices[_entrance], "entrance_turns": entrance_turns, "variant": variant,
 		"residents": residents,
 		"construction_day": construction_day,
+		"health": health,
+		"private_property": private_property,
+		"property_owner": property_owner.save_id if is_instance_valid(property_owner) else "",
+		"estate_balance": estate_balance,
 	}
 	var upgrades := security_upgrades.save_state()
 	if not upgrades.is_empty():

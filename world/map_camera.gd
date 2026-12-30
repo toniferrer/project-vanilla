@@ -1,5 +1,7 @@
 extends Node2D
 
+signal zoom_changed
+
 const Inhabitant := preload("res://inhabitants/inhabitant.gd")
 const PAN_SPEED := 600.0
 const ZOOM_STEP := 1.15
@@ -17,6 +19,7 @@ var zoom := Vector2.ONE:
 		zoom = value
 		if is_node_ready():
 			_update_canvas()
+			zoom_changed.emit()
 var _dragging := false
 var _followed_citizen: Inhabitant
 var _crime_suspect_id := 0

@@ -2,6 +2,7 @@ class_name CriminalProfile
 extends Resource
 
 enum State { NONE, POTENTIAL, ACTIVE, FLEEING, ARRESTED, IN_PRISON, REHABILITATED }
+const LIFE_SENTENCE := -1
 
 var criminal_index: float = 0.0
 var skill: float = 0.0

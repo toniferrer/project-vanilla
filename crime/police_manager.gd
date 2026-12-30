@@ -38,6 +38,14 @@ func remove_module(building: Building) -> void:
 		routes.remove_building(building)
 
 
+func remove_resident(resident: Resident) -> void:
+	_patrol_points.erase(resident)
+	_custom_patrols.erase(resident)
+	if _on_duty.erase(resident):
+		for patrol: Array in _staffed_stations.values():
+			patrol.erase(resident)
+
+
 func update_staffing(entrances: Dictionary, patrols_per_module: int) -> bool:
 	var staffed: Dictionary[Building, Array] = {}
 	_on_duty.clear()
@@ -48,7 +56,8 @@ func update_staffing(entrances: Dictionary, patrols_per_module: int) -> bool:
 		var patrol := []
 		for id in station.service.serving_ids():
 			var resident := instance_from_id(id) as Resident
-			if is_instance_valid(resident) and resident.duty_workplace() == station:
+			if is_instance_valid(resident) and not resident.is_queued_for_deletion() \
+					and resident.duty_workplace() == station:
 				_on_duty[resident] = true
 				if patrol.size() < limit:
 					patrol.append(resident)
@@ -98,8 +107,8 @@ func available_officers(target: Resident, busy: Dictionary) -> Array[Resident]:
 	return officers
 
 
-func dispatch(officer: Resident, destination: Vector2) -> bool:
-	if not travel(officer, destination):
+func dispatch(officer: Resident, destination: Vector2, keep_shift := true) -> bool:
+	if not travel(officer, destination, keep_shift):
 		return false
 	_patrol_points.erase(officer)
 	_custom_patrols.erase(officer)
@@ -157,14 +166,15 @@ func set_patrol_circuit(station: PoliceStation, points: PackedVector2Array) -> v
 
 
 func continue_patrols(busy: Dictionary) -> void:
-	for station: PoliceStation in _staffed_stations:
+	for building: Building in _staffed_stations:
+		var station := building as PoliceStation
 		var segments := patrol_circuit(station)
 		var custom := not segments.is_empty()
 		for segment in segments:
 			if segment.is_empty():
 				custom = false
 				break
-		var officers: Array = _staffed_stations[station]
+		var officers: Array = _staffed_stations[building]
 		for slot in officers.size():
 			var officer: Resident = officers[slot]
 			if busy.has(officer) or not officer.is_available_for_security_trip():
@@ -210,10 +220,10 @@ func _continue_circuit(station: PoliceStation, officer: Resident, slot: int, cou
 			return
 
 
-func travel(officer: Resident, destination: Vector2) -> bool:
+func travel(officer: Resident, destination: Vector2, keep_shift := true) -> bool:
 	var origin := officer.security_trip_origin()
 	var path := routes.find_path(origin, destination)
 	if path.is_empty() and not origin.is_equal_approx(destination):
 		return false
-	officer.start_security_trip(destination, path, true, routes)
+	officer.start_security_trip(destination, path, keep_shift, routes)
 	return true

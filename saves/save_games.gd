@@ -1,11 +1,14 @@
 extends Node
 
 const Validation := preload("res://saves/save_validation.gd")
+const PoliticalStability := preload("res://world/political_stability.gd")
+const Building := preload("res://buildings/building.gd")
 
 const DIRECTORY := "user://saves"
 const BACKUP_SUFFIX := ".bak"
-const VERSION := 21
+const VERSION := 30
 const DAY_DURATION := 240.0
+const EXECUTION_PENALTY_DURATION := Validation.EXECUTION_PENALTY_DURATION
 const MAP_SCENE := "res://world/map.tscn"
 const MENU_SCENE := "res://ui/main_menu.tscn"
 const Resident := preload("res://inhabitants/inhabitant.gd")
@@ -65,7 +68,7 @@ func save_city(city: Dictionary) -> Error:
 		DirAccess.remove_absolute(temporary)
 		return ERR_INVALID_DATA
 	var previous := _read(path)
-	if _valid_record(previous, active_id):
+	if _valid_record(_migrate_record(previous), active_id):
 		var backup := path + BACKUP_SUFFIX
 		var backup_temporary := backup + ".tmp"
 		var backup_error := DirAccess.copy_absolute(path, backup_temporary)
@@ -199,11 +202,11 @@ func delete_slot(slot_id: String) -> String:
 func load_slot(slot_id: String) -> String:
 	if slot_id.get_file() != slot_id or slot_id.is_empty():
 		return "No se pudo leer la partida."
-	var record := _read(_path(slot_id))
+	var record := _migrate_record(_read(_path(slot_id)))
 	if _incompatible_version(record):
 		return "La partida pertenece a una versión incompatible."
 	if not _valid_record(record, slot_id):
-		record = _read(_path(slot_id) + BACKUP_SUFFIX)
+		record = _migrate_record(_read(_path(slot_id) + BACKUP_SUFFIX))
 		if _incompatible_version(record):
 			return "La partida pertenece a una versión incompatible."
 		if not _valid_record(record, slot_id):
@@ -216,6 +219,50 @@ func load_slot(slot_id: String) -> String:
 func _incompatible_version(record: Dictionary) -> bool:
 	var version: Variant = record.get("version")
 	return Validation.integer(version, 0) and version != VERSION
+
+
+func _migrate_record(record: Dictionary) -> Dictionary:
+	if record.get("version") == 22:
+		if record.get("city") is Dictionary:
+			record.city["execution_penalty_deadlines"] = []
+		record.version = 23
+	if record.get("version") == 23:
+		if record.get("city") is Dictionary:
+			record.city["political_stability"] = PoliticalStability.new().save_state()
+		record.version = 24
+	if record.get("version") == 24:
+		if record.get("city") is Dictionary and record.city.get("crime") is Dictionary:
+			record.city.crime["coup_officers"] = []
+			record.city.crime["coup_arrival_deadline"] = 0
+		record.version = 25
+	if record.get("version") == 25:
+		if record.get("city") is Dictionary and record.city.get("crime") is Dictionary:
+			record.city.crime["coup_detainees"] = []
+		record.version = 26
+	if record.get("version") == 26:
+		if record.get("city") is Dictionary and record.city.get("buildings") is Array:
+			for building: Variant in record.city.buildings:
+				if building is Dictionary:
+					building["health"] = 100
+		record.version = 27
+	if record.get("version") == 27:
+		if record.get("city") is Dictionary:
+			record.city["zoned_lots"] = []
+			record.city["private_rent_today"] = 0
+			if record.city.get("buildings") is Array:
+				for building: Variant in record.city.buildings:
+					if building is Dictionary:
+						building["private_property"] = false
+						building["property_owner"] = ""
+						building["estate_balance"] = 0
+		record.version = 28
+	if record.get("version") == 28:
+		if record.get("city") is Dictionary:
+			record.city["zoning_unlocked"] = _saved_population(record.city) >= Building.ZONING_MIN_POPULATION
+		record.version = 29
+	if record.get("version") == 29:
+		record.version = VERSION
+	return record
 
 
 func _valid_record(record: Dictionary, slot_id: String, allow_excess_jobs := true) -> bool:

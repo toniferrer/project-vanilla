@@ -7,7 +7,6 @@ const IMPORT_PRICE := 90
 const ACTIVITY := {"sold": 0, "revenue": 0, "cost": 0}
 const CLOSING := {"sold": 0, "revenue": 0, "cost": 0, "local": 0, "imported": 0}
 
-var balance := 0
 var inventory := 0
 var stock_value := 0
 var ran_out_today := false
@@ -94,7 +93,7 @@ func settle_day(local_units: int, local_price: int, import_price := IMPORT_PRICE
 
 
 func absorb_business(other: Node) -> void:
-	balance += other.balance
+	_absorb_business_account(other)
 	inventory += other.inventory
 	stock_value += other.stock_value
 	ran_out_today = ran_out_today or other.ran_out_today
@@ -103,7 +102,6 @@ func absorb_business(other: Node) -> void:
 		if yesterday.is_empty():
 			yesterday = CLOSING.duplicate()
 		_merge_business_stats(yesterday, other.yesterday)
-	other.balance = 0
 	other.inventory = 0
 	other.stock_value = 0
 	other.ran_out_today = false
@@ -115,7 +113,7 @@ func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dict
 	var state := super.save_state(indices, resident_keys, family_ids, route_ids)
 	if _entrance == self:
 		state["business"] = {
-			"balance": balance, "inventory": inventory, "stock_value": stock_value,
+			"owner": _saved_business_owner(), "balance": _unowned_balance, "inventory": inventory, "stock_value": stock_value,
 			"ran_out_today": ran_out_today,
 			"today": today.duplicate(), "yesterday": yesterday.duplicate(),
 		}
@@ -123,7 +121,7 @@ func save_state(indices: Dictionary, resident_keys: Dictionary, family_ids: Dict
 
 
 func restore_business(state: Dictionary) -> void:
-	balance = int(state.get("balance", 0))
+	_unowned_balance = int(state.balance)
 	inventory = int(state.get("inventory", 0))
 	stock_value = int(state.get("stock_value", 0))
 	today = _read_business_stats(ACTIVITY, state.get("today", {}))

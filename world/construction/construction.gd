@@ -69,6 +69,7 @@ class SpatialIndex:
 class Placement:
 	var joining: Array[Building] = []
 	var retained_entrance: Building
+	var business_owner: Building.Inhabitant
 
 
 class PlannedModule extends Building:
@@ -97,6 +98,7 @@ var _construction_bounds: Rect2
 var _can_build_kind: Callable
 var _can_afford: Callable
 var _prison_occupancy: Callable
+var zoned_lots: Dictionary[Vector2, Dictionary]
 
 
 func configure(layout: Dictionary[Building, Building], buildings: Node2D, parks: Node2D,
@@ -140,7 +142,8 @@ func connection_for(location: Vector2, kind: Building.Kind, turns: int,
 	var extent := footprint.position.abs().max(footprint.end.abs())
 	var nearby: Dictionary[Building, Building] = {}
 	for tile: Building in _module_index.candidates(footprint.grow(maxf(1.0, maxf(extent.x, extent.y) * 0.00002))):
-		nearby[tile] = layout[tile]
+		if not tile.private_property:
+			nearby[tile] = layout[tile]
 	var placement := Placement.new()
 	placement.joining = BuildingConnectivity.adjacent_entrances(footprint, kind, nearby)
 	placement.retained_entrance = BuildingConnectivity.entrance_to_keep(
@@ -151,7 +154,8 @@ func connection_for(location: Vector2, kind: Building.Kind, turns: int,
 func _building_residents() -> Array[Node]:
 	var residents: Array[Node] = []
 	for person in _buildings.get_tree().get_nodes_in_group(Building.Inhabitant.MAP_GROUP):
-		if _building_entrances.has(person.get_parent()):
+		var entrance := person.get_parent() as Building
+		if entrance != null and _building_entrances.has(entrance):
 			residents.append(person)
 	return residents
 
@@ -170,13 +174,37 @@ func building_bounds(kind: Building.Kind) -> Rect2:
 	return _map_bounds if kind == Building.Kind.SECURITY_FENCE else _construction_bounds
 
 
+func overlaps_zoning(footprint: Rect2) -> bool:
+	var half_cell := Vector2.ONE * Building.MODULE_SIZE * 0.5
+	var first := Vector2i(((footprint.position - half_cell) / Building.MODULE_SIZE).floor())
+	var last := Vector2i(((footprint.end + half_cell) / Building.MODULE_SIZE).ceil())
+	for y in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			var center := Vector2(x, y) * Building.MODULE_SIZE
+			if zoned_lots.has(center) and footprint.intersects(Building.module_footprint(
+					center, Building.Kind.LOW_DENSITY_RESIDENTIAL)):
+				return true
+	return false
+
+
+func zoned_building_turns(location: Vector2, kind: Building.Kind, check_occupants := true) -> int:
+	var residents := null if check_occupants else SpatialIndex.new()
+	for turns in 4:
+		if _check_placement(location, kind, turns, true, _building_entrances, residents, {}, {}, true) != null:
+			return turns
+	return -1
+
+
 func _check_placement(
 	location: Vector2, kind: Building.Kind, turns: int, prefer_module_entrance: bool,
 	layout: Dictionary[Building, Building], residents: SpatialIndex = null,
-	relocated: Dictionary[Building.Inhabitant, Vector2] = {}
+	relocated: Dictionary[Building.Inhabitant, Vector2] = {},
+	planned_owners: Dictionary[Building, Building.Inhabitant] = {}, private_placement := false
 ) -> Placement:
 	var footprint := Building.module_footprint(location, kind)
 	if not building_bounds(kind).encloses(footprint) or overlaps_park(footprint):
+		return null
+	if not private_placement and overlaps_zoning(footprint):
 		return null
 	var clearance := _routes.clearance_rect(footprint)
 	var security_module := Building.is_security_module(kind)
@@ -184,8 +212,16 @@ func _check_placement(
 	var retained_entrance: Building
 	var access := Rect2()
 	if not security_module:
-		placement = connection_for(location, kind, turns, prefer_module_entrance, layout)
+		if not private_placement:
+			placement = connection_for(location, kind, turns, prefer_module_entrance, layout)
 		var joining := placement.joining
+		for entrance: Building in joining:
+			var owner: Building.Inhabitant = planned_owners.get(entrance, entrance.business_owner)
+			if owner == null:
+				continue
+			if placement.business_owner != null and placement.business_owner != owner:
+				return null
+			placement.business_owner = owner
 		if kind == Building.Kind.PRISON and joining.size() > 1:
 			var inmates := 0
 			for prison in joining:
@@ -263,7 +299,7 @@ func overlaps_park(footprint: Rect2) -> bool:
 
 func can_place_park(location: Vector2) -> bool:
 	var footprint := Park.footprint(location)
-	if not _construction_bounds.encloses(footprint) or overlaps_park(footprint):
+	if not _construction_bounds.encloses(footprint) or overlaps_park(footprint) or overlaps_zoning(footprint):
 		return false
 	for tile: Building in _module_index.candidates(footprint):
 		if footprint.intersects(Building.module_footprint(tile.position, tile.kind())):
@@ -273,7 +309,7 @@ func can_place_park(location: Vector2) -> bool:
 
 func can_place_street(location: Vector2) -> bool:
 	var footprint := CobblestoneStreet.footprint(location)
-	if not _map_bounds.encloses(footprint) or overlaps_park(footprint):
+	if not _map_bounds.encloses(footprint) or overlaps_park(footprint) or overlaps_zoning(footprint):
 		return false
 	for tile: Building in _module_index.candidates(footprint):
 		if footprint.intersects(Building.module_footprint(tile.position, tile.kind())):
@@ -300,6 +336,7 @@ func plan_drag(origin: Vector2, module_size: Vector2, end: Vector2, kind: Buildi
 		turns: int, prefer_entrance: bool, park: bool, street: bool, cost: int) -> Array[Vector2]:
 	var locations: Array[Vector2] = []
 	var pending: Array[Building] = []
+	var planned_owners: Dictionary[Building, Building.Inhabitant] = {}
 	var layout: Dictionary[Building, Building] = {}
 	if not park and not street:
 		layout = _building_entrances.duplicate()
@@ -333,7 +370,7 @@ func plan_drag(origin: Vector2, module_size: Vector2, end: Vector2, kind: Buildi
 				occupants = _building_residents()
 				for person: Building.Inhabitant in occupants:
 					residents.update(person, Rect2(_buildings.to_local(person.global_position), Vector2.ZERO))
-			var placement := _check_placement(location, kind, turns, prefer_entrance, layout, residents, relocated)
+			var placement := _check_placement(location, kind, turns, prefer_entrance, layout, residents, relocated, planned_owners)
 			if placement == null:
 				break
 			if index + 1 == count or Building.is_security_module(kind):
@@ -358,11 +395,10 @@ func plan_drag(origin: Vector2, module_size: Vector2, end: Vector2, kind: Buildi
 						relocated[person] = access
 						residents.update(person, Rect2(access, Vector2.ZERO))
 			layout[module] = entrance
+			planned_owners[entrance] = placement.business_owner
 			update_module(module)
 		locations.append(location)
 	for module in pending:
 		remove_module(module)
 		module.free()
 	return locations
-
-

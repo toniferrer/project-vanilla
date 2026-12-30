@@ -116,24 +116,30 @@ static func settle_businesses(
 	var output := 0
 	var commerce_rate := business_rent_rate(laws, CityLaws.COMMERCIAL_RENT)
 	for shop in shops:
-		output += int(shop.yesterday.revenue) - int(shop.yesterday.cost)
 		total_import_duty += int(shop.yesterday.imported) * import_duty
 		var sales_tax := economy.commercial_sales_tax(int(shop.yesterday.revenue))
 		shop.balance -= sales_tax
 		total_sales_tax += sales_tax
-		var rent := shop.daily_rent(commerce_rate)
+		var rent := shop.daily_rent(commerce_rate) if business_pays_rent(shop) else 0
+		output += int(shop.yesterday.revenue) - int(shop.yesterday.cost) - rent
 		shop.balance -= rent
-		commercial_rent += rent
+		if shop.private_property:
+			economy.collect_private_rent(shop, rent)
+		else:
+			commercial_rent += rent
 	var industry_rate := business_rent_rate(laws, CityLaws.INDUSTRIAL_RENT)
 	for factory in factories:
-		output += int(factory.today.produced) * product_price
 		var supplied := mini(factory.inventory, remaining_local)
 		remaining_local -= supplied
-		var rent := factory.daily_rent(industry_rate)
+		var rent := factory.daily_rent(industry_rate) if business_pays_rent(factory) else 0
+		output += int(factory.today.produced) * product_price - rent
 		var environmental_tax := economy.industrial_environmental_tax(int(factory.today.produced))
 		factory.settle_day(rent, supplied, product_price, environmental_tax)
 		total_environmental_tax += environmental_tax
-		industrial_rent += rent
+		if factory.private_property:
+			economy.collect_private_rent(factory, rent)
+		else:
+			industrial_rent += rent
 	if commercial_rent > 0:
 		economy.collect_rent(commercial_rent, CityLaws.COMMERCIAL_RENT)
 	if industrial_rent > 0:
@@ -145,6 +151,14 @@ static func settle_businesses(
 	if total_environmental_tax > 0:
 		economy.apply_law_balance(CityLaws.INDUSTRIAL_ENVIRONMENTAL_TAX, total_environmental_tax)
 	return output
+
+
+static func business_pays_rent(business: Building) -> bool:
+	if not business.private_property:
+		return true
+	return is_instance_valid(business.business_owner) and (
+		not is_instance_valid(business.property_owner)
+		or business.business_owner.family != business.property_owner.family)
 
 
 static func business_rent_rate(laws: CityLaws, id: String) -> int:

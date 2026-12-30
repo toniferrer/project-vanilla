@@ -9,6 +9,9 @@ var _player: AudioStreamPlayer
 
 
 func _ready() -> void:
+	# Las ejecuciones sin pantalla no necesitan abrir la reproducción de audio.
+	if DisplayServer.get_name() == "headless":
+		return
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_player = AudioStreamPlayer.new()
 	var stream := load(MUSIC_PATH) as AudioStreamMP3

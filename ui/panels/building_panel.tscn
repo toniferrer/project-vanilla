@@ -4,29 +4,24 @@
 [ext_resource type="Theme" uid="uid://bclxm4b5hufbs" path="res://ui/glass_theme.tres" id="2_theme"]
 [ext_resource type="Texture2D" uid="uid://c4j58qsjx0yc3" path="res://ui/panels/building_inspector_icons.svg" id="4_inspector"]
 
-[sub_resource type="AtlasTexture" id="InspectorPeople"]
-atlas = ExtResource("4_inspector")
-region = Rect2(72, 0, 24, 24)
+[ext_resource type="Script" path="res://ui/panels/detail_meter.gd" id="5_detail_meter"]
 
-[sub_resource type="AtlasTexture" id="InspectorHome"]
-atlas = ExtResource("4_inspector")
-region = Rect2(0, 0, 24, 24)
+[ext_resource type="Shader" path="res://ui/panels/detail_grid.gdshader" id="detail_grid"]
+
+[sub_resource type="ShaderMaterial" id="DetailGridMaterial"]
+shader = ExtResource("detail_grid")
 
 [sub_resource type="AtlasTexture" id="InspectorClose"]
 atlas = ExtResource("4_inspector")
 region = Rect2(144, 0, 24, 24)
 
-[sub_resource type="AtlasTexture" id="InspectorJobs"]
-atlas = ExtResource("4_inspector")
-region = Rect2(96, 0, 24, 24)
-
 [node name="BuildingPanel" type="PanelContainer" unique_id=417072185]
 visible = false
-custom_minimum_size = Vector2(344, 0)
+custom_minimum_size = Vector2(500, 0)
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -360.0
+offset_left = -516.0
 offset_top = 78.0
 offset_right = -16.0
 grow_horizontal = 0
@@ -41,13 +36,6 @@ theme_override_constants/separation = 12
 [node name="Header" type="HBoxContainer" parent="Details" unique_id=1714436062]
 layout_mode = 2
 theme_override_constants/separation = 8
-
-[node name="BuildingIcon" type="TextureRect" parent="Details/Header" unique_id=1304210916]
-unique_name_in_owner = true
-layout_mode = 2
-mouse_filter = 2
-texture = SubResource("InspectorHome")
-stretch_mode = 5
 
 [node name="BuildingTitle" type="Label" parent="Details/Header" unique_id=1580187482]
 unique_name_in_owner = true
@@ -66,7 +54,16 @@ theme_type_variation = &"HUDButton"
 icon = SubResource("InspectorClose")
 icon_alignment = 1
 
-[node name="BuildingAge" type="Label" parent="Details"]
+[node name="Condition" type="HBoxContainer" parent="Details"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="BuildingAge" type="Label" parent="Details/Condition"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+
+[node name="BuildingHealth" type="Label" parent="Details/Condition"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
@@ -87,25 +84,36 @@ theme_override_constants/separation = 12
 layout_mode = 2
 theme_override_constants/separation = 8
 
+[node name="BuildingPreview" type="PanelContainer" parent="Details/Scroll/Body/Metrics"]
+layout_mode = 2
+visible = false
+size_flags_horizontal = 3
+unique_name_in_owner = true
+theme_type_variation = &"DetailCard"
+
+[node name="Grid" type="ColorRect" parent="Details/Scroll/Body/Metrics/BuildingPreview"]
+material = SubResource("DetailGridMaterial")
+layout_mode = 2
+mouse_filter = 2
+
+[node name="BuildingSprite" type="TextureRect" parent="Details/Scroll/Body/Metrics/BuildingPreview"]
+layout_mode = 2
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 136)
+size_flags_horizontal = 3
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+
 [node name="BuildingCapacityCard" type="PanelContainer" parent="Details/Scroll/Body/Metrics" unique_id=1109756687]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
-theme_type_variation = &"InspectorCard"
+theme_type_variation = &"DetailCard"
 
 [node name="Values" type="VBoxContainer" parent="Details/Scroll/Body/Metrics/BuildingCapacityCard" unique_id=1469066960]
 layout_mode = 2
-
-[node name="Icon" type="TextureRect" parent="Details/Scroll/Body/Metrics/BuildingCapacityCard/Values" unique_id=857233973]
-layout_mode = 2
-size_flags_horizontal = 0
-mouse_filter = 2
-texture = SubResource("InspectorPeople")
-
-[node name="BuildingCapacity" type="Label" parent="Details/Scroll/Body/Metrics/BuildingCapacityCard/Values" unique_id=839403854]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_font_sizes/font_size = 24
 
 [node name="BuildingCapacityCaption" type="Label" parent="Details/Scroll/Body/Metrics/BuildingCapacityCard/Values" unique_id=143852758]
 unique_name_in_owner = true
@@ -113,31 +121,32 @@ layout_mode = 2
 theme_type_variation = &"StatLabel"
 text = "Capacidad"
 
-[node name="BuildingJobsCard" type="PanelContainer" parent="Details/Scroll/Body/Metrics" unique_id=228151649]
+[node name="BuildingCapacity" type="Label" parent="Details/Scroll/Body/Metrics/BuildingCapacityCard/Values" unique_id=839403854]
 unique_name_in_owner = true
-visible = false
 layout_mode = 2
-size_flags_horizontal = 3
-theme_type_variation = &"InspectorCard"
+theme_override_font_sizes/font_size = 36
+autowrap_mode = 3
 
-[node name="Values" type="VBoxContainer" parent="Details/Scroll/Body/Metrics/BuildingJobsCard" unique_id=1413165247]
+[node name="BuildingMeter" type="Control" parent="Details/Scroll/Body/Metrics/BuildingCapacityCard/Values"]
 layout_mode = 2
-
-[node name="Icon" type="TextureRect" parent="Details/Scroll/Body/Metrics/BuildingJobsCard/Values" unique_id=848695626]
-layout_mode = 2
-size_flags_horizontal = 0
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 12)
 mouse_filter = 2
-texture = SubResource("InspectorJobs")
+script = ExtResource("5_detail_meter")
 
-[node name="BuildingJobs" type="Label" parent="Details/Scroll/Body/Metrics/BuildingJobsCard/Values" unique_id=404649287]
+
+[node name="BuildingSecondary" type="Label" parent="Details/Scroll/Body/Metrics/BuildingCapacityCard/Values"]
+layout_mode = 2
 unique_name_in_owner = true
-layout_mode = 2
-theme_override_font_sizes/font_size = 24
+theme_override_font_sizes/font_size = 16
+autowrap_mode = 3
 
-[node name="Caption" type="Label" parent="Details/Scroll/Body/Metrics/BuildingJobsCard/Values" unique_id=380750921]
+[node name="HousingRent" type="Label" parent="Details/Scroll/Body/Metrics/BuildingCapacityCard/Values"]
 layout_mode = 2
-theme_type_variation = &"StatLabel"
-text = "Empleos"
+unique_name_in_owner = true
+theme_override_font_sizes/font_size = 16
+text = "Alquiler 0 ç"
+
 
 [node name="GovernorEmployees" type="PanelContainer" parent="Details/Scroll/Body"]
 unique_name_in_owner = true
@@ -187,18 +196,19 @@ step = 0.01
 suffix = "ç"
 update_on_text_changed = false
 
-[node name="UpgradeHousing" type="Button" parent="Details/Scroll/Body"]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-autowrap_mode = 2
-
 [node name="ResidentsToggle" type="Button" parent="Details/Scroll/Body" unique_id=1313524691]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
 toggle_mode = true
-text = "▸ Habitantes"
+text = "▸ Familias alojadas"
+alignment = 0
+
+
+[node name="FamilyCards" type="VBoxContainer" parent="Details/Scroll/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+visible = false
 
 [node name="ResidentList" type="RichTextLabel" parent="Details/Scroll/Body" unique_id=1809927670]
 unique_name_in_owner = true
@@ -210,18 +220,49 @@ bbcode_enabled = true
 fit_content = true
 scroll_active = false
 
-[node name="BusinessDetails" type="VBoxContainer" parent="Details/Scroll/Body"]
+[node name="BusinessCard" type="PanelContainer" parent="Details/Scroll/Body"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
+theme_type_variation = &"DetailCard"
 
-[node name="BusinessBalance" type="RichTextLabel" parent="Details/Scroll/Body/BusinessDetails"]
+[node name="BusinessDetails" type="VBoxContainer" parent="Details/Scroll/Body/BusinessCard"]
 unique_name_in_owner = true
 layout_mode = 2
-mouse_filter = 2
+
+[node name="BusinessBalance" type="RichTextLabel" parent="Details/Scroll/Body/BusinessCard/BusinessDetails"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 1
 theme_type_variation = &"BalanceText"
 bbcode_enabled = true
 fit_content = true
 scroll_active = false
+
+[node name="BuildingJobsCard" type="PanelContainer" parent="Details/Scroll/Body" unique_id=228151649]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_type_variation = &"DetailCard"
+
+[node name="Values" type="HBoxContainer" parent="Details/Scroll/Body/BuildingJobsCard" unique_id=1413165247]
+layout_mode = 2
+
+[node name="Caption" type="Label" parent="Details/Scroll/Body/BuildingJobsCard/Values" unique_id=380750921]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Empleos"
+
+[node name="BuildingJobs" type="Label" parent="Details/Scroll/Body/BuildingJobsCard/Values" unique_id=848695626]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="UpgradeHousing" type="Button" parent="Details"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+autowrap_mode = 2
+theme_type_variation = &"MenuPrimaryButton"
+alignment = 0
 
 [connection signal="pressed" from="Details/Header/Close" to="." method="close"]

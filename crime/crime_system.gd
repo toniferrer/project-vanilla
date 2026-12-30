@@ -10,6 +10,7 @@ const SecurityManager := preload("res://crime/security_manager.gd")
 const Crime := preload("res://crime/crime.gd")
 const Routes := preload("res://world/transport/navigation/resident_routes.gd")
 const Park := preload("res://buildings/park.gd")
+const PoliceStation := preload("res://buildings/police_station.gd")
 const Currency := preload("res://world/economy/currency.gd")
 const CityEconomy := preload("res://world/economy/city_economy.gd")
 const MAX_ACTIVE_CRIMINALS := 5
@@ -17,6 +18,8 @@ const OCCASIONAL_MIN_DAYS := 15
 const OCCASIONAL_MAX_DAYS := 30
 const TARGET_RADIUS := 20.0 * 48.0
 const HISTORY_LIMIT := 50
+const COUP_TRAVEL_MINUTES := 1440
+const COUP_ROUTE_RETRY_MINUTES := 30
 const PERSONAL_SECURITY := 20.0
 const PATROL_PROTECTION := 40.0
 const CRIME_NAMES := ["Robo en vivienda", "Robo en comercio", "Robo en industria",
@@ -27,6 +30,10 @@ var security := SecurityManager.new()
 var average_criminal_index := 0.0
 var active: Dictionary[Resident, Dictionary] = {}
 var executions: Dictionary[Resident, Resident] = {}
+var coup_officers: Array[Resident] = []
+var coup_detainees: Array[Resident] = []
+var coup_arrival_deadline := 0
+var _resume_coup_routes := false
 # Una sentencia pendiente de limpiar puede referirse a un habitante ya destruido.
 var imprisoned: Dictionary[Variant, Dictionary] = {}
 var rehabilitating: Dictionary[Resident, int] = {}
@@ -84,6 +91,9 @@ func save_state(buildings: Dictionary, parks: Dictionary, residents: Dictionary)
 	return {"history": history.duplicate(true), "today": Array(counts_today), "successful_today": Array(successful_today),
 		"scheduled": _resident_keys(scheduled, residents), "journeys": journeys, "sentences": sentences,
 		"executions": _resident_keys(executions.keys(), residents),
+		"coup_officers": _resident_keys(coup_officers, residents),
+		"coup_detainees": _resident_keys(coup_detainees, residents),
+		"coup_arrival_deadline": coup_arrival_deadline,
 		"rehabilitation": rehabilitation, "arrests": arrests, "attempts": attempts, "damage": damage,
 		"average_index": average_criminal_index, "next_occasional_day": _next_occasional_day}
 
@@ -114,6 +124,14 @@ func restore_state(state: Dictionary, buildings: Array, parks: Array, residents:
 		scheduled.append(residents[key])
 	for key: String in state.get("executions", []):
 		executions[residents[key]] = null
+	for key: String in state.coup_officers:
+		coup_officers.append(residents[key])
+	for key: String in state.coup_detainees:
+		var detainee: Resident = residents[key]
+		coup_detainees.append(detainee)
+		detainee.confine_for_crime()
+	coup_arrival_deadline = int(state.coup_arrival_deadline)
+	_resume_coup_routes = coup_arrival_deadline > 0
 	for key: String in state.arrests:
 		var officers := []
 		for officer_key: String in state.arrests[key]:
@@ -219,7 +237,123 @@ func tick(map) -> void:
 		else:
 			_handle_approach(resident, event, map, now)
 	_update_executions(map)
+	_update_coup(map, now)
 	map._police.continue_patrols(_responding_officers())
+
+
+func _update_coup(map, now: int) -> void:
+	var crisis = map._political_stability
+	if crisis.crisis_deadline > 0 and _current_day >= crisis.crisis_deadline:
+		_start_coup(map, now)
+	if coup_arrival_deadline == 0:
+		return
+	var governor: Resident = map._get_governor()
+	if not is_instance_valid(governor) or governor.is_queued_for_deletion():
+		_finish_coup(map)
+		return
+	var house: Building = governor.home_building
+	var entrance := Routes.access_point(house)
+	var busy := _responding_officers(false)
+	var arrived: Array[Resident] = []
+	var elapsed := now - (coup_arrival_deadline - COUP_TRAVEL_MINUTES)
+	var can_retry_route := now < coup_arrival_deadline \
+		and (_resume_coup_routes or elapsed % COUP_ROUTE_RETRY_MINUTES == 0)
+	_resume_coup_routes = false
+	for officer: Resident in coup_officers.duplicate():
+		if not _is_coup_officer(officer):
+			_release_coup_officer(officer, busy)
+			continue
+		if busy.has(officer) or not officer.is_available_for_security_trip():
+			continue
+		if officer.visible and officer.global_position.distance_squared_to(entrance) <= 1.0:
+			arrived.append(officer)
+		elif not officer.security_destination().is_equal_approx(entrance) or officer.security_trip_blocked():
+			if can_retry_route:
+				map._police.dispatch(officer, entrance, false)
+	if coup_officers.is_empty():
+		_fail_coup(map, now)
+	elif arrived.size() == coup_officers.size() or now >= coup_arrival_deadline:
+		var shooter: Resident = arrived.front() if not arrived.is_empty() else null
+		var security_level := security.building_security(house,
+			map._modules_by_entrance.get(house, {}), map._police.covers(house.global_position))
+		if shooter != null and randf() <= _coup_success_chance(security_level):
+			_finish_coup(map)
+			map._show_coup_defeat(governor, shooter.global_position, entrance)
+		else:
+			_fail_coup(map, now)
+
+
+func _start_coup(map, now: int) -> void:
+	var crisis = map._political_stability
+	var support: int = crisis.support()
+	crisis.crisis_deadline = 0
+	if support >= 0 and support < 100 and is_instance_valid(map._get_governor()):
+		var candidates: Array[Resident] = []
+		for officer: Resident in map.get_tree().get_nodes_in_group(Resident.MAP_GROUP):
+			if _is_coup_officer(officer):
+				candidates.append(officer)
+		if not candidates.is_empty():
+			candidates.shuffle()
+			var count := maxi(1, roundi(candidates.size() * (100 - support) / 100.0))
+			coup_officers.assign(candidates.slice(0, count))
+			coup_arrival_deadline = now + COUP_TRAVEL_MINUTES
+	map._refresh_political_indicators()
+	if coup_arrival_deadline == 0:
+		map._ui.show_failed_coup(now)
+
+
+func _is_coup_officer(officer: Resident) -> bool:
+	return is_instance_valid(officer) and not officer.is_queued_for_deletion() \
+		and officer._workplace is PoliceStation and not officer.is_in_prison() and not officer.is_leaving_city()
+
+
+func _coup_success_chance(security_level: float) -> float:
+	return lerpf(1.0, 0.1, clampf(security_level / 300.0, 0.0, 1.0))
+
+
+func _release_coup_officer(officer: Resident, busy: Dictionary) -> void:
+	coup_officers.erase(officer)
+	if is_instance_valid(officer) and not busy.has(officer) and officer.security_destination().is_finite():
+		officer.end_security_trip()
+
+
+func _finish_coup(map) -> void:
+	var busy := _responding_officers(false)
+	for officer: Resident in coup_officers.duplicate():
+		_release_coup_officer(officer, busy)
+	coup_arrival_deadline = 0
+	_resume_coup_routes = false
+	map._refresh_political_indicators()
+
+
+func _fail_coup(map, now: int) -> void:
+	var participants := coup_officers.duplicate()
+	_finish_coup(map)
+	for officer: Resident in participants:
+		if not is_instance_valid(officer) or officer.is_queued_for_deletion() \
+				or officer.is_leaving_city() or officer.is_in_prison():
+			continue
+		if active.has(officer):
+			_finish_crime(officer)
+		if executions.has(officer):
+			_finish_execution(officer)
+		scheduled.erase(officer)
+		rehabilitating.erase(officer)
+		if officer.criminal_profile == null:
+			officer.criminal_profile = Profile.new()
+		officer.criminal_profile.times_arrested += 1
+		officer.criminal_profile.crimes_committed += 1
+		officer.criminal_profile.have_committed_crimes = true
+		var prison := _find_prison(officer, map)
+		if prison != null:
+			_confine_resident(officer, prison, Profile.LIFE_SENTENCE, now)
+		else:
+			officer.criminal_profile.state = Profile.State.ARRESTED
+			officer.criminal_profile.days_in_prison_remaining = 0
+			officer.confine_for_crime()
+			coup_detainees.append(officer)
+	map._refresh_political_indicators()
+	map._ui.show_failed_coup(now)
 
 
 func execution_status(target: Resident, map) -> String:
@@ -227,6 +361,8 @@ func execution_status(target: Resident, map) -> String:
 		return "Policía en camino" if is_instance_valid(executions[target]) else "Ejecución pendiente"
 	if target.is_leaving_city() or target.is_queued_for_deletion():
 		return "El habitante está abandonando la ciudad"
+	if target in coup_detainees:
+		return "Decide qué hacer con los detenidos en Indicadores"
 	if map._police.available_officers(target, _responding_officers()).is_empty():
 		return "No hay policías de turno disponibles"
 	return ""
@@ -455,7 +591,7 @@ func _handle_pursuit(resident: Resident, event: Dictionary, map, now: int) -> vo
 			map._police.travel(officer, resident.global_position)
 
 
-func _responding_officers() -> Dictionary:
+func _responding_officers(include_coup := true) -> Dictionary:
 	var responding := {}
 	for event: Dictionary in active.values():
 		for officer in event.get("responders", []):
@@ -464,6 +600,9 @@ func _responding_officers() -> Dictionary:
 		responding[target] = true
 		var officer: Resident = executions[target]
 		if is_instance_valid(officer):
+			responding[officer] = true
+	if include_coup:
+		for officer: Resident in coup_officers:
 			responding[officer] = true
 	return responding
 
@@ -485,6 +624,8 @@ func _finish_crime(resident: Resident) -> void:
 
 
 func remove_resident(resident: Resident) -> void:
+	coup_officers.erase(resident)
+	coup_detainees.erase(resident)
 	if executions.has(resident):
 		_finish_execution(resident)
 	for target: Resident in executions:
@@ -543,18 +684,23 @@ func _arrest(resident: Resident, officer: Resident, crime: Crime, map, now: int)
 	if int(sentence) > 0:
 		var prison := _find_prison(resident, map)
 		if prison != null:
-			_set_prison_sentence(resident, {"prison": prison, "until": now + int(sentence) * 1440, "last_meal": now})
-			resident.criminal_profile.state = Profile.State.IN_PRISON
-			resident.criminal_profile.days_in_prison_remaining = int(sentence)
-			resident.confine_for_crime()
+			_confine_resident(resident, prison, int(sentence), now)
 			return
 	var fine := mini(maxi(0, resident.money), map._economy.indexed_price(20 * Currency.UNIT))
 	resident.money -= fine
 	map._economy.change_money(fine)
 
 
+func _confine_resident(resident: Resident, prison: Building, duration: int, now: int) -> void:
+	var until := Profile.LIFE_SENTENCE if duration == Profile.LIFE_SENTENCE else now + duration * 1440
+	_set_prison_sentence(resident, {"prison": prison, "until": until, "last_meal": now})
+	resident.criminal_profile.state = Profile.State.IN_PRISON
+	resident.criminal_profile.days_in_prison_remaining = maxi(0, duration)
+	resident.confine_for_crime()
+
+
 func _find_prison(resident: Resident, map) -> Building:
-	var origin := resident.global_position
+	var origin := resident.security_trip_origin()
 	var nearest: Building
 	var best := INF
 	for building: Building in map._modules_by_entrance:
@@ -622,6 +768,8 @@ func _update_sentences(map, now: int) -> void:
 		if now - int(entry.last_meal) >= 1440:
 			entry.last_meal += 1440
 			map._economy.change_money(-map._economy.indexed_price(Resident.FOOD_PRICE))
+		if int(entry.until) == Profile.LIFE_SENTENCE:
+			continue
 		resident.criminal_profile.days_in_prison_remaining = maxi(0, ceili((int(entry.until) - now) / 1440.0))
 		if now >= int(entry.until):
 			_set_prison_sentence(resident, {})
@@ -636,29 +784,69 @@ func _update_sentences(map, now: int) -> void:
 			resident.criminal_profile.state = Profile.State.NONE
 
 
+func _wealth_wellbeing(balance: int, daily_cost: int) -> float:
+	var coverage := float(maxi(0, balance)) / maxi(1, daily_cost)
+	if coverage <= 1.0:
+		return coverage * 10.0
+	return 10.0 + clampf((coverage - 1.0) / 6.0, 0.0, 1.0) * 10.0
+
+
+func _household_wealth_wellbeing(residents: Array, economy: CityEconomy) -> Dictionary:
+	var food_price := economy.indexed_price(Resident.FOOD_PRICE)
+	var daily_costs: Dictionary[Resident.Family, int] = {}
+	var wealth_scores := {}
+	for resident: Resident in residents:
+		if resident.is_queued_for_deletion():
+			continue
+		var rent := 0 if resident.is_in_prison() else economy.housing_rent_for(resident)
+		var daily_cost := food_price + rent
+		if resident.family == null:
+			wealth_scores[resident] = _wealth_wellbeing(resident.money, daily_cost)
+		else:
+			daily_costs[resident.family] = daily_costs.get(resident.family, 0) + daily_cost
+	for family: Resident.Family in daily_costs:
+		wealth_scores[family] = _wealth_wellbeing(family.balance, daily_costs[family])
+	return wealth_scores
+
+
 func close_day(residents: Array, day: int, hour: float, economy: CityEconomy, laws: CityLaws,
-		police_covers: Callable, plan: Callable) -> int:
+		police_covers: Callable, plan: Callable) -> Dictionary:
 	var inequality := _inequality(residents)
 	var index_sum := 0.0
 	var adults := 0
 	var wellbeing_sum := 0.0
 	var counted_residents := 0
+	var residents_in_distress := 0
+	var household_wellbeing: Dictionary[Resident.Family, Vector2] = {}
+	var police_households: Dictionary[Resident.Family, bool] = {}
 	var home_adjustments: Dictionary[Polygon2D, float] = {}
 	var theft_law_repealed := laws.active_value(CityLaws.THEFT_PENALTY) == null
+	var wealth_scores := _household_wealth_wellbeing(residents, economy)
 	for resident: Resident in residents:
 		if resident.is_queued_for_deletion():
 			continue
 		if resident.crime_wellbeing_loss > 0.0 and resident.last_crime_impact_day < day:
 			resident.crime_wellbeing_loss = maxf(0.0, resident.crime_wellbeing_loss - 5.0)
-		var rent_free := economy.housing_rent_for(resident) == 0 or resident.is_in_prison()
-		var wellbeing := maxf(0.0, resident.needs_met(rent_free) * (100.0 / 3.0)
-			- resident.crime_wellbeing_loss)
+		var food_score := 45.0 if resident.has_eaten_today() else 0.0
+		var home := resident.home_building
+		var housing_score := 0.0
+		if is_instance_valid(home):
+			housing_score = 10.0 if home.kind() == Building.Kind.INFORMAL_HOME else 35.0
+		var household: Object = resident.family if resident.family != null else resident
+		var wealth_score: float = wealth_scores[household]
+		var wellbeing := maxf(0.0, food_score + housing_score + wealth_score - resident.crime_wellbeing_loss)
 		if resident.has_completed_full_day():
 			wellbeing_sum += wellbeing
 			counted_residents += 1
+			if wellbeing < 40.0:
+				residents_in_distress += 1
+			if resident.family != null and not resident.is_leaving_city():
+				household_wellbeing[resident.family] = household_wellbeing.get(
+					resident.family, Vector2.ZERO) + Vector2(wellbeing, 1)
+				if resident._workplace is PoliceStation and not resident.is_in_prison():
+					police_households[resident.family] = true
 		if resident.age < Resident.ADULT_AGE or resident.family == null or resident.is_leaving_city():
 			continue
-		var home := resident.home_building
 		if not is_instance_valid(home):
 			continue
 		if not home_adjustments.has(home):
@@ -671,7 +859,15 @@ func close_day(residents: Array, day: int, hour: float, economy: CityEconomy, la
 		index_sum += resident.criminal_profile.criminal_index
 		adults += 1
 	average_criminal_index = index_sum / adults if adults > 0 else 0.0
-	return floori(wellbeing_sum / counted_residents + 1.0e-9) if counted_residents > 0 else 100
+	var police_wellbeing := 0.0
+	for family: Resident.Family in police_households:
+		var household_score: Vector2 = household_wellbeing[family]
+		police_wellbeing += household_score.x / household_score.y
+	return {
+		"wellbeing": floori(wellbeing_sum / counted_residents + 1.0e-9) if counted_residents > 0 else 100,
+		"distress_share": float(residents_in_distress) / counted_residents if counted_residents > 0 else 0.0,
+		"police_support": police_wellbeing / police_households.size() if not police_households.is_empty() else -1.0,
+	}
 
 
 func _evaluate(resident: Resident, day: int, wellbeing: float, inequality: float,

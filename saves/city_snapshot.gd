@@ -110,6 +110,7 @@ static func restore_accounts(city: Dictionary, economy: CityEconomy) -> void:
 	economy.money = int(city.balance)
 	economy.restore_monetary_state(city.monetary)
 	economy.rent_income_today = int(city.rent_income_today)
+	economy.private_rent_today = int(city.private_rent_today)
 	economy.rent_income_yesterday = int(city.rent_income_yesterday)
 	economy.restore_law_balances(city.law_balance_today, city.law_balance_yesterday)
 	economy.transport_balance_yesterday = int(city.transport_balance_yesterday)

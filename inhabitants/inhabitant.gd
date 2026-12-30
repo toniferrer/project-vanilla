@@ -5,6 +5,7 @@ signal walked_batch(start: Vector2, stride: Vector2, steps: int, step_delta: flo
 signal rent_due
 signal food_subsidy_paid(amount: int)
 signal shift_completed(workplace: Polygon2D)
+signal arrived_at_work(workplace: Polygon2D)
 signal departed
 signal indoor_building_changed(building: Polygon2D)
 
@@ -527,11 +528,6 @@ func finish_inbound() -> void:
 
 func has_completed_full_day() -> bool:
 	return _day > _birth_day
-
-
-func needs_met(free_rent: bool) -> int:
-	var rent_covered: bool = free_rent if _afforded_rent_today == null else _afforded_rent_today
-	return int(_ate_today) + int(rent_covered) + int(_afforded_transport_today)
 
 
 func record_rent_payment(affordable: bool) -> void:
@@ -2405,6 +2401,8 @@ func _complete_arrival() -> void:
 
 	match _arrival_activity:
 		Activity.WORK:
+			if _door_building == _workplace:
+				arrived_at_work.emit(_door_building)
 			_wait_remaining = WORK_DURATION
 			if _work_shift >= 0:
 				_wait_remaining = maxf(0.0, (WORK_SHIFT_MINUTES - _work_shift_elapsed()) / MINUTES_PER_SECOND)
