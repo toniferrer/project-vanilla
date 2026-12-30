@@ -162,6 +162,10 @@ func can_place(location: Vector2, kind: Building.Kind, turns: int, prefer_module
 	return _check_placement(location, kind, turns, prefer_module_entrance, _building_entrances) != null
 
 
+func can_place_informal_home(location: Vector2, turns: int) -> bool:
+	return _check_placement(location, Building.Kind.INFORMAL_HOME, turns, true, _building_entrances) != null
+
+
 func building_bounds(kind: Building.Kind) -> Rect2:
 	return _map_bounds if kind == Building.Kind.SECURITY_FENCE else _construction_bounds
 

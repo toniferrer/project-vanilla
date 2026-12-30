@@ -36,7 +36,6 @@ const GUARANTEED_FOOD_RATION := "guaranteed_food_ration"
 const THEFT_PENALTY := "theft_penalty"
 const ASSAULT_PENALTY := "assault_penalty"
 const DEATH_PENALTY := "death_penalty"
-const LEGACY_POLICE_FUNDING := "police_funding"
 const POLICE_PATROL_QUOTA := "police_patrol_quota"
 const POLICE_WAGE := "police_wage"
 const GOVERNOR_HOUSE_BALANCE := "governor_house"
@@ -362,35 +361,18 @@ func restore_city(city: Dictionary) -> void:
 	_active[POLICE_PATROL_QUOTA] = DEFAULT_POLICE_PATROL_QUOTA
 	_active[POLICE_WAGE] = DEFAULT_POLICE_WAGE
 	_active[FUNERAL_WAGE] = DEFAULT_FUNERAL_WAGE
-	if city.has("laws"):
-		for id in city.laws:
-			if id == LEGACY_POLICE_FUNDING:
-				continue
-			if city.laws[id] == null:
-				_active.erase(id)
-			else:
-				_active[id] = int(city.laws[id])
-		if not city.laws.has(POLICE_PATROL_QUOTA) and city.laws.has(LEGACY_POLICE_FUNDING):
-			var funding: Variant = city.laws[LEGACY_POLICE_FUNDING]
-			if funding == null:
-				_active.erase(POLICE_PATROL_QUOTA)
-			else:
-				_active[POLICE_PATROL_QUOTA] = ceili(float(funding) / 25.0)
-	else:
-		_active[HOUSING_RENT] = int(city.rent)
-		_active[INDUSTRIAL_RENT] = int(city.rent)
+	for id in city.laws:
+		if city.laws[id] == null:
+			_active.erase(id)
+		else:
+			_active[id] = int(city.laws[id])
 
 
 static func valid_state(state: Variant) -> bool:
 	if not state is Dictionary:
 		return false
 	for id in state:
-		if id in [WEEKLY_REST, WORKING_AGE, POLICE_PATROL_QUOTA, POLICE_WAGE, FUNERAL_WAGE, LEGACY_POLICE_FUNDING] and state[id] == null:
-			continue
-		if id == LEGACY_POLICE_FUNDING:
-			var funding: Variant = state[id]
-			if not (funding is int or funding is float) or funding < 0 or funding > 100 or fmod(funding, 5) != 0:
-				return false
+		if id in [WEEKLY_REST, WORKING_AGE, POLICE_PATROL_QUOTA, POLICE_WAGE, FUNERAL_WAGE] and state[id] == null:
 			continue
 		if not id is String or not _valid_value(id, state[id]):
 			return false

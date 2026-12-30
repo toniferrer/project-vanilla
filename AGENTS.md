@@ -84,5 +84,5 @@
 ## Guardado y carga de partidas
 
 - Al cambiar la simulación, revisa qué estado debe persistir y actualiza la captura, la validación y la restauración en el mismo cambio. Guarda identificadores del archivo para las referencias entre entidades.
-- Mantén la carga de partidas anteriores mediante valores por defecto para campos nuevos o migraciones cuando cambie el formato. Conserva también un mensaje claro para versiones incompatibles.
+- Solo se carga el formato de guardado actual (constante `VERSION` en `saves/save_games.gd`). Al cambiar el formato, incrementa `VERSION`: las partidas de formatos anteriores se rechazan con un mensaje claro de versión incompatible, sin migraciones. La validación debe exigir todos los campos que la captura escribe y la restauración puede leerlos por acceso directo.
 - Verifica en Godot que el estado cambiado sobreviva a guardar, salir y cargar. Al restaurar, comprueba que se recalculen los datos derivados y que se conserven los efectos económicos ya aplicados.

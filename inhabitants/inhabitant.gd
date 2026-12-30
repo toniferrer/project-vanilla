@@ -31,7 +31,6 @@ const SURNAMES := [
 ]
 const RADIUS := 3.0  # Radio de ocupación en píxeles del mapa.
 const PEDESTRIAN_BLOCK_LIMIT := 6.0
-const PEDESTRIAN_OVERLAP_DURATION := 10.0
 const DEPARTURE_BLOCK_LIMIT := 20.0
 const ACCESS_SPACING_DELAY := 0.25
 const PEDESTRIAN_SPACING_DELAY := 0.6
@@ -67,13 +66,11 @@ const LEISURE_SEEK_THRESHOLD := 80.0
 const ENERGY_DECAY_PER_HOUR := 4.0
 const ENERGY_GAIN_PER_HOUR := 10.0
 const ENERGY_SEEK_THRESHOLD := 30.0
-const LEGACY_SLEEP_DURATION := 80.0  # Solo para migrar partidas anteriores.
 const BASE_WAGE := 5 * Currency.UNIT
 const FOOD_PRICE := Currency.UNIT
 const FOOD_PURCHASE_UNITS := 15
 const FOOD_RESTOCK_THRESHOLD := 10
 const GOVERNOR_RESTOCK_THRESHOLD := 4
-const LEGACY_DEPARTURE_DAYS_WITHOUT_FOOD := 3
 const PURCHASE_DURATION := 5.0
 const SERVICE_RETRY_DELAY := 2.0
 const HOME_SERVICE_RETRY_MIN := 4.0
@@ -82,7 +79,7 @@ const HOME_SERVICE_RETRY_SPREAD := 2.0
 enum Sex { MAN, WOMAN }
 enum Origin { UNKNOWN, NATIVE, OUTSIDE }
 enum Movement { EXITING, TRAVELING, ENTERING, PARKING, WAITING_FOR_TRAM, RIDING_TRAM }
-enum Activity { WORK, RENT_HOME, FREE_TIME, BUY_FOOD, VISIT_NEIGHBOR, RETURN_HOME, SLEEP_HOME, REST_HOME, LEGACY_STROLL = 8, PARK = 9 }
+enum Activity { WORK, RENT_HOME, FREE_TIME, BUY_FOOD, VISIT_NEIGHBOR, RETURN_HOME, SLEEP_HOME, REST_HOME, PARK = 9 }
 const ROUTE_ACTIVITY_NAMES := ["trabajo", "alquiler", "ocio", "compra", "visita vecinal",
 	"vuelta a casa", "dormir", "descanso", "paseo", "parque"]
 enum NeighborVisitDecision { PENDING, SKIP, VISIT }
@@ -172,6 +169,8 @@ class Family extends RefCounted:
 				food_stock = units
 				food_stock_changed.emit()
 	var shopper_id := 0
+	var settlement_debt_days := 0
+	var settlement_previous_rent := 0
 
 	var balance := 0:
 		set(amount):
@@ -206,8 +205,6 @@ var rest_pay_kind := -1
 var weekly_rest_count: Callable
 
 var _work_shift := -1
-var _legacy_police_shift := false
-var _legacy_business_commute := false
 var _ate_today := false
 var _leaving_city := false
 var _crossing_border := false
@@ -435,6 +432,21 @@ func resettle_at_home(new_module: Polygon2D = null) -> void:
 		_refresh_home_wake()
 	else:
 		_schedule_timed_wait()
+
+
+func can_change_family_home() -> bool:
+	return not is_leaving_city() and not is_in_prison() and not _funeral_trip \
+		and not _security_destination.is_finite() and duty_workplace() == null \
+		and _movement != Movement.RIDING_TRAM
+
+
+func known_commute_minutes() -> int:
+	return roundi(_work_commute.travel_time * MINUTES_PER_SECOND) if _has_current_commute() else -1
+
+
+func resettle_family_home(new_module: Polygon2D) -> void:
+	_work_commute = null
+	resettle_at_home(new_module)
 
 
 func leave_displaced_home() -> void:
@@ -737,16 +749,6 @@ func upcoming_rest_days() -> PackedStringArray:
 	return days
 
 
-func apply_rest_to_work_trip() -> void:
-	if not is_on_weekly_rest() or _activity != Activity.WORK:
-		return
-	if _trip_day == _day - 1 and _work_shift_crosses_midnight() and _service != null:
-		return
-	_activity = Activity.FREE_TIME
-	_cancel_work_trip()
-	_refresh_home_wake()
-
-
 func work_start_minute() -> int:
 	return _workplace.work_shift_start(_work_shift) if _work_shift >= 0 and has_job() else -1
 
@@ -986,7 +988,7 @@ func is_leaving_city() -> bool:
 
 
 static func saved_leaving_city(state: Dictionary) -> bool:
-	return state.get("leaving_city", int(state.get("days_without_food", 0)) >= LEGACY_DEPARTURE_DAYS_WITHOUT_FOOD)
+	return state.get("leaving_city", false)
 
 
 func start_family_departure() -> void:
@@ -1214,7 +1216,7 @@ func _move_for_activity(delta: float) -> void:
 		if _activity == Activity.FREE_TIME and not governor_food_errand and _finished_daily_activities() \
 				and leisure >= LEISURE_SEEK_THRESHOLD:
 			if _is_inside_home():
-				if not can_work() or is_on_weekly_rest():
+				if not has_job() or is_on_weekly_rest():
 					_pay_rent_if_due()
 				_wait_at_home()
 				return
@@ -1698,7 +1700,7 @@ func _finished_daily_activities() -> bool:
 	var finished_visiting := _visited_neighbor_today or _neighbor_visit_decision == NeighborVisitDecision.SKIP
 	return _ate_today and not _can_shop_for_family() \
 		and leisure > 50.0 \
-		and (not can_work() or ((_worked_today or is_on_weekly_rest()) and finished_visiting))
+		and (not has_job() or ((_worked_today or is_on_weekly_rest()) and finished_visiting))
 
 
 func _wants_to_visit_neighbor() -> bool:
@@ -1834,7 +1836,7 @@ func _start_sleep() -> void:
 	_waiting_at_home = false
 	if cancel_wait.is_valid():
 		cancel_wait.call(self)
-	if not can_work():
+	if not has_job():
 		_pay_rent_if_due()
 	_sleeping = true
 	_activity = _daytime_activity()
@@ -2323,14 +2325,7 @@ func _set_workplace(building: Polygon2D, finishing_shift := false, preferred_shi
 
 func restore_workplace(building: Polygon2D, motion: Variant, preferred_shift := -1) -> void:
 	var working := saved_shift_in_progress(motion)
-	_legacy_police_shift = preferred_shift < 0 and working and building is PoliceStation
-	_legacy_business_commute = preferred_shift < 0 and not working and not (building is PoliceStation)
-	if _legacy_police_shift:
-		var minute := floori(_hour_now() * 60.0)
-		preferred_shift = posmod(minute - int(building.work_shift_start(0)), MINUTES_PER_DAY) / WORK_SHIFT_MINUTES
 	var governor_restore: bool = governor_house.is_valid() and building == governor_house.call()
-	if governor_restore and preferred_shift < 0:
-		preferred_shift = 0
 	var prison_shift := building is Prison and working
 	_set_workplace(building, not is_work_banned() and age >= minimum_working_age and is_retired() and working,
 		preferred_shift, governor_restore or prison_shift)
@@ -2382,7 +2377,7 @@ func _complete_arrival() -> void:
 			_start_sleep()
 		return
 	if _arrival_activity == Activity.RETURN_HOME:
-		if not can_work():
+		if not has_job():
 			_pay_rent_if_due()
 		if energy <= ENERGY_SEEK_THRESHOLD and not _work_is_due():
 			_start_sleep()
@@ -2867,20 +2862,8 @@ func _random_full_name() -> String:
 
 
 func restore_identity(state: Dictionary) -> void:
-	if state.has("sex"):
-		sex = int(state.sex) as Sex
-	elif state.has("full_name"):
-		var given_name: String = state.full_name.get_slice(" ", 0)
-		if given_name in WOMEN_NAMES:
-			sex = Sex.WOMAN
-		elif given_name in MEN_NAMES:
-			sex = Sex.MAN
-		else:
-			sex = posmod(String(state.full_name).hash(), 2) as Sex
-	if state.has("full_name"):
-		full_name = state.full_name
-	elif state.has("sex"):
-		full_name = _random_full_name()
+	sex = int(state.sex) as Sex
+	full_name = state.full_name
 
 
 func visual_uniform_variant() -> int:
@@ -3034,11 +3017,6 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 	_arrival_activity = int(motion.arrival_activity) as Activity
 	_trip_day = int(motion.trip_day)
 	_wait_remaining = float(motion.wait)
-	if _legacy_police_shift and _work_shift >= 0:
-		var before_dawn := _work_shift_crosses_midnight() and _hour_now() < 6.0
-		_trip_day = _day - int(before_dawn)
-		_wait_remaining = maxf(0.0, (WORK_SHIFT_MINUTES - _work_shift_elapsed()) / MINUTES_PER_SECOND)
-	_legacy_police_shift = false
 	_service_retry_remaining = float(motion.retry)
 	if motion.has("visit"):
 		var trip: Dictionary = motion.visit
@@ -3088,8 +3066,6 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 	_tram_queue_ticket = int(motion.get("tram_queue_ticket", -1))
 	_movement = int(motion.movement) as Movement
 	visible = motion.visible
-	if not is_leaving_city() and _activity == Activity.LEGACY_STROLL:
-		_activity = Activity.REST_HOME
 	if not is_leaving_city() and not _sleeping and _activity in [Activity.SLEEP_HOME, Activity.REST_HOME] \
 			and _visit != null and _movement == Movement.TRAVELING and _visit.building != home_building:
 		# Descarta destinos intermedios antiguos y recalcula el regreso a casa.
@@ -3105,7 +3081,6 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 	_restore_entrance_alignment()
 	if _movement == Movement.PARKING:
 		_movement = Movement.TRAVELING
-	# El campo histórico overlap_remaining se ignora: la superposición ya no forma parte del movimiento.
 	if motion.has("departure_block"):
 		var departure: Dictionary = motion.departure_block
 		_departure_progress_position = save_games.read_vector(departure.position)
@@ -3120,7 +3095,7 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 		_alighting_stop = int(motion.ride.alighting)
 		_last_boarded_line = _tram.line_number
 		_prepaid_line = 0
-		_tram.restore_passenger(get_instance_id(), int(motion.ride.get("train", 0)), visual_appearance(), _alighting_stop)
+		_tram.restore_passenger(get_instance_id(), int(motion.ride.train), visual_appearance(), _alighting_stop)
 	# El origen del segmento conserva el objetivo del carril y evita perder la prioridad al cargar.
 	var restored_walk_segment := motion.has("walk_segment_start") and _visit != null
 	if restored_walk_segment:
@@ -3129,13 +3104,12 @@ func restore_motion(motion: Dictionary, buildings: Array, trams: Dictionary, res
 		_walk_segment_start = Vector2.INF
 	_lane_offset = 0.0
 	_lane_initialized = false
-	# Los guardados antiguos sin origen sí vuelven a validar la transición del carril.
+	# Los guardados sin origen del segmento vuelven a validar la transición del carril.
 	_lane_geometry_check = not restored_walk_segment and _movement == Movement.TRAVELING \
 		and _visit != null and not _visit.points.is_empty()
 	_sync_pedestrian()
-	if (not can_work() and not finishing_shift) or _legacy_business_commute:
+	if not can_work() and not finishing_shift:
 		_cancel_work_trip()
-	_legacy_business_commute = false
 	if _sleeping or _waiting_at_home or (_activity == Activity.REST_HOME and _is_inside_home()):
 		_refresh_home_wake()
 	else:
@@ -3190,15 +3164,15 @@ func restore_progress(state: Dictionary, day: int) -> void:
 		criminal_profile.restore_state(state.criminal_profile)
 	crime_wellbeing_loss = float(state.get("crime_wellbeing_loss", 0.0))
 	last_crime_impact_day = int(state.get("last_crime_impact_day", 0))
-	_balance_before_joining_family = int(state.get("balance_before_joining_family", 0))
+	_balance_before_joining_family = int(state.balance_before_joining_family)
 	transport_preferences = Routes.TransportPreferences.new(int(state.walking), int(state.tram))
 	_day = day
 	_birth_day = int(state.birth)
-	origin = int(state.get("origin", Origin.UNKNOWN)) as Origin
-	age = int(state.get("age", age))
-	save_id = state.get("id", save_id)
-	health = int(state.get("health", 100))
-	age_limit_day = int(state.get("age_limit_day", 0))
+	origin = int(state.origin) as Origin
+	age = int(state.age)
+	save_id = state.id
+	health = int(state.health)
+	age_limit_day = int(state.age_limit_day)
 	restore_identity(state)
 	_activity = int(state.activity) as Activity
 	_ate_today = state.ate
@@ -3206,34 +3180,18 @@ func restore_progress(state: Dictionary, day: int) -> void:
 	_afforded_rent_today = state.get("afforded_rent", true)
 	_afforded_transport_today = state.get("afforded_transport", true)
 	_worked_today = state.worked
-	_last_job_review_day = int(state.get("last_job_review_day", day))
+	_last_job_review_day = int(state.last_job_review_day)
 	_visited_neighbor_today = state.visited
-	_neighbor_visit_decision = int(state.get("neighbor_visit_decision", NeighborVisitDecision.PENDING)) as NeighborVisitDecision
-	if state.has("energy"):
-		energy = clampf(float(state.energy), 0.0, 100.0)
-		_sleeping = state.get("sleeping", false)
-	else:
-		# Con estas tasas, un segundo del antiguo sueño equivale a un punto de energía.
-		var legacy_remaining := clampf(float(state.get("sleep_remaining", 0.0)), 0.0, LEGACY_SLEEP_DURATION)
-		var legacy_pending := clampf(float(state.get("sleep_after_stroll", 0.0)), 0.0, LEGACY_SLEEP_DURATION)
-		var legacy_sleep := maxf(legacy_remaining, legacy_pending)
-		energy = clampf(100.0 - legacy_sleep * ENERGY_GAIN_PER_HOUR * MINUTES_PER_SECOND / 60.0, 0.0, 100.0)
-		_sleeping = legacy_remaining > 0.0
-		if legacy_pending > 0.0:
-			_activity = Activity.SLEEP_HOME
-			_arrival_activity = Activity.SLEEP_HOME
-	_waiting_at_home = state.get("waiting_at_home", false) and not _sleeping
+	_neighbor_visit_decision = int(state.neighbor_visit_decision) as NeighborVisitDecision
+	energy = clampf(float(state.energy), 0.0, 100.0)
+	_sleeping = state.sleeping
+	_waiting_at_home = state.waiting_at_home and not _sleeping
 	_prepaid_line = int(state.prepaid_line)
-	leisure = float(state.get("leisure", 100.0))
+	leisure = float(state.leisure)
 	if _activity == Activity.PARK and state.has("park_position"):
 		_pending_park_position = Vector2(state.park_position[0], state.park_position[1])
 		var offset_data: Array = state.get("park_offset", [0.0, 0.0])
 		_park_offset = Vector2(offset_data[0], offset_data[1])
-	if not state.has("motion"):
-		if _activity == Activity.LEGACY_STROLL:
-			_activity = Activity.REST_HOME
-		elif _activity == Activity.WORK and _worked_today:
-			_activity = Activity.RENT_HOME
 	if not can_work() and _activity == Activity.WORK:
 		_activity = Activity.FREE_TIME
 	if _sleeping:

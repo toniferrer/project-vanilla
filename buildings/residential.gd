@@ -5,6 +5,8 @@ signal resident_count_changed(delta: int)
 const MapCamera := preload("res://world/map_camera.gd")
 const CAPACITY := 3
 const HIGH_DENSITY_CAPACITY := 30
+const INFORMAL_HOME_CAPACITY := 3
+const SOCIAL_HOUSING_CAPACITY := 2
 
 enum Slot { FREE, RESERVED, OCCUPIED }
 
@@ -32,6 +34,10 @@ static func family_capacity(building_kind: Kind) -> int:
 			return 1
 		Kind.HIGH_DENSITY_RESIDENTIAL:
 			return HIGH_DENSITY_CAPACITY
+		Kind.INFORMAL_HOME:
+			return INFORMAL_HOME_CAPACITY
+		Kind.SOCIAL_HOUSING:
+			return SOCIAL_HOUSING_CAPACITY
 	return CAPACITY
 
 
@@ -50,7 +56,7 @@ func set_group_resident_count(count: int) -> void:
 
 
 func _update_vacancy_warning() -> void:
-	var empty_home := group_capacity() > 0 and group_occupancy() == 0
+	var empty_home := kind() != Kind.INFORMAL_HOME and group_capacity() > 0 and group_occupancy() == 0
 	if empty_home and _vacancy_warning == null:
 		_vacancy_warning = Node2D.new()
 		_vacancy_warning.name = "NoResidentsWarning"
@@ -121,7 +127,7 @@ func move_resident_here(inhabitant: Inhabitant) -> void:
 	inhabitant.departed.disconnect(previous_home._release_slot.bind(previous_slot))
 	previous_home._release_slot(previous_slot)
 	_configure_resident(inhabitant, vacant_slot())
-	inhabitant.resettle_at_home(self)
+	inhabitant.resettle_family_home(self)
 
 
 func reserve_slot(slot: int) -> void:

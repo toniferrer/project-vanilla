@@ -18,6 +18,8 @@ signal building_residents_requested
 signal citizen_changed(citizen: Building.Inhabitant)
 signal citizen_building_requested(building: Building, family: Building.Inhabitant.Family)
 signal negative_family_selected(family: Building.Inhabitant.Family)
+signal informal_family_selected(family: Building.Inhabitant.Family)
+signal social_family_selected(family: Building.Inhabitant.Family)
 signal building_warning_activated(building: Building)
 signal building_intro_visibility_changed(open: bool)
 
@@ -61,6 +63,7 @@ enum ViewMode { NONE, SECURITY, POLLUTION }
 
 const BUILD_CATALOG := {
 	"Vivienda": {
+		Building.Kind.SOCIAL_HOUSING: ["Vivienda social", preload("res://buildings/social_housing_isometric/view_01.png")],
 		Building.Kind.LOW_DENSITY_RESIDENTIAL: ["Vivienda de baja densidad", preload("res://buildings/low_density_residential_isometric/view_01.png")],
 		Building.Kind.RESIDENTIAL: ["Vivienda de densidad media", preload("res://buildings/residential_isometric/view_01.png")],
 		Building.Kind.HIGH_DENSITY_RESIDENTIAL: ["Vivienda de alta densidad", preload("res://ui/high_density_residential_thumbnail.png")],
@@ -111,8 +114,6 @@ var _security_legend: PanelContainer
 var _pollution_panel: PanelContainer
 var _pollution_legend: PanelContainer
 var _admin_buttons: Dictionary[Button, String] = {}
-var _security_button: Button
-var _pollution_button: Button
 var _views_button: Button
 var _views_menu: PopupMenu
 var _overlay_status: Label
@@ -123,6 +124,8 @@ var _current_view: ViewMode = ViewMode.NONE
 
 var _negative_family_count := 0
 var _negative_families: Array[Dictionary] = []
+var _informal_families: Dictionary = {}
+var _social_families: Dictionary = {}
 var _governor_defeat := false
 var _building_intro_modal: BuildingIntroModalScript
 
@@ -185,6 +188,8 @@ func _ready() -> void:
 	%PopulationAgeToggle.toggled.connect(_toggle_population_ages)
 	%PopulationOriginToggle.toggled.connect(_toggle_population_origins)
 	%NegativeBalancesToggle.toggled.connect(_toggle_negative_families)
+	%InformalFamiliesToggle.toggled.connect(_toggle_informal_families)
+	%SocialFamiliesToggle.toggled.connect(_toggle_social_families)
 	_laws_panel.close_requested.connect(close_laws)
 	_laws_panel.governor_requested.connect(_open_governor)
 	for caption in ["Vivienda", "Comida", "Saldo", "Bienestar", "Empleo"]:
@@ -212,15 +217,8 @@ func _setup_administration() -> void:
 	menu.toggled.connect(_expand_administration)
 	_admin_button("Gobierno", "M2 9L12 3L22 9ZM5 12V18M12 12V18M19 12V18M2 21H22", %LawsButton)
 	_admin_button("Economía", HelpPanel.EURO, %EconomyButton)
-	var people := _admin_button("Población", HelpPanel.POPULATION)
-	people.pressed.connect(func() -> void: _toggle_hud_popover(not $PopulationDetails.visible, 1))
-	$PopulationDetails.visibility_changed.connect(func() -> void:
-		people.set_pressed_no_signal($PopulationDetails.visible))
-	_security_button = _admin_button("Seguridad", HelpPanel.SHIELD)
-	_pollution_button = _admin_button("Medio ambiente", "M3 21L15 9M6 18Q1 7 21 3Q21 23 6 18Z")
 	_views_button = _admin_button("Vistas", "M2 12Q12 -2 22 12Q12 26 2 12ZM9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12")
-	for button in [_security_button, _pollution_button, _views_button]:
-		button.disabled = true
+	_views_button.disabled = true
 	_views_button.toggle_mode = false
 	%HelpButton.icon = HelpPanel._icon("M7 8A5 5 0 1 1 14 12Q12 13 12 16M12 20V21", 22, HelpPanel.BONE)
 	%SessionButton.icon = HelpPanel._icon("M10 2H14L15 5L18 6L21 5L23 9L20 12L23 15L21 19L18 18L15 19L14 22H10L9 19L6 18L3 19L1 15L4 12L1 9L3 5L6 6L9 5ZM8 12A4 4 0 1 0 16 12A4 4 0 1 0 8 12", 22, HelpPanel.BONE)
@@ -258,10 +256,6 @@ func _expand_administration(expanded: bool) -> void:
 	$PolicyButtons.reset_size()
 	if _security_panel != null:
 		_fit_view_panels.call_deferred()
-
-
-func _toggle_view(mode: ViewMode) -> void:
-	_on_view_selected(ViewMode.NONE if _current_view == mode else mode)
 
 
 func set_game_speed(multiplier: int) -> void:
@@ -331,10 +325,7 @@ func bind_views(city: Node2D, security_overlay: SecurityOverlay, pollution_overl
 	add_child(_pollution_panel)
 	_pollution_panel.close_requested.connect(_close_pollution)
 	
-	for button in [_security_button, _pollution_button, _views_button]:
-		button.disabled = false
-	_security_button.pressed.connect(_toggle_view.bind(ViewMode.SECURITY))
-	_pollution_button.pressed.connect(_toggle_view.bind(ViewMode.POLLUTION))
+	_views_button.disabled = false
 	_views_menu = PopupMenu.new()
 	_views_menu.theme = $PolicyButtons.theme
 	_views_menu.add_radio_check_item("Ninguna", ViewMode.NONE)
@@ -433,8 +424,6 @@ func _on_view_selected(mode: ViewMode) -> void:
 			_pollution_legend.hide()
 	
 	_current_view = mode
-	_security_button.set_pressed_no_signal(mode == ViewMode.SECURITY)
-	_pollution_button.set_pressed_no_signal(mode == ViewMode.POLLUTION)
 	
 	# Actualizar el check del menú
 	for i in _views_menu.item_count:
@@ -640,6 +629,90 @@ func _toggle_negative_families(expanded: bool) -> void:
 	%NegativeFamiliesScroll.custom_minimum_size.y = minf(136.0, %NegativeFamiliesList.get_combined_minimum_size().y)
 
 
+func update_informal_families(families: Dictionary) -> void:
+	if _informal_families == families:
+		return
+	_informal_families = families
+	_toggle_informal_families(%InformalFamiliesToggle.button_pressed)
+
+
+func is_informal_families_open() -> bool:
+	return %InformalFamiliesDetails.is_visible_in_tree()
+
+
+func _toggle_informal_families(expanded: bool) -> void:
+	%InformalFamiliesToggle.text = "%s Familias en chabolas · %s" % [
+		"▾" if expanded else "▸", Currency.format_whole(_informal_families.size()),
+	]
+	%InformalFamiliesDetails.visible = expanded
+	_position_hud_popover.call_deferred(1)
+	if not expanded:
+		return
+	for row in %InformalFamiliesList.get_children():
+		%InformalFamiliesList.remove_child(row)
+		row.queue_free()
+	%InformalFamiliesMessage.visible = _informal_families.is_empty()
+	%InformalFamiliesScroll.visible = not _informal_families.is_empty()
+	for family: Building.Inhabitant.Family in _informal_families:
+		var entry: Dictionary = _informal_families[family]
+		var status := "Puede pagar el alquiler" if entry.can_pay else "Aún no puede pagar el alquiler"
+		var button := _housing_family_button(entry.names, informal_family_selected.emit.bind(family))
+		button.custom_minimum_size.y = 56
+		button.text = ""
+		button.tooltip_text += "\n" + status
+		%InformalFamiliesList.add_child(button)
+		var row := VBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		button.add_child(row)
+		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 8)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		for caption: String in [entry.names, status]:
+			var label := Label.new()
+			label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			label.text = caption
+			row.add_child(label)
+	%InformalFamiliesScroll.custom_minimum_size.y = minf(136.0, %InformalFamiliesList.get_combined_minimum_size().y)
+
+
+func update_social_families(families: Dictionary) -> void:
+	if _social_families == families:
+		return
+	_social_families = families
+	_toggle_social_families(%SocialFamiliesToggle.button_pressed)
+
+
+func _toggle_social_families(expanded: bool) -> void:
+	%SocialFamiliesToggle.text = "%s Familias en viviendas sociales · %s" % [
+		"▾" if expanded else "▸", Currency.format_whole(_social_families.size()),
+	]
+	%SocialFamiliesDetails.visible = expanded
+	_position_hud_popover.call_deferred(1)
+	if not expanded:
+		return
+	for row in %SocialFamiliesList.get_children():
+		%SocialFamiliesList.remove_child(row)
+		row.queue_free()
+	%SocialFamiliesMessage.visible = _social_families.is_empty()
+	%SocialFamiliesScroll.visible = not _social_families.is_empty()
+	for family: Building.Inhabitant.Family in _social_families:
+		var names: String = _social_families[family].names
+		%SocialFamiliesList.add_child(_housing_family_button(names, social_family_selected.emit.bind(family)))
+	%SocialFamiliesScroll.custom_minimum_size.y = minf(136.0, %SocialFamiliesList.get_combined_minimum_size().y)
+
+
+func _housing_family_button(names: String, on_pressed: Callable) -> Button:
+	var button := Button.new()
+	button.custom_minimum_size.y = 36
+	button.theme_type_variation = &"HUDButton"
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	button.text = names
+	button.tooltip_text = names
+	button.pressed.connect(on_pressed)
+	return button
+
+
 func show_unavailable_family() -> void:
 	%NegativeFamiliesMessage.text = "Esta familia ya no reside en la ciudad."
 	%NegativeFamiliesMessage.show()
@@ -760,6 +833,9 @@ func _add_build_card(id: int, title: String, thumbnail: Texture2D) -> void:
 			color = Building.COLORS[kind]
 			if Building.is_security_module(kind):
 				detail = "Módulo de seguridad"
+			if kind == Building.Kind.SOCIAL_HOUSING:
+				detail = "2 familias · Alquiler 0 ç"
+				description = "Una casilla. Aloja a dos familias procedentes de chabolas. Pulsa R para girar el módulo."
 			if kind == Building.Kind.CENTRAL_BANK:
 				description = "Desbloquea Economía. Pulsa R para girar el módulo."
 			if kind == Building.Kind.GOVERNMENT_HOUSE:
@@ -874,6 +950,8 @@ func _position_hud_popovers() -> void:
 
 
 func _position_hud_popover(index: int) -> void:
+	if not is_inside_tree():
+		return
 	var panel := _hud_popovers[index]
 	if not panel.visible:
 		return
@@ -1382,6 +1460,8 @@ func set_build_capacity_hint(placing: bool, kind: Building.Kind, placing_street 
 				message = "Cada vivienda de baja densidad admite una familia."
 			Building.Kind.HIGH_DENSITY_RESIDENTIAL:
 				message = "Cada módulo de vivienda de alta densidad admite %d familias y no se une a los vecinos." % Residential.HIGH_DENSITY_CAPACITY
+			Building.Kind.SOCIAL_HOUSING:
+				message = "Aloja a %d familias procedentes de chabolas. Alquiler: 0 ç." % Residential.SOCIAL_HOUSING_CAPACITY
 			Building.Kind.INDUSTRIAL:
 				message = "Cada módulo de industria ofrece %d puestos de trabajo." % Industry.JOB_CAPACITY
 			Building.Kind.COMMERCIAL:

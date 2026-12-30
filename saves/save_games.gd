@@ -226,8 +226,7 @@ func _valid_record(record: Dictionary, slot_id: String, allow_excess_jobs := tru
 			or not city.get("route_points") is Array or not city.get("crime") is Dictionary \
 			or not city.has("exterior_profile"):
 		return false
-	return Validation.valid_city(city, allow_excess_jobs, true, true, true, true, true, true,
-		true, true, true, true)
+	return Validation.valid_city(city, allow_excess_jobs)
 
 
 func _path(slot_id: String) -> String:

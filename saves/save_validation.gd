@@ -1,16 +1,14 @@
 extends RefCounted
 
 const DAY_DURATION := 240.0
-const LEGACY_EARLIEST_BEDTIME := 22.5
-const LEGACY_LATEST_BEDTIME := 23.5
 const Tram := preload("res://world/transport/tram_line.gd")
 const Resident := preload("res://inhabitants/inhabitant.gd")
 const Building := preload("res://buildings/building.gd")
 const PoliceStation := preload("res://buildings/police_station.gd")
 const Cemetery := preload("res://buildings/cemetery.gd")
-const GovernmentHouse := preload("res://buildings/government_house.gd")
 const Prison := preload("res://buildings/prison.gd")
 const Residential := preload("res://buildings/residential.gd")
+const Settlements := preload("res://world/housing/informal_settlements.gd")
 const Park := preload("res://buildings/park.gd")
 const CobblestoneStreet := preload("res://world/transport/cobblestone_street.gd")
 const Industry := preload("res://buildings/industrial.gd")
@@ -77,136 +75,124 @@ static func _valid_walking_marks(marks: Variant) -> bool:
 	return true
 
 
-static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := false,
-		compact_security := false, low_density := false, cobblestone_streets := false,
-		energy_needs := false, home_wait_needs := false, government_house := false,
-		visual_variants := false, high_density := false, pedestrian_flow := false) -> bool:
+static func valid_city(city: Variant, allow_excess_jobs := false) -> bool:
 	if not city is Dictionary or not integer(city.get("day"), 1) \
-			or not integer(city.get("weekly_rest_count", 1), 0, 3) \
-			or not integer(city.get("admitted_today", 0), 0) \
+			or not integer(city.get("weekly_rest_count"), 0, 3) \
+			or not integer(city.get("admitted_today"), 0) \
 			or not _number(city.get("elapsed")) or city.elapsed < 0 or city.elapsed >= DAY_DURATION \
-			or not integer(city.get("game_speed", 1), 1, 4) \
 			or not integer(city.get("balance")) \
 			or not _vector(city.get("camera")) or not _number(city.get("zoom")) \
 			or city.zoom < 0.25 or city.zoom > 4.0 or not integer(city.get("next_line"), 1):
 		return false
-	if city.get("connected_sidewalk_routes", false) is not bool:
+	if city.get("connected_sidewalk_routes") != true:
 		return false
-	if city.get("has_shown_central_bank_intro", false) is not bool:
+	if not city.get("has_shown_central_bank_intro") is bool:
 		return false
-	if city.get("has_shown_government_house_intro", false) is not bool:
+	if not city.get("has_shown_government_house_intro") is bool:
 		return false
 	if city.has("governor_identity"):
 		var identity: Variant = city.governor_identity
 		if not identity is Dictionary or not valid_name(identity.get("full_name")) \
 				or not integer(identity.get("sex"), Resident.Sex.MAN, Resident.Sex.WOMAN):
 			return false
-	if city.has("exterior_profile"):
-		var profile: Variant = city.exterior_profile
-		if not profile is Dictionary or profile.get("name") not in ExternalConnection.TERRITORY_NAMES \
-				or profile.get("regime") not in ExternalConnection.REGIMES \
-				or not integer(profile.get("stability", ExternalConnection.DEFAULT_STABILITY), 0, 100) \
-				or not integer(profile.get("suspension_changed_day", 0), 0, int(city.day)):
-			return false
-		var reason: Variant = profile.get("stability_reason", "")
-		var change: Variant = profile.get("stability_change", 0)
-		if not integer(change, -ExternalConnection.SUSPENSION_PENALTY, ExternalConnection.OPEN_BORDER_RECOVERY) \
-				or (change == 0 and reason != "") \
-				or (change != 0 and not ExternalConnection.STABILITY_REASONS.has(reason)):
-			return false
-	var route_points: Variant = city.get("route_points", [])
+	var profile: Variant = city.get("exterior_profile")
+	if not profile is Dictionary or profile.get("name") not in ExternalConnection.TERRITORY_NAMES \
+			or profile.get("regime") not in ExternalConnection.REGIMES \
+			or not integer(profile.get("stability"), 0, 100) \
+			or not integer(profile.get("suspension_changed_day", 0), 0, int(city.day)):
+		return false
+	var reason: Variant = profile.get("stability_reason", "")
+	var change: Variant = profile.get("stability_change", 0)
+	if not integer(change, -ExternalConnection.SUSPENSION_PENALTY, ExternalConnection.OPEN_BORDER_RECOVERY) \
+			or (change == 0 and reason != "") \
+			or (change != 0 and not ExternalConnection.STABILITY_REASONS.has(reason)):
+		return false
+	var route_points: Variant = city.get("route_points")
 	if route_points is not Array:
 		return false
 	for points in route_points:
 		if not _valid_route_points(points):
 			return false
-	if city.has("monetary") and not _valid_monetary_state(city.monetary):
+	if not _valid_monetary_state(city.get("monetary")):
 		return false
-	if city.has("laws"):
-		if not CityLaws.valid_state(city.laws):
-			return false
-	elif not integer(city.get("rent"), 0, CityLaws.MAX_RENT):
+	if not CityLaws.valid_state(city.get("laws")):
 		return false
-	if city.has("average_wealth") and not _number(city.average_wealth):
+	if not _number(city.get("average_wealth")):
 		return false
-	if not integer(city.get("wellbeing", 100), 0, 100):
+	if not integer(city.get("wellbeing"), 0, 100):
 		return false
 	for key in ["rent_income_today", "ticket_income_today", "rent_income_yesterday"]:
-		if not integer(city.get(key, 0), 0):
+		if not integer(city.get(key), 0):
 			return false
 	for field in ["law_balance_today", "law_balance_yesterday"]:
-		var law_balance: Variant = city.get(field, {})
+		var law_balance: Variant = city.get(field)
 		if not law_balance is Dictionary:
 			return false
 		for id in law_balance:
 			if not CityLaws.BALANCE_LABELS.has(id) or not integer(law_balance[id]):
 				return false
-	var minimum_negative_count := -1 if city.has("families") else 0
-	if not integer(city.get("negative_balances_yesterday", 0), minimum_negative_count):
+	if not integer(city.get("negative_balances_yesterday"), 0):
 		return false
-	if not integer(city.get("transport_balance_yesterday", 0)):
+	if not integer(city.get("transport_balance_yesterday")):
 		return false
-	var trails: Variant = city.get("walked_trails", [])
+	var trails: Variant = city.get("walked_trails")
 	if not trails is Array or trails.size() > 4356:
 		return false
 	for trail in trails:
 		if not _points(trail) or trail.size() != 2:
 			return false
-	var walking_texel_size: Variant = city.get("walking_texel_size", WalkingTrails.LEGACY_TEXEL_SIZE)
-	if not _number(walking_texel_size) or walking_texel_size not in [WalkingTrails.LEGACY_TEXEL_SIZE, WalkingTrails.TEXEL_SIZE] \
-			or not _valid_walking_marks(city.get("walking_marks", [])):
+	if city.get("walking_texel_size") != WalkingTrails.TEXEL_SIZE \
+			or not _valid_walking_marks(city.get("walking_marks")):
 		return false
 	for key in ["buildings", "streets", "trams"]:
 		if not city.get(key) is Array:
 			return false
 	var family_balances: Variant = city.get("families")
-	var has_families: bool = city.has("families")
+	if not family_balances is Array:
+		return false
+	for balance in family_balances:
+		if not integer(balance):
+			return false
 	var family_ids: Variant = city.get("family_ids")
-	if has_families:
-		if not family_balances is Array:
+	if not family_ids is Array or family_ids.size() != family_balances.size():
+		return false
+	var unique_family_ids := {}
+	for id in family_ids:
+		if not _valid_save_id(id) or unique_family_ids.has(id):
 			return false
-		for balance in family_balances:
-			if not integer(balance):
-				return false
-	if stable_ids or family_ids != null:
-		if not has_families or not family_ids is Array or family_ids.size() != family_balances.size():
+		unique_family_ids[id] = true
+	var family_settlements: Variant = city.get("family_settlements")
+	if not family_settlements is Array or family_settlements.size() != family_balances.size():
+		return false
+	var entries: Variant = city.get("negative_families_yesterday")
+	if not entries is Array \
+			or (not entries.is_empty() and entries.size() != int(city.negative_balances_yesterday)):
+		return false
+	var seen := {}
+	for entry in entries:
+		if not entry is Dictionary or not integer(entry.get("family"), -1, family_balances.size() - 1) \
+				or not integer(entry.get("balance"), -9007199254740991, -1):
 			return false
-		var unique_family_ids := {}
-		for id in family_ids:
-			if not _valid_save_id(id) or unique_family_ids.has(id):
-				return false
-			unique_family_ids[id] = true
-	if city.has("negative_families_yesterday"):
-		var entries: Variant = city.negative_families_yesterday
-		if not has_families or not entries is Array \
-				or (not entries.is_empty() and entries.size() != int(city.get("negative_balances_yesterday", 0))):
+		var names: Variant = entry.get("names")
+		if not names is String or names.strip_edges().is_empty():
 			return false
-		var seen := {}
-		for entry in entries:
-			if not entry is Dictionary or not integer(entry.get("family"), -1, family_balances.size() - 1) \
-					or not integer(entry.get("balance"), -9007199254740991, -1):
-				return false
-			var names: Variant = entry.get("names")
-			if not names is String or names.strip_edges().is_empty():
-				return false
-			var family_id := int(entry.family)
-			if family_ids is Array and entry.get("family_id") != (family_ids[family_id] if family_id >= 0 else ""):
-				return false
-			if family_id >= 0:
-				if seen.has(family_id):
-					return false
-				seen[family_id] = true
-	if city.has("family_food_stocks"):
-		var stocks: Variant = city.family_food_stocks
-		if not has_families or not stocks is Array or stocks.size() != family_balances.size():
+		var family_id := int(entry.family)
+		if entry.get("family_id") != (family_ids[family_id] if family_id >= 0 else ""):
 			return false
-		for stock in stocks:
-			if not integer(stock, 0):
+		if family_id >= 0:
+			if seen.has(family_id):
 				return false
+			seen[family_id] = true
+	var stocks: Variant = city.get("family_food_stocks")
+	if not stocks is Array or stocks.size() != family_balances.size():
+		return false
+	for stock in stocks:
+		if not integer(stock, 0):
+			return false
 	var families := {}
-	var working_age := CityLaws.saved_working_age(city.get("laws", {}))
-	var retirement_age := CityLaws.saved_retirement_age(city.get("laws", {}))
-	var work_bans := CityLaws.saved_work_bans(city.get("laws", {}))
+	var working_age := CityLaws.saved_working_age(city.laws)
+	var retirement_age := CityLaws.saved_retirement_age(city.laws)
+	var work_bans := CityLaws.saved_work_bans(city.laws)
 	var resident_keys := {}
 	var resident_states := {}
 	var resident_slots := {}
@@ -219,18 +205,15 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 	var positions := {}
 	var has_central_bank := false
 	var has_government_house := false
-	var last_kind := Building.Kind.HIGH_DENSITY_RESIDENTIAL if high_density \
-			else (Building.Kind.GOVERNMENT_HOUSE if government_house \
-			else (Building.Kind.LOW_DENSITY_RESIDENTIAL if low_density else Building.Kind.CEMETERY))
+	var last_kind := Building.Kind.SOCIAL_HOUSING
 	for index in city.buildings.size():
 		var building: Variant = city.buildings[index]
 		if not building is Dictionary or not _vector(building.get("position")) \
 				or not integer(building.get("kind"), 0, last_kind) \
 				or not Building.SecurityUpgrades.valid_state(building.get("security_upgrades", {})) \
-				or not integer(building.get("entrance_turns", 0), 0, 3) \
-				or (visual_variants and not building.has("variant")) \
-				or not integer(building.get("variant", 0), 0, 2) \
-				or not integer(building.get("construction_day", city.day), 1, int(city.day)) \
+				or not integer(building.get("entrance_turns"), 0, 3) \
+				or not integer(building.get("variant"), 0, 2) \
+				or not integer(building.get("construction_day"), 1, int(city.day)) \
 				or not integer(building.get("entrance"), 0, city.buildings.size() - 1) \
 				or not building.get("residents") is Array:
 			return false
@@ -256,13 +239,10 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 		if kind == Building.Kind.GOVERNMENT_HOUSE:
 			if has_government_house or building.entrance != index:
 				return false
-			if building.has("governor_food") and (not integer(building.governor_food, 0) \
-					or building.residents.size() != 1):
+			if not integer(building.get("governor_food"), 0) or building.residents.size() != 1:
 				return false
-			if not building.has("governor_food") and not building.residents.is_empty():
-				return false
-			if not integer(building.get("governor_staff", GovernmentHouse.DEFAULT_STAFF), 0) \
-					or not integer(building.get("governor_wage", -1), -1):
+			if not integer(building.get("governor_staff"), 0) \
+					or not integer(building.get("governor_wage"), -1):
 				return false
 			has_government_house = true
 		elif building.has("governor_food") or building.has("governor_staff") or building.has("governor_wage"):
@@ -279,13 +259,7 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 			if not Building.is_business(kind) or building.entrance != index \
 					or not _valid_business(building.business, kind):
 				return false
-		if building.has("opening_minute"):
-			if not Building.LEGACY_OPENING_RANGES.has(kind) or building.entrance != index:
-				return false
-			var hours: Vector2i = Building.LEGACY_OPENING_RANGES[kind]
-			if not integer(building.opening_minute, hours.x, hours.y):
-				return false
-		var compact := compact_security and Building.is_security_module(kind)
+		var compact := Building.is_security_module(kind)
 		if compact:
 			var step := Vector2.ONE * Building.SECURITY_MODULE_SIZE
 			var grid_position := position - step * 0.5
@@ -303,50 +277,44 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 			Building.Kind.CEMETERY:
 				capacity = Cemetery.JOB_CAPACITY
 			Building.Kind.GOVERNMENT_HOUSE:
-				capacity = int(building.get("governor_staff", GovernmentHouse.DEFAULT_STAFF))
+				capacity = int(building.governor_staff)
 			Building.Kind.PRISON:
 				capacity = int(building.get("prison_staff", 0))
 		if capacity > 0:
 			var entrance_index := int(building.entrance)
 			job_capacities[entrance_index] = int(job_capacities.get(entrance_index, 0)) + capacity
 		for resident in building.residents:
-			if not _valid_resident(resident, int(city.day), energy_needs, home_wait_needs) \
+			if not _valid_resident(resident, int(city.day)) \
 					or not _valid_weekly_rest(resident, city):
 				return false
-			if (stable_ids or resident.has("id")) and not _valid_save_id(resident.get("id")):
+			if not _valid_save_id(resident.get("id")):
 				return false
 			if kind == Building.Kind.GOVERNMENT_HOUSE:
 				if resident.slot != 0 or resident.get("family") != -1 or resident.get("family_id") != "" \
-						or resident.get("workplace", -1) != -1 or Resident.saved_leaving_city(resident) \
+						or resident.get("workplace") != -1 or Resident.saved_leaving_city(resident) \
 						or not integer(resident.get("health"), 1, 100) or resident.has("governor_food_cargo"):
 					return false
-			elif has_families:
+			else:
 				if not _valid_family_member(resident, int(building.entrance), family_balances.size(), families):
 					return false
 				var family_id := int(resident.family)
-				if family_ids is Array and resident.get("family_id") != (family_ids[family_id] if family_id >= 0 else ""):
+				if resident.get("family_id") != (family_ids[family_id] if family_id >= 0 else ""):
 					return false
-			elif not integer(resident.get("money")):
-				return false
-			var workplace: Variant = resident.get("workplace", -1)
+			var workplace: Variant = resident.get("workplace")
 			if not integer(workplace, -1, city.buildings.size() - 1):
 				return false
-			var has_shift: bool = resident.has("work_shift") or resident.has("police_shift")
-			var shift: Variant = resident.get("work_shift", resident.get("police_shift"))
-			if has_shift:
-				if int(workplace) < 0:
+			if int(workplace) >= 0:
+				if not resident.has("work_shift"):
 					return false
 				var job_site: Variant = city.buildings[int(workplace)]
 				if not job_site is Dictionary or not integer(job_site.get("kind"), 0, last_kind):
 					return false
 				var workplace_kind := int(job_site.kind) as Building.Kind
-				if resident.has("police_shift") and (resident.has("work_shift") or workplace_kind != Building.Kind.POLICE_STATION):
+				if not integer(resident.work_shift, 0, Building.employment_schedule(workplace_kind).size() - 1):
 					return false
-				if not integer(shift, 0, Building.employment_schedule(workplace_kind).size() - 1):
-					return false
-			var age := int(resident.get("age", working_age))
+			var age := int(resident.age)
 			var retired := retirement_age != CityLaws.NO_RETIREMENT_AGE and age >= retirement_age
-			var sex := int(resident.get("sex", Resident.Sex.MAN)) as Resident.Sex
+			var sex := int(resident.sex) as Resident.Sex
 			var sex_ban := CityLaws.WORK_BAN_WOMAN if sex == Resident.Sex.WOMAN else CityLaws.WORK_BAN_MAN
 			var work_banned := (work_bans & sex_ban) != 0
 			if int(workplace) >= 0 and age >= working_age and not work_banned \
@@ -357,11 +325,10 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 				if worksite is Dictionary and worksite.get("kind") in [Building.Kind.GOVERNMENT_HOUSE, Building.Kind.PRISON] \
 						and Resident.saved_shift_in_progress(resident.get("motion")):
 					public_shifts_in_progress[workplace_index] = int(public_shifts_in_progress.get(workplace_index, 0)) + 1
-				if has_shift:
-					var key := Vector2i(workplace_index, int(shift))
-					assigned_work_shifts[key] = int(assigned_work_shifts.get(key, 0)) + 1
+				var key := Vector2i(workplace_index, int(resident.work_shift))
+				assigned_work_shifts[key] = int(assigned_work_shifts.get(key, 0)) + 1
 			var slot_key := "%d/%d" % [index, int(resident.slot)]
-			var key: String = resident.get("id", slot_key)
+			var key: String = resident.id
 			if resident_keys.has(key) or resident_slots.has(slot_key):
 				return false
 			resident_keys[key] = true
@@ -369,12 +336,13 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 			resident_slots[slot_key] = true
 			if resident.prepaid_line != 0:
 				prepaid_lines.append(int(resident.prepaid_line))
-	if has_families:
-		if families.size() != family_balances.size():
+	if not _valid_settlements(city, family_balances):
+		return false
+	if families.size() != family_balances.size():
+		return false
+	for family: Dictionary in families.values():
+		if family.has_staying_member and not family.has_staying_adult:
 			return false
-		for family: Dictionary in families.values():
-			if family.has_staying_member and not family.has_staying_adult:
-				return false
 	for building in city.buildings:
 		var entrance: Dictionary = city.buildings[int(building.entrance)]
 		if entrance.entrance != building.entrance or entrance.kind != building.kind:
@@ -400,45 +368,40 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 			shift_capacity = Industry.shift_job_capacity(capacity, key.y)
 		if not allow_excess_jobs and assigned_work_shifts[key] > shift_capacity:
 			return false
-	if not _valid_arrivals(city.get("arrivals", []), city.buildings, resident_keys, resident_slots,
-			stable_ids, int(city.day), int(city.get("admitted_today", 0))):
+	if not _valid_arrivals(city.get("arrivals"), city.buildings, resident_keys, resident_slots,
+			int(city.day), int(city.admitted_today)):
 		return false
-	if stable_ids:
-		for family: Dictionary in families.values():
-			housing_capacity[family.entrance] -= 1
-		var unique_family_ids := {}
-		for id in family_ids:
-			unique_family_ids[id] = true
-		for arrival: Dictionary in city.get("arrivals", []):
-			var entrance := int(city.buildings[int(arrival.home)].entrance)
-			housing_capacity[entrance] -= 1
-			if unique_family_ids.has(arrival.family_id):
-				return false
-			unique_family_ids[arrival.family_id] = true
-		for free: int in housing_capacity.values():
-			if free < 0:
-				return false
+	for family: Dictionary in families.values():
+		housing_capacity[family.entrance] -= 1
+	var unique_arrival_family_ids := {}
+	for id in family_ids:
+		unique_arrival_family_ids[id] = true
+	for arrival: Dictionary in city.arrivals:
+		var entrance := int(city.buildings[int(arrival.home)].entrance)
+		if city.buildings[entrance].kind in [Building.Kind.INFORMAL_HOME, Building.Kind.SOCIAL_HOUSING]:
+			return false
+		housing_capacity[entrance] -= 1
+		if unique_arrival_family_ids.has(arrival.family_id):
+			return false
+		unique_arrival_family_ids[arrival.family_id] = true
+	for free: int in housing_capacity.values():
+		if free < 0:
+			return false
 	if not _valid_demography(city, resident_states, resident_keys):
 		return false
 	var occupied: Array = positions.values()
-	if (compact_security and not _valid_nonstandard_footprints(positions)) \
-			or not _valid_parks(city.get("parks", []), occupied):
+	if not _valid_nonstandard_footprints(positions) \
+			or not _valid_parks(city.get("parks"), occupied):
 		return false
-	if cobblestone_streets:
-		if not _valid_cobblestone_streets(city.get("streets", []), occupied):
-			return false
-	else:
-		# Las calles de tierra de las partidas anteriores se validan como trazos y se descartan al cargar.
-		for street in city.streets:
-			if not _points(street):
-				return false
+	if not _valid_cobblestone_streets(city.streets, occupied):
+		return false
 	var numbers := {}
 	for tram in city.trams:
-		if not _valid_tram(tram, int(city.next_line), resident_keys, pedestrian_flow) or numbers.has(int(tram.number)):
+		if not _valid_tram(tram, int(city.next_line), resident_keys) or numbers.has(int(tram.number)):
 			return false
 		numbers[int(tram.number)] = tram
 	var motions := []
-	for arrival in city.get("arrivals", []):
+	for arrival in city.arrivals:
 		for member: Dictionary in arrival.get("members", [arrival]):
 			var prepaid := int(member.get("prepaid_line", 0))
 			if prepaid != 0:
@@ -452,9 +415,8 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 				motions.append({"motion": motion, "leaving": false, "inbound": true})
 	for building in city.buildings:
 		for resident in building.residents:
-			if resident.has("motion"):
-				var leaving := Resident.saved_leaving_city(resident)
-				motions.append({"motion": resident.motion, "leaving": leaving})
+			var leaving := Resident.saved_leaving_city(resident)
+			motions.append({"motion": resident.motion, "leaving": leaving})
 			if resident.has("commute") and not _valid_commute(resident, numbers, route_points):
 				return false
 	for prepaid_line in prepaid_lines:
@@ -466,7 +428,7 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 	for entry: Dictionary in motions:
 		var motion: Variant = entry.motion
 		if not _valid_motion(motion, city.buildings, numbers, int(city.day), route_points, entry.leaving,
-				entry.get("inbound", false), city.get("parks", []), pedestrian_flow):
+				entry.get("inbound", false), city.parks):
 			return false
 		if motion.has("tram_queue_ticket"):
 			var visit: Dictionary = motion.visit
@@ -484,7 +446,7 @@ static func valid_city(city: Variant, allow_excess_jobs := false, stable_ids := 
 			reserved_food_by_shop[destination] = reserved
 		if int(motion.movement) == Resident.Movement.RIDING_TRAM:
 			var ride: Dictionary = motion.ride
-			var train := Vector2i(int(ride.line), int(ride.get("train", 0)))
+			var train := Vector2i(int(ride.line), int(ride.train))
 			var passengers := int(passengers_by_train.get(train, 0)) + 1
 			if passengers > Tram.MAX_WAGONS * Tram.SEATS_PER_WAGON:
 				return false
@@ -528,7 +490,7 @@ static func _valid_crime_state(city: Dictionary) -> bool:
 			prisons[index] = true
 		for resident: Dictionary in building.residents:
 			var profile: Dictionary = resident.get("criminal_profile", {})
-			profiles[resident.get("id", "%d/%d" % [index, int(resident.slot)])] = int(profile.get("state", -1))
+			profiles[resident.id] = int(profile.get("state", -1))
 	var used := {}
 	var has_occasional_journey := false
 	for entry in state.journeys:
@@ -779,6 +741,22 @@ static func _valid_parks(parks: Variant, building_footprints: Array) -> bool:
 	return true
 
 
+static func _valid_settlements(city: Dictionary, balances: Variant) -> bool:
+	var entries: Variant = city.family_settlements
+	if not entries is Array or entries.size() != balances.size():
+		return false
+	for family_index in entries.size():
+		var entry: Variant = entries[family_index]
+		if not entry is Dictionary or not integer(entry.get("days"), 0, Settlements.DAYS_IN_DEBT) \
+				or not integer(entry.get("previous_rent"), 0):
+			return false
+	for index in city.buildings.size():
+		var building: Dictionary = city.buildings[index]
+		if building.kind == Building.Kind.INFORMAL_HOME and building.variant != 0:
+			return false
+	return true
+
+
 static func _valid_cobblestone_streets(streets: Variant, occupied: Array) -> bool:
 	if not streets is Array:
 		return false
@@ -786,7 +764,7 @@ static func _valid_cobblestone_streets(streets: Variant, occupied: Array) -> boo
 	var centers: Array[Vector2] = []
 	for entry in streets:
 		if not entry is Dictionary or not _vector(entry.get("position")) \
-				or not integer(entry.get("turns", 0), 0, 3) or not entry.get("pedestrian", false) is bool:
+				or not integer(entry.get("turns"), 0, 3) or not entry.get("pedestrian") is bool:
 			return false
 		var center := read_vector(entry.position)
 		var footprint := CobblestoneStreet.footprint(center)
@@ -814,13 +792,14 @@ static func _valid_park_reference(value: Variant, parks: Array) -> bool:
 
 
 static func _valid_motion(motion: Variant, buildings: Array, trams: Dictionary, day: int, route_points: Array,
-		leaving := false, inbound := false, parks: Array = [], pedestrian_flow := false) -> bool:
+		leaving := false, inbound := false, parks: Array = []) -> bool:
 	if not motion is Dictionary or not _vector(motion.get("position")) \
 			or not motion.get("visible") is bool or not motion.get("service") is bool \
 			or not motion.get("route_current") is bool \
 			or not integer(motion.get("movement"), Resident.Movement.EXITING, Resident.Movement.RIDING_TRAM) \
 			or not integer(motion.get("door"), 0, buildings.size() - 1) \
 			or not integer(motion.get("arrival_activity"), Resident.Activity.WORK, Resident.Activity.PARK) \
+			or int(motion.arrival_activity) == 8 \
 			or not integer(motion.get("trip_day"), 0, day):
 		return false
 	var crossing_border: Variant = motion.get("crossing_border", false)
@@ -831,12 +810,9 @@ static func _valid_motion(motion: Variant, buildings: Array, trams: Dictionary, 
 	for key in ["wait", "retry"]:
 		if not _number(motion.get(key)) or motion[key] < 0.0:
 			return false
-	var overlap: Variant = motion.get("overlap_remaining", 0.0)
-	if not _number(overlap) or overlap < 0.0 or overlap > Resident.PEDESTRIAN_OVERLAP_DURATION:
-		return false
 	if motion.has("pedestrian_block"):
 		var block: Variant = motion.pedestrian_block
-		if overlap > 0.0 or not block is Dictionary or not _vector(block.get("target")) \
+		if not block is Dictionary or not _vector(block.get("target")) \
 				or not _number(block.get("distance")) or block.distance < 0.0 \
 				or not _number(block.get("time")) or block.time <= 0.0:
 			return false
@@ -845,7 +821,7 @@ static func _valid_motion(motion: Variant, buildings: Array, trams: Dictionary, 
 	var waiting: bool = motion.movement == Resident.Movement.WAITING_FOR_TRAM
 	if motion.has("tram_queue_ticket") and (not waiting or not integer(motion.tram_queue_ticket, 0)):
 		return false
-	if pedestrian_flow and waiting and not integer(motion.get("tram_queue_ticket"), 0):
+	if waiting and not integer(motion.get("tram_queue_ticket"), 0):
 		return false
 	if motion.has("departure_block"):
 		var departure: Variant = motion.departure_block
@@ -881,7 +857,7 @@ static func _valid_motion(motion: Variant, buildings: Array, trams: Dictionary, 
 			if not integer(visit.get("boarding"), 0, last_stop) \
 					or not integer(visit.get("alighting"), 0, last_stop) \
 					or visit.boarding == visit.alighting or not _resolve_route_points(visit, "after_tram", route_points) \
-					or (pedestrian_flow and visit.after_tram.is_empty()):
+					or visit.after_tram.is_empty():
 				return false
 		elif waiting:
 			return false
@@ -893,7 +869,7 @@ static func _valid_motion(motion: Variant, buildings: Array, trams: Dictionary, 
 			return false
 		var tram: Dictionary = trams[int(ride.line)]
 		if not integer(ride.get("alighting"), 0, tram.stops.size() - 1) \
-				or not integer(ride.get("train", 0), 0, tram.get("train_phases", [0.0]).size() - 1):
+				or not integer(ride.get("train"), 0, tram.train_phases.size() - 1):
 			return false
 		if motion.has("visit") and (motion.visit.get("line") != ride.line or motion.visit.get("alighting") != ride.alighting):
 			return false
@@ -934,23 +910,23 @@ static func _valid_save_id(id: Variant) -> bool:
 
 
 static func _valid_demography(city: Dictionary, residents: Dictionary, resident_keys: Dictionary) -> bool:
-	var index: Variant = city.get("birth_index", 1.0)
+	var index: Variant = city.get("birth_index")
 	if not _number(index) or index < 0.0 or index > 5.0:
 		return false
-	var factors: Variant = city.get("birth_factors", [0, 0, 0, 0, 0])
+	var factors: Variant = city.get("birth_factors")
 	if not factors is Array or factors.size() != 5:
 		return false
 	for factor in factors:
 		if not _number(factor) or factor < -1.0 or factor > 1.0:
 			return false
-	var history: Variant = city.get("demographic_history", {})
+	var history: Variant = city.get("demographic_history")
 	if not history is Dictionary:
 		return false
 	for day in history:
 		if not day is String or not day.is_valid_int() or not integer(int(day), maxi(1, int(city.day) - 720), int(city.day)) \
 				or not integer(history[day]):
 			return false
-	var bodies: Variant = city.get("bodies", [])
+	var bodies: Variant = city.get("bodies")
 	if not bodies is Array:
 		return false
 	var seen := {}
@@ -994,45 +970,42 @@ static func _valid_demography(city: Dictionary, residents: Dictionary, resident_
 
 static func _valid_arrivals(
 	arrivals: Variant, buildings: Array, resident_keys: Dictionary, resident_slots: Dictionary,
-	stable_ids: bool, day: int, admitted_today: int
+	day: int, admitted_today: int
 ) -> bool:
 	if not arrivals is Array:
 		return false
 	var pending_admitted_today := 0
 	for arrival in arrivals:
 		if not arrival is Dictionary or not integer(arrival.get("home"), 0, buildings.size() - 1) \
-				or not integer(arrival.get("admission_day", 0), 0, day) \
-				or not integer(arrival.get("balance", 0)) \
-				or not integer(arrival.get("slot"), 0, 1000000 if stable_ids else 2):
+				or not integer(arrival.get("admission_day"), 0, day) \
+				or not integer(arrival.get("balance")) \
+				or not integer(arrival.get("slot"), 0, 1000000):
 			return false
 		var home := int(arrival.home)
 		var slot_key := "%d/%d" % [home, int(arrival.slot)]
 		if not Building.is_residential(int(buildings[home].kind) as Building.Kind) or resident_slots.has(slot_key):
 			return false
 		resident_slots[slot_key] = true
-		var members: Variant = arrival.get("members", [arrival])
-		if stable_ids:
-			if not _valid_save_id(arrival.get("family_id")) or not arrival.has("members") or not members is Array \
-					or members.is_empty() or members.size() > Resident.MAX_FAMILY_SIZE:
-				return false
-		elif arrival.has("members"):
+		var members: Variant = arrival.get("members")
+		if not _valid_save_id(arrival.get("family_id")) or not members is Array \
+				or members.is_empty() or members.size() > Resident.MAX_FAMILY_SIZE:
 			return false
 		var has_adult := false
 		for member in members:
-			if not member is Dictionary or not integer(member.get("age", 0), 0, 84 if stable_ids else 9007199254740991) \
-					or not integer(member.get("prepaid_line", 0), 0) or not _vector(member.get("position")) \
-					or ((stable_ids or member.has("full_name")) and not valid_name(member.get("full_name"))) \
-					or not integer(member.get("sex", Resident.Sex.MAN), Resident.Sex.MAN, Resident.Sex.WOMAN) \
-					or (stable_ids and not _valid_save_id(member.get("id"))):
+			if not member is Dictionary or not integer(member.get("age"), 0, 84) \
+					or not integer(member.get("prepaid_line"), 0) or not _vector(member.get("position")) \
+					or not valid_name(member.get("full_name")) \
+					or not integer(member.get("sex"), Resident.Sex.MAN, Resident.Sex.WOMAN) \
+					or not _valid_save_id(member.get("id")):
 				return false
-			var key: String = member.get("id", slot_key) if stable_ids else slot_key
+			var key: String = member.id
 			if resident_keys.has(key):
 				return false
-			has_adult = has_adult or int(member.get("age", 0)) >= Resident.ADULT_AGE
+			has_adult = has_adult or int(member.age) >= Resident.ADULT_AGE
 			resident_keys[key] = true
-		if stable_ids and not has_adult:
+		if not has_adult:
 			return false
-		if int(arrival.get("admission_day", 0)) == day:
+		if int(arrival.admission_day) == day:
 			pending_admitted_today += members.size()
 	return pending_admitted_today <= admitted_today
 
@@ -1090,22 +1063,22 @@ static func _valid_weekly_rest(resident: Dictionary, city: Dictionary) -> bool:
 	return workplace is Dictionary and workplace.get("kind") == pay.kind
 
 
-static func _valid_resident(resident: Variant, day: int, energy_needs := false,
-		home_wait_needs := false) -> bool:
-	if not resident is Dictionary or not integer(resident.get("slot"), 0, 1000000 if resident.has("id") else 2) \
-			or not integer(resident.get("age", 0), 0) \
-			or not integer(resident.get("health", 100), 0, 100) \
-			or not integer(resident.get("age_limit_day", 0), 0, day + 29) \
-			or (resident.has("full_name") and not valid_name(resident.full_name)) \
-			or not integer(resident.get("sex", Resident.Sex.MAN), Resident.Sex.MAN, Resident.Sex.WOMAN) \
-			or not integer(resident.get("origin", Resident.Origin.UNKNOWN), Resident.Origin.UNKNOWN, Resident.Origin.OUTSIDE) \
+static func _valid_resident(resident: Variant, day: int) -> bool:
+	if not resident is Dictionary or not integer(resident.get("slot"), 0, 1000000) \
+			or not integer(resident.get("age"), 0) \
+			or not integer(resident.get("health"), 0, 100) \
+			or not integer(resident.get("age_limit_day"), 0, day + 29) \
+			or not valid_name(resident.get("full_name")) \
+			or not integer(resident.get("sex"), Resident.Sex.MAN, Resident.Sex.WOMAN) \
+			or not integer(resident.get("origin"), Resident.Origin.UNKNOWN, Resident.Origin.OUTSIDE) \
 			or not integer(resident.get("prepaid_line"), 0) or not integer(resident.get("walking"), 1, 50) \
 			or not integer(resident.get("tram"), 1, 50) or not integer(resident.get("birth"), 1, day) \
 			or not integer(resident.get("activity"), Resident.Activity.WORK, Resident.Activity.PARK) \
-			or not resident.get("leaving_city", false) is bool \
-			or not integer(resident.get("days_without_food", 0), 0, Resident.LEGACY_DEPARTURE_DAYS_WITHOUT_FOOD) \
-			or not integer(resident.get("balance_before_joining_family", 0)) \
-			or not integer(resident.get("last_job_review_day", 0), 0, day):
+			or int(resident.activity) == 8 \
+			or not resident.get("leaving_city") is bool \
+			or not integer(resident.get("balance_before_joining_family")) \
+			or not integer(resident.get("last_job_review_day"), 0, day) \
+			or not resident.get("motion") is Dictionary:
 		return false
 	if resident.has("governor_food_cargo") and (not integer(resident.governor_food_cargo) \
 			or resident.governor_food_cargo not in [0, Resident.FOOD_PURCHASE_UNITS]):
@@ -1116,42 +1089,20 @@ static func _valid_resident(resident: Variant, day: int, energy_needs := false,
 	if not _number(wellbeing_loss) or wellbeing_loss < 0.0 or wellbeing_loss > 100.0 \
 			or not integer(resident.get("last_crime_impact_day", 0), 0, day):
 		return false
-	if home_wait_needs and not resident.has("waiting_at_home"):
-		return false
-	var waiting_at_home: Variant = resident.get("waiting_at_home", false)
+	var waiting_at_home: Variant = resident.get("waiting_at_home")
 	if not waiting_at_home is bool or (waiting_at_home and (
 		resident.get("sleeping", false) or int(resident.get("activity", -1)) == Resident.Activity.PARK
 	)):
 		return false
-	if energy_needs and not resident.has("energy"):
+	var energy: Variant = resident.get("energy")
+	if not _number(energy) or energy < 0.0 or energy > 100.0 \
+			or not resident.get("sleeping") is bool:
 		return false
-	if resident.has("energy"):
-		var energy: Variant = resident.energy
-		if not _number(energy) or energy < 0.0 or energy > 100.0 \
-				or not resident.get("sleeping") is bool:
-			return false
-	else:
-		if not integer(resident.get("sleep_day", 0), 0, day):
-			return false
-		var sleep_remaining: Variant = resident.get("sleep_remaining", 0.0)
-		if not _number(sleep_remaining) or sleep_remaining < 0.0:
-			return false
-		var night_stroll_at: Variant = resident.get("night_stroll_at", 0.0)
-		var sleep_after_stroll: Variant = resident.get("sleep_after_stroll", 0.0)
-		if not _number(night_stroll_at) or night_stroll_at < 0.0 \
-				or night_stroll_at > minf(float(sleep_remaining), Resident.LEGACY_SLEEP_DURATION) \
-				or not _number(sleep_after_stroll) or sleep_after_stroll < 0.0 \
-				or sleep_after_stroll > Resident.LEGACY_SLEEP_DURATION \
-				or (sleep_after_stroll > 0.0 and sleep_remaining > 0.0):
-			return false
-		var bedtime: Variant = resident.get("bedtime", LEGACY_EARLIEST_BEDTIME)
-		if not _number(bedtime) or bedtime < LEGACY_EARLIEST_BEDTIME or bedtime > LEGACY_LATEST_BEDTIME:
-			return false
 	for key in ["ate", "worked", "visited"]:
 		if not resident.get(key) is bool:
 			return false
-	if not integer(resident.get("neighbor_visit_decision", Resident.NeighborVisitDecision.PENDING),
-			Resident.NeighborVisitDecision.PENDING, Resident.NeighborVisitDecision.VISIT):
+	if not integer(resident.get("neighbor_visit_decision"), Resident.NeighborVisitDecision.PENDING,
+			Resident.NeighborVisitDecision.VISIT):
 		return false
 	var afforded_rent: Variant = resident.get("afforded_rent", true)
 	if (afforded_rent != null and not afforded_rent is bool) or not resident.get("afforded_transport", true) is bool:
@@ -1174,8 +1125,7 @@ static func _valid_criminal_profile(profile: Variant, day: int) -> bool:
 		and integer(profile.get("days_unemployed"), 0, day)
 
 
-static func _valid_tram(tram: Variant, next_line: int, resident_keys: Dictionary,
-		pedestrian_flow := false) -> bool:
+static func _valid_tram(tram: Variant, next_line: int, resident_keys: Dictionary) -> bool:
 	if not tram is Dictionary or not _points(tram.get("points")) \
 			or not integer(tram.get("number"), 1, next_line - 1) \
 			or not integer(tram.get("fare"), 0, Tram.MAX_FARE) \
@@ -1192,15 +1142,14 @@ static func _valid_tram(tram: Variant, next_line: int, resident_keys: Dictionary
 		previous = int(stop)
 	if tram.stops[0] != 0 or previous != tram.points.size() - 1:
 		return false
-	var phases: Variant = tram.get("train_phases", [0.0])
+	var phases: Variant = tram.get("train_phases")
 	if not phases is Array or phases.is_empty() or phases.size() > tram.stops.size():
 		return false
 	for phase in phases:
 		if not _number(phase) or phase < 0.0:
 			return false
-	var delays: Variant = tram.get("train_delays", [])
-	if not delays is Array or (not delays.is_empty() and delays.size() != phases.size()) \
-			or (pedestrian_flow and (delays.size() != phases.size() or not tram.has("next_queue_ticket"))):
+	var delays: Variant = tram.get("train_delays")
+	if not delays is Array or delays.size() != phases.size():
 		return false
 	for delay in delays:
 		if not _number(delay) or delay < 0.0:

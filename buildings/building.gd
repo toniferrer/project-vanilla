@@ -17,18 +17,14 @@ const SECURITY_MODULE_SIZE := 12.0
 # Los valores coinciden con los identificadores de las partidas guardadas.
 enum Kind { RESIDENTIAL = 0, INDUSTRIAL = 1, COMMERCIAL = 2, CENTRAL_BANK = 3,
 	POLICE_STATION = 4, PRISON = 5, SECURITY_CAMERA = 6, SECURITY_FENCE = 7, SECURITY_LIGHT = 8, CEMETERY = 9,
-	LOW_DENSITY_RESIDENTIAL = 10, GOVERNMENT_HOUSE = 11, HIGH_DENSITY_RESIDENTIAL = 12 }
+	LOW_DENSITY_RESIDENTIAL = 10, GOVERNMENT_HOUSE = 11, HIGH_DENSITY_RESIDENTIAL = 12, INFORMAL_HOME = 13,
+	SOCIAL_HOUSING = 14 }
 
 const COLORS := [Color.RED, Routes.WORK_COLOR, Routes.FOOD_COLOR, Color("#b99b62"),
 	Color("#6495bf"), Color("#7d768b"), Color("#8ab2ab"), Color("#9ca5af"), Color("#b3a873"), Color("#739c88"),
-	Color("#c86f64"), Color("#C85A17"), Color("#7A2E0E")]
+	Color("#c86f64"), Color("#C85A17"), Color("#7A2E0E"), Color("#8C7354"), Color("#6F8F4E")]
 const SECURITY_CONSTRUCTION_COSTS := [150, 200, 30, 10, 15]
 const SecurityUpgrades := preload("res://crime/security_upgrades.gd")
-const LEGACY_OPENING_RANGES := {
-	Kind.INDUSTRIAL: Vector2i(420, 540),
-	Kind.COMMERCIAL: Vector2i(540, 660),
-	Kind.POLICE_STATION: Vector2i(420, 540),
-}
 
 var entrance_turns := 0
 var variant := 0
@@ -52,6 +48,8 @@ static func construction_cost(building_kind: Kind) -> int:
 		return 20 * Currency.UNIT
 	if building_kind == Kind.HIGH_DENSITY_RESIDENTIAL:
 		return HIGH_DENSITY_CONSTRUCTION_COST
+	if building_kind == Kind.SOCIAL_HOUSING:
+		return 200 * Currency.UNIT
 	if building_kind == Kind.CEMETERY:
 		return 50 * Currency.UNIT
 	if building_kind >= Kind.POLICE_STATION and building_kind <= Kind.SECURITY_LIGHT:
@@ -59,12 +57,16 @@ static func construction_cost(building_kind: Kind) -> int:
 	return 2000 * Currency.UNIT if building_kind == Kind.CENTRAL_BANK else CONSTRUCTION_COST
 
 
+func can_player_demolish() -> bool:
+	return kind() not in [Kind.GOVERNMENT_HOUSE, Kind.INFORMAL_HOME]
+
+
 static func is_business(building_kind: Kind) -> bool:
 	return building_kind == Kind.INDUSTRIAL or building_kind == Kind.COMMERCIAL
 
 
 static func is_residential(building_kind: Kind) -> bool:
-	return building_kind in [Kind.RESIDENTIAL, Kind.LOW_DENSITY_RESIDENTIAL, Kind.HIGH_DENSITY_RESIDENTIAL]
+	return building_kind in [Kind.RESIDENTIAL, Kind.LOW_DENSITY_RESIDENTIAL, Kind.HIGH_DENSITY_RESIDENTIAL, Kind.INFORMAL_HOME, Kind.SOCIAL_HOUSING]
 
 
 static func is_independent_module(building_kind: Kind) -> bool:

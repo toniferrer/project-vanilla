@@ -434,7 +434,9 @@ func _handle_pursuit(resident: Resident, event: Dictionary, map, now: int) -> vo
 	if resident.security_trip_arrived():
 		resident.money -= int(event.crime.loot_amount)
 		_finish_crime(resident)
-		map._record_death(resident, map.DeathCause.EXECUTION)
+		# Alcanzar la frontera es una salida de la ciudad, no una ejecución.
+		resident.remove_from_city()
+		map._close_orphaned_families()
 		return
 	if now >= int(event.deadline):
 		_finish_crime(resident)
@@ -529,8 +531,7 @@ func _arrest(resident: Resident, officer: Resident, crime: Crime, map, now: int)
 	if officer not in arresting_officers[resident]:
 		arresting_officers[resident].append(officer)
 	if crime.type == Crime.Type.MURDER and crime.success and map._laws.active_value(CityLaws.DEATH_PENALTY) != null:
-		resident.remove_for_crime()
-		map._close_orphaned_families()
+		map._record_death(resident, map.DeathCause.EXECUTION)
 		return
 	var sentence: Variant = 0
 	if crime.type in [Crime.Type.ASSAULT, Crime.Type.MURDER]:
@@ -721,15 +722,15 @@ func plan_crime(resident: Resident, map, occasional := false) -> void:
 		var kind := building.kind()
 		if kind != Building.Kind.CENTRAL_BANK and origin.distance_squared_to(building.global_position) > TARGET_RADIUS ** 2:
 			continue
+		if Building.is_residential(kind):
+			for victim: Resident in map._residents_at_home(building):
+				if victim.family == null or families_checked.has(victim.family):
+					continue
+				families_checked[victim.family] = true
+				var home := {"building": building, "victim": victim}
+				if _valid_target(resident, Crime.Type.THEFT_HOME, home, map):
+					_add_target(options, Crime.Type.THEFT_HOME, home, origin, map)
 		match kind:
-			Building.Kind.RESIDENTIAL, Building.Kind.LOW_DENSITY_RESIDENTIAL, Building.Kind.HIGH_DENSITY_RESIDENTIAL:
-				for victim: Resident in map._residents_at_home(building):
-					if victim.family == null or families_checked.has(victim.family):
-						continue
-					families_checked[victim.family] = true
-					var home := {"building": building, "victim": victim}
-					if _valid_target(resident, Crime.Type.THEFT_HOME, home, map):
-						_add_target(options, Crime.Type.THEFT_HOME, home, origin, map)
 			Building.Kind.COMMERCIAL, Building.Kind.INDUSTRIAL, Building.Kind.CENTRAL_BANK:
 				if occasional and kind == Building.Kind.CENTRAL_BANK:
 					continue

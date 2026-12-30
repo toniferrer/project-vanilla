@@ -11,9 +11,11 @@ config_version=5
 [application]
 
 config/name="Distopia"
-config/version="0.01"
+config/version="0.01.100"
 run/main_scene="res://ui/main_menu.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
+boot_splash/bg_color=Color(0, 0, 0, 1)
+boot_splash/show_image=false
 config/icon="uid://e00vi4548wtb"
 
 [autoload]

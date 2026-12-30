@@ -541,6 +541,66 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 
+[node name="InformalFamiliesToggle" type="Button" parent="PopulationDetails/PopulationScroll/PopulationContent"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"HUDButton"
+toggle_mode = true
+text = "▸ Familias en chabolas · 0"
+alignment = 0
+
+[node name="InformalFamiliesDetails" type="VBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="InformalFamiliesMessage" type="Label" parent="PopulationDetails/PopulationScroll/PopulationContent/InformalFamiliesDetails"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+text = "Ninguna familia vive en una chabola."
+
+[node name="InformalFamiliesScroll" type="ScrollContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/InformalFamiliesDetails"]
+unique_name_in_owner = true
+layout_mode = 2
+follow_focus = true
+horizontal_scroll_mode = 0
+
+[node name="InformalFamiliesList" type="VBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/InformalFamiliesDetails/InformalFamiliesScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="SocialFamiliesToggle" type="Button" parent="PopulationDetails/PopulationScroll/PopulationContent"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"HUDButton"
+toggle_mode = true
+text = "▸ Familias en viviendas sociales · 0"
+alignment = 0
+
+[node name="SocialFamiliesDetails" type="VBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="SocialFamiliesMessage" type="Label" parent="PopulationDetails/PopulationScroll/PopulationContent/SocialFamiliesDetails"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+text = "Ninguna familia vive en una vivienda social."
+
+[node name="SocialFamiliesScroll" type="ScrollContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/SocialFamiliesDetails"]
+unique_name_in_owner = true
+layout_mode = 2
+follow_focus = true
+horizontal_scroll_mode = 0
+
+[node name="SocialFamiliesList" type="VBoxContainer" parent="PopulationDetails/PopulationScroll/PopulationContent/SocialFamiliesDetails/SocialFamiliesScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
 [node name="RightHUD" type="HBoxContainer" parent="." unique_id=825046171]
 anchors_preset = 1
 anchor_left = 1.0

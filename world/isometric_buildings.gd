@@ -12,6 +12,8 @@ const PARK_TILE_METERS := 8.0
 # Boca de la chimenea en píxeles, en el orden de VIEW_NAMES (04, 01, 02, 03).
 const STACK_PIXELS := [Vector2(178, 22), Vector2(292, 47), Vector2(182, 94), Vector2(68, 22)]
 const MODELS := {
+	Building.Kind.SOCIAL_HOUSING: preload("res://buildings/social_housing_isometric/building.tscn"),
+	Building.Kind.INFORMAL_HOME: preload("res://buildings/informal_home_isometric/building.tscn"),
 	Building.Kind.RESIDENTIAL: preload("res://buildings/residential_isometric/building.tscn"),
 	Building.Kind.LOW_DENSITY_RESIDENTIAL: preload("res://buildings/low_density_residential_isometric/building.tscn"),
 	Building.Kind.HIGH_DENSITY_RESIDENTIAL: preload("res://buildings/high_density_residential_isometric_a/building.tscn"),

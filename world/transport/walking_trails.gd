@@ -1,6 +1,5 @@
 extends Node2D
 
-const LEGACY_TEXEL_SIZE := 2.0
 const TEXEL_SIZE := 3.0
 const CHUNK_SIZE := 32
 const BRUSH_RADIUS := 4.0
@@ -125,13 +124,9 @@ func save_state() -> Array:
 	return state
 
 
-func restore_state(state: Array, saved_texel_size := LEGACY_TEXEL_SIZE) -> void:
-	var migrated := saved_texel_size != TEXEL_SIZE
+func restore_state(state: Array) -> void:
 	for entry: Array in state:
 		var cell := Vector2i(int(entry[0]), int(entry[1]))
-		if migrated:
-			var old_center := (Vector2(cell) + Vector2.ONE * 0.5) * saved_texel_size
-			cell = Vector2i((old_center / TEXEL_SIZE).floor())
 		if not bounds.has_point(_cell_center(cell)):
 			continue
 		if entry[3] > 0.0:

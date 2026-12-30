@@ -16,9 +16,9 @@ const SecurityManager := preload("res://crime/security_manager.gd")
 const PrisonPanel := preload("res://ui/panels/prison_panel.tscn")
 const BUILDING_TITLES := ["Vivienda de densidad media", "Industria", "Comercio", "Banco Central", "Comisaría",
 	"Cárcel", "Cámara de vigilancia", "Valla", "Farola", "Cementerio", "Vivienda de baja densidad",
-	"Casa de Gobierno", "Vivienda de alta densidad"]
+	"Casa de Gobierno", "Vivienda de alta densidad", "Chabola", "Vivienda social"]
 const BUILDING_CAPTIONS := ["Familias alojadas", "Capacidad", "En atención", "", "En turno", "", "", "", "",
-	"Cuerpos almacenados", "Familias alojadas", "", "Familias alojadas"]
+	"Cuerpos almacenados", "Familias alojadas", "", "Familias alojadas", "Familias alojadas", "Familias alojadas"]
 
 enum BusinessSection { TODAY, YESTERDAY, COSTS }
 
@@ -240,6 +240,10 @@ func update_residents(residents: Array[Building.Inhabitant]) -> void:
 		var row := "•  [url=%d]%s[/url] · %s" % [
 			resident.get_instance_id(), resident.full_name.replace("[", "[lb]"), age_text,
 		]
+		if is_instance_valid(resident.home_building) and resident.home_building.kind() == Building.Kind.INFORMAL_HOME:
+			var minutes := resident.known_commute_minutes()
+			if minutes >= 0:
+				row += " · %d min al trabajo" % minutes
 		if resident.family == null:
 			leaving.append(row)
 		else:
@@ -249,6 +253,8 @@ func update_residents(residents: Array[Building.Inhabitant]) -> void:
 	for family: Building.Inhabitant.Family in families:
 		rows.append("Familia · Saldo %s" % BalanceText.format_balance(self, family.balance, true))
 		rows.append("Comida · %d ud." % family.food_stock)
+		if family.settlement_previous_rent > 0:
+			rows.append("Alquiler anterior: %s/día" % Currency.format_amount(family.settlement_previous_rent))
 		rows.append_array(PackedStringArray(families[family]))
 	if not leaving.is_empty():
 		rows.append("De salida de la ciudad")
@@ -313,6 +319,8 @@ func update_details(building: Building, rent_rate: int, wage: int, housing_upgra
 			Currency.format_amount(_economy.indexed_price(Building.construction_cost(kind))),
 		]
 	%BuildingTitle.text = BUILDING_TITLES[kind]
+	if kind in [Building.Kind.INFORMAL_HOME, Building.Kind.SOCIAL_HOUSING]:
+		%BuildingTitle.text += " · Alquiler 0 ç"
 	var icon_kind := Building.Kind.RESIDENTIAL if is_residential else kind
 	%BuildingIcon.texture = _building_icons[icon_kind] if icon_kind < _building_icons.size() else null
 	%BuildingCapacityCaption.text = BUILDING_CAPTIONS[kind]

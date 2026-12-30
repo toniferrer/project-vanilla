@@ -34,10 +34,16 @@ static func capture_entities(
 	family_save_ids.resize(family_ids.size())
 	var family_food_stocks: Array[int] = []
 	family_food_stocks.resize(family_ids.size())
+	var family_settlements: Array[Dictionary] = []
+	family_settlements.resize(family_ids.size())
 	for family: Building.Inhabitant.Family in family_ids:
 		families[family_ids[family]] = family.balance
 		family_save_ids[family_ids[family]] = family.save_id
 		family_food_stocks[family_ids[family]] = family.food_stock
+		family_settlements[family_ids[family]] = {
+			"days": family.settlement_debt_days,
+			"previous_rent": family.settlement_previous_rent,
+		}
 	var negative_families_yesterday: Array[Dictionary] = []
 	for entry in negative_families:
 		negative_families_yesterday.append({
@@ -89,6 +95,7 @@ static func capture_entities(
 		"arrivals": arrivals, "families": families,
 		"family_ids": family_save_ids,
 		"family_food_stocks": family_food_stocks,
+		"family_settlements": family_settlements,
 		"negative_families_yesterday": negative_families_yesterday,
 		"walked_trails": walked_trails,
 		"connected_sidewalk_routes": true,
@@ -101,16 +108,12 @@ static func capture_entities(
 
 static func restore_accounts(city: Dictionary, economy: CityEconomy) -> void:
 	economy.money = int(city.balance)
-	economy.restore_monetary_state(city.get("monetary", {}))
-	economy.rent_income_today = int(city.get("rent_income_today", 0))
-	economy.rent_income_yesterday = int(city.get("rent_income_yesterday", 0))
-	economy.restore_law_balances(city.get("law_balance_today", {}), city.get("law_balance_yesterday", {}))
-	economy.transport_balance_yesterday = int(city.get("transport_balance_yesterday", 0))
-	if city.has("ticket_income_today"):
-		economy.ticket_income_today = int(city.ticket_income_today)
-	else:
-		for tram: Dictionary in city.trams:
-			economy.ticket_income_today += int(tram.today_revenue)
+	economy.restore_monetary_state(city.monetary)
+	economy.rent_income_today = int(city.rent_income_today)
+	economy.rent_income_yesterday = int(city.rent_income_yesterday)
+	economy.restore_law_balances(city.law_balance_today, city.law_balance_yesterday)
+	economy.transport_balance_yesterday = int(city.transport_balance_yesterday)
+	economy.ticket_income_today = int(city.ticket_income_today)
 
 
 static func restore_routes(
@@ -123,10 +126,9 @@ static func restore_routes(
 	for tram in trams:
 		trams_by_number[tram.line_number] = tram
 	var restored_paths := {}
-	if city.get("connected_sidewalk_routes", false) == true or city.get("streets", []).is_empty():
-		routes.restore_frequent_visits(SaveGames, SaveGames.Validation.validated_frequent_visits(city), tiles, trams_by_number, restored_paths)
-		for resident in commutes:
-			resident.restore_commute(commutes[resident], trams_by_number, restored_paths)
+	routes.restore_frequent_visits(SaveGames, SaveGames.Validation.validated_frequent_visits(city), tiles, trams_by_number, restored_paths)
+	for resident in commutes:
+		resident.restore_commute(commutes[resident], trams_by_number, restored_paths)
 	for resident in movements:
 		resident.restore_motion(movements[resident], tiles, trams_by_number, restored_paths, parks)
 	for tram in trams:

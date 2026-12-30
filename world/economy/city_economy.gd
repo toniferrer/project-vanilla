@@ -494,6 +494,9 @@ func remove_resident(resident: Building.Inhabitant) -> void:
 func _collect_rent(resident: Building.Inhabitant) -> void:
 	if resident.is_in_prison():
 		return
+	if _is_rent_free_home(resident.home_building):
+		resident.record_rent_payment(true)
+		return
 	var exemption := _housing_rent_exemption_for(resident)
 	var rent := housing_rent()
 	if not exemption.is_empty():
@@ -547,10 +550,17 @@ func housing_rent() -> int:
 	return 0 if amount == null else int(amount)
 
 
-func housing_rent_for(resident: Building.Inhabitant) -> int:
-	if not _housing_rent_exemption_for(resident).is_empty():
-		return 0
-	return housing_rent()
+func housing_rent_for(resident: Building.Inhabitant, home: Building = null) -> int:
+	var residence := home if home != null else resident.home_building as Building
+	return 0 if _is_rent_free_home(residence) else formal_housing_rent_for(resident)
+
+
+func formal_housing_rent_for(resident: Building.Inhabitant) -> int:
+	return housing_rent() if _housing_rent_exemption_for(resident).is_empty() else 0
+
+
+func _is_rent_free_home(home: Polygon2D) -> bool:
+	return is_instance_valid(home) and home.kind() in [Building.Kind.INFORMAL_HOME, Building.Kind.SOCIAL_HOUSING]
 
 
 func _housing_rent_exemption_for(resident: Building.Inhabitant) -> String:

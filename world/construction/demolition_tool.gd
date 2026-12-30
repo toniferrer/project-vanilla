@@ -26,6 +26,7 @@ var _camera: Camera
 var _module_at: Callable
 var _streets_in_area: Callable
 var _covers_pointer: Callable
+var _can_demolish: Callable
 
 
 func _ready() -> void:
@@ -35,13 +36,14 @@ func _ready() -> void:
 
 
 func configure(modules: Array[Node2D], streets_in_area: Callable, tram_lines: Node2D,
-		camera: Camera, module_at: Callable, covers_pointer: Callable) -> void:
+		camera: Camera, module_at: Callable, covers_pointer: Callable, can_demolish: Callable) -> void:
 	_modules = modules
 	_streets_in_area = streets_in_area
 	_tram_lines = tram_lines
 	_camera = camera
 	_module_at = module_at
 	_covers_pointer = covers_pointer
+	_can_demolish = can_demolish
 
 
 func set_active(enabled: bool) -> void:
@@ -119,7 +121,7 @@ func _targets_in_area(area: Rect2) -> Array[Node2D]:
 	var targets: Array[Node2D] = []
 	for container in _modules:
 		for module in container.get_children():
-			if not (module is Building or module is Park):
+			if not (module is Park or (module is Building and _can_demolish.call(module))):
 				continue
 			var bounds := Rect2(module.to_global(module.polygon[0]), Vector2.ZERO)
 			for point in module.polygon:
